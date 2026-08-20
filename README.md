@@ -45,3 +45,10 @@ analytic mode. It uses periodic boundaries only for the validation case,
 preserves the mean temperature, rejects non-finite fields, and enforces the
 forward-Euler stability condition `rx + ry <= 0.5`. Selection versus thermal
 LBM remains pending representative GPU measurements.
+
+The single-phase hydrodynamics work currently includes a CPU D2Q9 BGK
+candidate in lattice units with periodic validation boundaries. Tests cover a
+uniform rest state, collision and streaming conservation, non-finite input,
+and low-Mach shear-wave decay. BGK remains a comparison candidate rather than
+the selected production collision model; TRT/MRT, wall treatment, forcing, and
+GPU layout still require focused probes.
