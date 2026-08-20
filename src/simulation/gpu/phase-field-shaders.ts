@@ -113,11 +113,13 @@ struct DiagnosticOutput {
   maximumPhaseOrdered: atomic<u32>,
   phaseMassBits: atomic<u32>,
   phaseMomentXBits: atomic<u32>,
+  maximumSpeedBits: atomic<u32>,
 }
 
 @group(0) @binding(0) var<storage, read> phase: array<f32>;
 @group(0) @binding(1) var<storage, read_write> output: DiagnosticOutput;
 @group(0) @binding(2) var<uniform> params: PhaseUniforms;
+@group(0) @binding(3) var<storage, read> distributions: array<f32>;
 
 fn isNonFinite(value: f32) -> bool {
   return !(value >= -3.0e38 && value <= 3.0e38);
@@ -147,6 +149,7 @@ var<workgroup> minimumPhase: array<f32, 64>;
 var<workgroup> maximumPhase: array<f32, 64>;
 var<workgroup> phaseMass: array<f32, 64>;
 var<workgroup> phaseMomentX: array<f32, 64>;
+var<workgroup> maximumSpeed: array<f32, 64>;
 var<workgroup> invalidCount: array<u32, 64>;
 
 @compute @workgroup_size(8, 8)
@@ -157,11 +160,28 @@ fn main(
   let inside = id.x < params.grid.x && id.y < params.grid.y;
   let cell = min(id.y, params.grid.y - 1u) * params.grid.x + min(id.x, params.grid.x - 1u);
   let value = phase[cell];
-  let invalid = inside && isNonFinite(value);
+  let offset = cell * 9u;
+  let directions = array<vec2<f32>, 9>(
+    vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+    vec2<f32>(-1.0, 0.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, 1.0),
+    vec2<f32>(-1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
+  );
+  var density = 0.0;
+  var momentum = vec2<f32>(0.0);
+  var invalid = inside && isNonFinite(value);
+  for (var direction = 0u; direction < 9u; direction++) {
+    let distribution = distributions[offset + direction];
+    invalid = invalid || (inside && isNonFinite(distribution));
+    density += distribution;
+    momentum += distribution * directions[direction];
+  }
+  let speed = length(momentum / max(density, 1e-6));
+  invalid = invalid || (inside && isNonFinite(speed));
   minimumPhase[localIndex] = select(3.0e38, value, inside && !invalid);
   maximumPhase[localIndex] = select(-3.0e38, value, inside && !invalid);
   phaseMass[localIndex] = select(0.0, value, inside && !invalid);
   phaseMomentX[localIndex] = select(0.0, value * f32(id.x), inside && !invalid);
+  maximumSpeed[localIndex] = select(0.0, speed, inside && !invalid);
   invalidCount[localIndex] = select(0u, 1u, invalid);
   workgroupBarrier();
 
@@ -172,6 +192,7 @@ fn main(
       maximumPhase[localIndex] = max(maximumPhase[localIndex], maximumPhase[other]);
       phaseMass[localIndex] += phaseMass[other];
       phaseMomentX[localIndex] += phaseMomentX[other];
+      maximumSpeed[localIndex] = max(maximumSpeed[localIndex], maximumSpeed[other]);
       invalidCount[localIndex] += invalidCount[other];
     }
     workgroupBarrier();
@@ -183,6 +204,7 @@ fn main(
     atomicMax(&output.maximumPhaseOrdered, orderedFloatBits(maximumPhase[0]));
     atomicAddFloat(&output.phaseMassBits, phaseMass[0]);
     atomicAddFloat(&output.phaseMomentXBits, phaseMomentX[0]);
+    atomicMax(&output.maximumSpeedBits, bitcast<u32>(maximumSpeed[0]));
   }
 }
 `;

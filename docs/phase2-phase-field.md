@@ -69,9 +69,9 @@ grid.
 The `?solver=phase2` runtime ports the regularization part of the same face-flux
 update to WGSL. It currently uses zero velocity and periodic boundaries so the
 phase pass can be validated independently before coupling it to the D2Q9 flow.
-`phi` is held in two GPU storage buffers, updated by one compute dispatch per
-fixed step, and sampled directly by the render pass. Only a 16-byte diagnostic
-reduction containing non-finite count, phase range, and phase mass is read back.
+`phi` is held in two GPU storage buffers and sampled directly by the render
+pass. The compact diagnostic reduction contains non-finite count, phase range,
+phase mass, horizontal centroid, and maximum D2Q9 speed.
 
 On the development NVIDIA Ampere adapter, a 30-second headless Playwright run at
 256 x 512 reached 1,833 steps with no console, page, request, WebGPU validation,
@@ -106,7 +106,26 @@ console, or WebGPU validation errors. Playwright also verified scenario switchin
 and reset. Float-atomic reduction order limits the displayed mass diagnostic;
 the solver field itself is not clamped to make the check pass.
 
-The next checkpoint replaces the static D2Q9 velocity source with the evolving
-thermal-flow distributions, establishing one-way flow-to-phase coupling. After
-that is stable, capillary force and phase-dependent density and viscosity can
-close the two-way coupling loop.
+## One-way thermal-flow coupling
+
+The Phase 2 runtime now executes four dispatches per fixed simulation step:
+
+1. transport temperature using the current D2Q9 velocity;
+2. apply BGK collision with Guo thermal-buoyancy forcing;
+3. stream the post-collision D2Q9 populations with link bounce-back walls; and
+4. advect and regularize `phi` using velocity reconstructed from the updated
+   distributions.
+
+The `thermal-flow-advection` case uses physical flow walls and phase no-flux
+walls. It is one-way coupling: flow changes the interface, while `phi` does not
+yet change density, viscosity, or force. A 30-second Playwright run reached
+1,834 steps with maximum speed `3.349e-3`, relative phase-mass drift
+`-1.162e-6`, phase range `[0, 1.000011]`, and zero non-finite cells or browser
+errors. Display and simulation rates were 59.9 per second, 240 dispatches per
+second were submitted, and the sampled four-pass GPU step time was 0.13 ms on
+the development NVIDIA Ampere adapter.
+
+After adding the three flow passes, uniform rest, periodic droplet relaxation,
+controlled advection, and no-flux wall regression cases remained passing. The
+next checkpoint adds phase-dependent density and viscosity, then a
+phase-field-consistent capillary force to close the two-way coupling loop.

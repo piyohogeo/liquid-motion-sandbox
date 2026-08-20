@@ -82,7 +82,9 @@ const phaseFieldScenario: PhaseFieldScenario =
       ? "controlled-advection"
       : phase2Enabled && requestedCase === "wall-no-flux"
         ? "wall-no-flux"
-        : "droplet-relaxation";
+        : phase2Enabled && requestedCase === "thermal-flow-advection"
+          ? "thermal-flow-advection"
+          : "droplet-relaxation";
 const runtime = phase2Enabled
   ? {
       width: PHASE_FIELD_WIDTH,
@@ -123,6 +125,7 @@ if (phase2Enabled) {
     ["uniform-rest", "Uniform rest comparison"],
     ["controlled-advection", "D2Q9 advection comparison"],
     ["wall-no-flux", "No-flux wall"],
+    ["thermal-flow-advection", "Thermal-flow advection"],
   ];
   scenarioSelect.replaceChildren(
     ...phaseScenarios.map(([value, label]) => {
@@ -148,13 +151,15 @@ if (phase2Enabled) {
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
-    phaseFieldScenario === "controlled-advection"
-      ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
-      : phaseFieldScenario === "wall-no-flux"
-        ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
-        : phaseFieldScenario === "uniform-rest"
-          ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
-          : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
+    phaseFieldScenario === "thermal-flow-advection"
+      ? "Temperature transport, D2Q9 collision and streaming run before the conservative Allen–Cahn pass. The phase field is advected by the resulting time-varying thermal-buoyancy flow."
+      : phaseFieldScenario === "controlled-advection"
+        ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
+        : phaseFieldScenario === "wall-no-flux"
+          ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
+          : phaseFieldScenario === "uniform-rest"
+            ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
+            : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
 }
 
 if (phase1Enabled) {
@@ -276,9 +281,9 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
 
 const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
   maximumSpeed.textContent =
-    phaseFieldScenario === "controlled-advection"
-      ? "8.000e-2 lu/step"
-      : "0.000e+0 lu/step";
+    diagnostics.maximumSpeed === null
+      ? "Unavailable"
+      : `${diagnostics.maximumSpeed.toExponential(3)} lu/step`;
   nonFiniteCount.textContent =
     diagnostics.nonFiniteCellCount === null
       ? "Unavailable"
