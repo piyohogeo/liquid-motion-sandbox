@@ -58,3 +58,9 @@ conservation and shear-wave cases. Its even mode determines viscosity, while
 the odd relaxation time is derived from an explicit, configurable magic
 parameter (currently `3/16` for the candidate). Neither BGK nor TRT is selected
 for production until wall behavior and GPU cost are measured.
+
+The CPU diagnostic contract reports total mass and momentum, density extrema,
+maximum lattice speed and Mach number, non-finite distributions, and
+non-positive-density cells. If any distribution is non-finite, global totals
+are returned as unavailable instead of presenting a partial reduction as a
+valid measurement. A later GPU reduction must preserve this behavior.
