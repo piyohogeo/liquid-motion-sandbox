@@ -32,6 +32,26 @@ describe("D2Q9 link bounce-back streaming candidate", () => {
     expect(result[D2Q9_DISTRIBUTION_COUNT + 1]).toBe(0);
   });
 
+  it("wraps only the axes explicitly configured as periodic", () => {
+    const width = 3;
+    const height = 2;
+    const source = new Float64Array(width * height * D2Q9_DISTRIBUTION_COUNT);
+    source[3] = 0.2;
+    source[4] = 0.3;
+    const result = streamWithLinkBounceBack(
+      source,
+      width,
+      height,
+      new Uint8Array(width * height),
+      undefined,
+      { x: "periodic", y: "wall" },
+    );
+
+    const wrappedCellOffset = (width - 1) * D2Q9_DISTRIBUTION_COUNT;
+    expect(result[wrappedCellOffset + 3]).toBe(0.2);
+    expect(result[2]).toBe(0.3);
+  });
+
   it("keeps a uniform rest field macroscopically at rest", () => {
     const width = 5;
     const height = 4;

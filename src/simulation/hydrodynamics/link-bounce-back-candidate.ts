@@ -2,14 +2,27 @@ import { D2Q9_DIRECTIONS } from "../reference/d2q9";
 import { D2Q9_DISTRIBUTION_COUNT } from "./bgk-candidate";
 import { D2Q9_OPPOSITE_DIRECTIONS } from "./trt-candidate";
 
+export type AxisBoundary = "wall" | "periodic";
+
+export interface LinkBoundaryConditions {
+  x: AxisBoundary;
+  y: AxisBoundary;
+}
+
+export const CLOSED_LINK_BOUNDARIES: LinkBoundaryConditions = {
+  x: "wall",
+  y: "wall",
+};
+
 export const streamWithLinkBounceBack = (
   source: Float64Array<ArrayBufferLike>,
   width: number,
   height: number,
   solidMask: ArrayLike<number>,
   destination: Float64Array<ArrayBufferLike> = new Float64Array(source.length),
+  boundaries: LinkBoundaryConditions = CLOSED_LINK_BOUNDARIES,
 ): Float64Array<ArrayBufferLike> => {
-  validateInputs(source, destination, solidMask, width, height);
+  validateInputs(source, destination, solidMask, width, height, boundaries);
   destination.fill(0);
 
   for (let y = 0; y < height; y += 1) {
@@ -40,13 +53,23 @@ export const streamWithLinkBounceBack = (
           );
         }
 
-        const destinationX = x + latticeDirection[0];
-        const destinationY = y + latticeDirection[1];
-        const hitsOuterWall =
-          destinationX < 0 ||
-          destinationX >= width ||
-          destinationY < 0 ||
-          destinationY >= height;
+        let destinationX = x + latticeDirection[0];
+        let destinationY = y + latticeDirection[1];
+        let hitsOuterWall = false;
+        if (destinationX < 0 || destinationX >= width) {
+          if (boundaries.x === "periodic") {
+            destinationX = (destinationX + width) % width;
+          } else {
+            hitsOuterWall = true;
+          }
+        }
+        if (destinationY < 0 || destinationY >= height) {
+          if (boundaries.y === "periodic") {
+            destinationY = (destinationY + height) % height;
+          } else {
+            hitsOuterWall = true;
+          }
+        }
         const destinationCell = destinationY * width + destinationX;
         const hitsSolid = !hitsOuterWall && isSolid(solidMask, destinationCell);
 
@@ -69,6 +92,7 @@ const validateInputs = (
   solidMask: ArrayLike<number>,
   width: number,
   height: number,
+  boundaries: LinkBoundaryConditions,
 ): void => {
   if (
     !Number.isInteger(width) ||
@@ -88,6 +112,12 @@ const validateInputs = (
   }
   if (source === destination) {
     throw new Error("Bounce-back streaming requires distinct fields.");
+  }
+  if (
+    !["wall", "periodic"].includes(boundaries.x) ||
+    !["wall", "periodic"].includes(boundaries.y)
+  ) {
+    throw new Error("Bounce-back axis boundaries must be wall or periodic.");
   }
 };
 

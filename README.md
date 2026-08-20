@@ -84,3 +84,9 @@ reference state through the candidate Guo force. Reference-temperature fluid
 has zero effective buoyancy; hotter and colder cells accelerate in opposite
 directions under gravity. This is a Boussinesq-style validation model, not the
 independent two-phase density curves planned for later phases.
+
+The wall and force candidates are integrated in a Poiseuille channel case with
+periodic flow direction and link bounce-back across the channel. The analytic
+profile places each wall half a lattice spacing beyond the outer fluid-cell
+center. This periodic axis exists only in the validation case; the application
+domain still defaults to closed rectangular walls.
