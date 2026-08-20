@@ -90,3 +90,10 @@ periodic flow direction and link bounce-back across the channel. The analytic
 profile places each wall half a lattice spacing beyond the outer fluid-cell
 center. This periodic axis exists only in the validation case; the application
 domain still defaults to closed rectangular walls.
+
+Temperature transport has a conservative first-order upwind plus explicit
+diffusion candidate for periodic validation. It preserves the domain mean and
+is checked against simultaneous sinusoidal translation and analytic diffusion
+decay. The candidate rejects a step when the summed advective Courant number
+and two-dimensional diffusive contribution exceed one. Boundary-specific heat
+transfer and GPU cost remain unresolved.
