@@ -83,6 +83,27 @@ describe("conservative Allen-Cahn finite-volume candidate", () => {
     expect(Math.max(...phase)).toBeLessThanOrEqual(1 + 1e-6);
   });
 
+  it("advects the phase centroid at the prescribed constant velocity", () => {
+    let phase = createDiffuseDroplet();
+    const velocityX = new Float64Array(cellCount).fill(0.08);
+    const velocityY = new Float64Array(cellCount);
+    const initialCenterX = centerOfMassX(phase);
+    for (let iteration = 0; iteration < 200; iteration += 1) {
+      phase = advanceConservativeAllenCahn(
+        phase,
+        velocityX,
+        velocityY,
+        grid,
+        step,
+      );
+    }
+
+    expect(centerOfMassX(phase) - initialCenterX).toBeCloseTo(
+      0.08 * step.timestep * 200,
+      4,
+    );
+  });
+
   it("reports the explicit advection and diffusion screening limits", () => {
     expect(evaluatePhaseFieldStability(grid, step, 0.1, 0.2)).toEqual({
       advectiveCourant: 0.015000000000000003,
@@ -126,3 +147,16 @@ const createDiffuseDroplet = (
 
 const sum = (values: Float64Array): number =>
   values.reduce((total, value) => total + value, 0);
+
+const centerOfMassX = (values: Float64Array): number => {
+  let mass = 0;
+  let moment = 0;
+  for (let y = 0; y < grid.height; y += 1) {
+    for (let x = 0; x < grid.width; x += 1) {
+      const value = values[y * grid.width + x] ?? 0;
+      mass += value;
+      moment += value * x;
+    }
+  }
+  return moment / mass;
+};

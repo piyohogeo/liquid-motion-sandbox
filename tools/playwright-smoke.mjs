@@ -25,7 +25,7 @@ const switchScenario = process.env.LIQUID_MOTION_SWITCH_CASE ?? null;
 const expectedScenario =
   switchScenario ??
   new URL(applicationUrl).searchParams.get("case") ??
-  "thermal-convection";
+  (phase2Enabled ? "droplet-relaxation" : "thermal-convection");
 const testReset = process.env.LIQUID_MOTION_TEST_RESET === "true";
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
@@ -70,6 +70,9 @@ if (
     "thermal-diffusion",
     "controlled-buoyancy",
     "wall-bounceback",
+    "droplet-relaxation",
+    "controlled-advection",
+    "wall-no-flux",
   ].includes(switchScenario)
 ) {
   throw new Error(`Unknown switch scenario: ${switchScenario}`);
@@ -155,7 +158,7 @@ try {
     },
     { timeout: 30_000 },
   );
-  if (phase1Enabled && testReset) {
+  if ((phase1Enabled || phase2Enabled) && testReset) {
     await Promise.all([
       page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
       page.locator("#reset-simulation").click(),
@@ -169,7 +172,7 @@ try {
       { timeout: 30_000 },
     );
   }
-  if (phase1Enabled && switchScenario) {
+  if ((phase1Enabled || phase2Enabled) && switchScenario) {
     await Promise.all([
       page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
       page.locator("#scenario-select").selectOption(switchScenario),
@@ -313,7 +316,7 @@ try {
     velocityScreenshotPath: phase1Enabled ? velocityScreenshotPath : null,
     download: downloadResult,
     stability: stabilityResult,
-    resetTested: phase1Enabled && testReset,
+    resetTested: (phase1Enabled || phase2Enabled) && testReset,
     switchTested: switchScenario,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -335,6 +338,7 @@ try {
       stabilitySamples.some((sample) => sample.nonFiniteCellCount !== 0)) ||
     (phase2Enabled && result.metrics.nonFiniteCells !== "0 cells") ||
     (phase2Enabled && !result.validation?.startsWith("Pass")) ||
+    (phase2Enabled && result.scenario !== expectedScenario) ||
     ((uniformRestEnabled ||
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&

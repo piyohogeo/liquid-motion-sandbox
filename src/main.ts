@@ -7,6 +7,7 @@ import {
   PHASE_FIELD_WORKGROUP_SIZE,
   PhaseFieldSolver,
   type PhaseFieldDiagnostics,
+  type PhaseFieldScenario,
 } from "./simulation/gpu/phase-field-solver";
 import {
   PASSES_PER_STEP,
@@ -74,6 +75,14 @@ const singlePhaseScenario: SinglePhaseScenario =
         : phase1Enabled && requestedCase === "wall-bounceback"
           ? "wall-bounceback"
           : "thermal-convection";
+const phaseFieldScenario: PhaseFieldScenario =
+  phase2Enabled && requestedCase === "uniform-rest"
+    ? "uniform-rest"
+    : phase2Enabled && requestedCase === "controlled-advection"
+      ? "controlled-advection"
+      : phase2Enabled && requestedCase === "wall-no-flux"
+        ? "wall-no-flux"
+        : "droplet-relaxation";
 const runtime = phase2Enabled
   ? {
       width: PHASE_FIELD_WIDTH,
@@ -108,6 +117,23 @@ if (phase2Enabled) {
     "GPU-resident conservative phase field";
   requiredElement("phase-label").textContent = "Phase 2 diagnostics";
   requiredElement("panel-title").textContent = "Diffuse interface";
+  scenarioControl.hidden = false;
+  const phaseScenarios: Array<[PhaseFieldScenario, string]> = [
+    ["droplet-relaxation", "Droplet relaxation"],
+    ["uniform-rest", "Uniform rest comparison"],
+    ["controlled-advection", "D2Q9 advection comparison"],
+    ["wall-no-flux", "No-flux wall"],
+  ];
+  scenarioSelect.replaceChildren(
+    ...phaseScenarios.map(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }),
+  );
+  scenarioSelect.value = phaseFieldScenario;
+  requiredElement("maximum-speed-row").hidden = false;
   requiredElement("non-finite-row").hidden = false;
   requiredElement("temperature-range-row").hidden = false;
   requiredElement("temperature-range-row").querySelector("dt")!.textContent =
@@ -115,11 +141,20 @@ if (phase2Enabled) {
   requiredElement("average-density-row").hidden = false;
   requiredElement("average-density-row").querySelector("dt")!.textContent =
     "Phase mass drift";
+  requiredElement("total-momentum-row").hidden = false;
+  requiredElement("total-momentum-row").querySelector("dt")!.textContent =
+    "Centroid error";
   requiredElement("validation-result-row").hidden = false;
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
-    "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact mass, range, and non-finite diagnostics are read back.";
+    phaseFieldScenario === "controlled-advection"
+      ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
+      : phaseFieldScenario === "wall-no-flux"
+        ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
+        : phaseFieldScenario === "uniform-rest"
+          ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
+          : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
 }
 
 if (phase1Enabled) {
@@ -240,7 +275,10 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
 };
 
 const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
-  maximumSpeed.textContent = "Not coupled yet";
+  maximumSpeed.textContent =
+    phaseFieldScenario === "controlled-advection"
+      ? "8.000e-2 lu/step"
+      : "0.000e+0 lu/step";
   nonFiniteCount.textContent =
     diagnostics.nonFiniteCellCount === null
       ? "Unavailable"
@@ -260,7 +298,20 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     relativeMassDrift === null
       ? "Unavailable"
       : relativeMassDrift.toExponential(3);
-  const passed =
+  const expectedCenterX =
+    diagnostics.initialPhaseCenterX +
+    (phaseFieldScenario === "controlled-advection"
+      ? 0.08 * 0.05 * diagnostics.simulationStep
+      : 0);
+  const centroidError =
+    diagnostics.phaseCenterX === null
+      ? null
+      : diagnostics.phaseCenterX - expectedCenterX;
+  totalMomentum.textContent =
+    phaseFieldScenario === "controlled-advection" && centroidError !== null
+      ? centroidError.toExponential(3)
+      : "—";
+  const commonPass =
     diagnostics.nonFiniteCellCount === 0 &&
     diagnostics.minimumPhase !== null &&
     diagnostics.minimumPhase >= -1e-4 &&
@@ -268,6 +319,16 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     diagnostics.maximumPhase <= 1 + 1e-4 &&
     relativeMassDrift !== null &&
     Math.abs(relativeMassDrift) <= 5e-5;
+  const uniformPass =
+    phaseFieldScenario !== "uniform-rest" ||
+    (diagnostics.minimumPhase !== null &&
+      Math.abs(diagnostics.minimumPhase - 0.37) <= 1e-6 &&
+      diagnostics.maximumPhase !== null &&
+      Math.abs(diagnostics.maximumPhase - 0.37) <= 1e-6);
+  const advectionPass =
+    phaseFieldScenario !== "controlled-advection" ||
+    (centroidError !== null && Math.abs(centroidError) <= 5e-2);
+  const passed = commonPass && uniformPass && advectionPass;
   validationResult.textContent = `${passed ? "Pass" : "Fail"} · step ${diagnostics.simulationStep.toLocaleString()}`;
   validationResult.dataset.state = passed ? "healthy" : "error";
 };
@@ -445,13 +506,17 @@ viewMode.addEventListener("change", () =>
   phase1Solver?.setViewMode(viewMode.value as SinglePhaseViewMode),
 );
 scenarioSelect.addEventListener("change", () => {
-  const scenario = scenarioSelect.value as SinglePhaseScenario;
   const parameters = new URLSearchParams(location.search);
-  parameters.set("solver", "phase1");
-  if (scenario === "thermal-convection") {
-    parameters.delete("case");
+  if (phase2Enabled) {
+    const scenario = scenarioSelect.value as PhaseFieldScenario;
+    parameters.set("solver", "phase2");
+    if (scenario === "droplet-relaxation") parameters.delete("case");
+    else parameters.set("case", scenario);
   } else {
-    parameters.set("case", scenario);
+    const scenario = scenarioSelect.value as SinglePhaseScenario;
+    parameters.set("solver", "phase1");
+    if (scenario === "thermal-convection") parameters.delete("case");
+    else parameters.set("case", scenario);
   }
   location.search = parameters.toString();
 });
@@ -476,7 +541,11 @@ const start = async (): Promise<void> => {
   };
   try {
     if (phase2Enabled) {
-      phase2Solver = await PhaseFieldSolver.create(canvas, callbacks);
+      phase2Solver = await PhaseFieldSolver.create(
+        canvas,
+        callbacks,
+        phaseFieldScenario,
+      );
       phase2Solver.start();
     } else if (phase1Enabled) {
       phase1Solver = await SinglePhaseThermalSolver.create(

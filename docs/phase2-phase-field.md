@@ -80,6 +80,33 @@ drift was `4.392e-7`, display and simulation rates were both 59.9 per second,
 and the sampled GPU step time was 0.07 ms. These are development measurements,
 not the Phase 2 target-grid acceptance result.
 
-The next checkpoint adds controlled GPU/CPU comparison cases and phase-field
-wall treatment, then connects the phase update to D2Q9 velocity before adding
-surface tension and phase-dependent density and viscosity.
+## Controlled GPU comparison and boundaries
+
+The GPU update now reads velocity by reconstructing density and momentum from a
+D2Q9 distribution buffer. Advection uses the same averaged face velocity and
+upwind phase value as the CPU reference. The controlled-advection case fills the
+buffer with equilibrium populations at `u = (0.08, 0)`; this is a static
+coupling test, not yet the evolving hydrodynamic solver or a scripted phase
+translation.
+
+The wall case resolves neighbor samples by clamping at the domain edge and sets
+the complete normal face flux to zero. This is neutral no-flux behavior. A
+contact-angle or preferential-wetting boundary requires a later explicit model
+and must not be inferred from this condition.
+
+Development GPU checks at 256 x 512 produced:
+
+- uniform rest: `phi` remained exactly `0.37` through 272 sampled steps;
+- controlled D2Q9 advection: centroid error `1.468e-4` cell after 273 steps,
+  compared with the CPU reference displacement `u_x dt N`;
+- no-flux wall: relative phase-mass drift `-6.646e-7` after 272 steps.
+
+All three checks reported zero non-finite cells and no browser, request, page,
+console, or WebGPU validation errors. Playwright also verified scenario switching
+and reset. Float-atomic reduction order limits the displayed mass diagnostic;
+the solver field itself is not clamped to make the check pass.
+
+The next checkpoint replaces the static D2Q9 velocity source with the evolving
+thermal-flow distributions, establishing one-way flow-to-phase coupling. After
+that is stable, capillary force and phase-dependent density and viscosity can
+close the two-way coupling loop.

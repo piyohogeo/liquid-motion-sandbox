@@ -10,7 +10,13 @@ export const PHASE_FIELD_WIDTH = 256;
 export const PHASE_FIELD_HEIGHT = 512;
 export const PHASE_FIELD_PASSES_PER_STEP = 1;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
-const DIAGNOSTIC_BYTES = 16;
+const DIAGNOSTIC_BYTES = 20;
+
+export type PhaseFieldScenario =
+  | "droplet-relaxation"
+  | "uniform-rest"
+  | "controlled-advection"
+  | "wall-no-flux";
 
 export interface PhaseFieldDiagnostics {
   nonFiniteCellCount: number | null;
@@ -18,6 +24,8 @@ export interface PhaseFieldDiagnostics {
   maximumPhase: number | null;
   phaseMass: number | null;
   initialPhaseMass: number;
+  phaseCenterX: number | null;
+  initialPhaseCenterX: number;
   simulationStep: number;
 }
 
@@ -31,6 +39,7 @@ export class PhaseFieldSolver {
   private readonly diagnosticsPipeline: GPUComputePipeline;
   private readonly renderPipeline: GPURenderPipeline;
   private readonly phaseBuffers: [GPUBuffer, GPUBuffer];
+  private readonly distributionBuffer: GPUBuffer;
   private readonly phaseUniformBuffer: GPUBuffer;
   private readonly renderUniformBuffer: GPUBuffer;
   private readonly diagnosticBuffer: GPUBuffer;
@@ -54,12 +63,14 @@ export class PhaseFieldSolver {
   private timestampReadPending = false;
   private diagnosticReadPending = false;
   private initialPhaseMass = 0;
+  private initialPhaseCenterX = 0;
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly adapter: GPUAdapter,
     private readonly device: GPUDevice,
     private readonly callbacks: PhaseFieldCallbacks,
+    private readonly scenario: PhaseFieldScenario,
   ) {
     const context = canvas.getContext("webgpu");
     if (!context) throw new Error("Could not create a WebGPU canvas context.");
@@ -75,6 +86,11 @@ export class PhaseFieldSolver {
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
     this.phaseBuffers = [createField("Phase A"), createField("Phase B")];
+    this.distributionBuffer = device.createBuffer({
+      label: "Phase-field D2Q9 velocity source",
+      size: PHASE_FIELD_WIDTH * PHASE_FIELD_HEIGHT * 9 * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
     this.phaseUniformBuffer = device.createBuffer({
       label: "Phase-field uniforms",
       size: 32,
@@ -135,6 +151,7 @@ export class PhaseFieldSolver {
             resource: { buffer: this.phaseBuffers[source === 0 ? 1 : 0] },
           },
           { binding: 2, resource: { buffer: this.phaseUniformBuffer } },
+          { binding: 3, resource: { buffer: this.distributionBuffer } },
         ],
       });
     const diagnosticGroup = (source: 0 | 1): GPUBindGroup =>
@@ -176,6 +193,7 @@ export class PhaseFieldSolver {
   static async create(
     canvas: HTMLCanvasElement,
     callbacks: PhaseFieldCallbacks,
+    scenario: PhaseFieldScenario = "droplet-relaxation",
   ): Promise<PhaseFieldSolver> {
     const adapter = await navigator.gpu.requestAdapter({
       powerPreference: "high-performance",
@@ -188,7 +206,13 @@ export class PhaseFieldSolver {
       : [];
     const device = await adapter.requestDevice({ requiredFeatures });
     device.pushErrorScope("validation");
-    const solver = new PhaseFieldSolver(canvas, adapter, device, callbacks);
+    const solver = new PhaseFieldSolver(
+      canvas,
+      adapter,
+      device,
+      callbacks,
+      scenario,
+    );
     const error = await device.popErrorScope();
     if (error) {
       solver.destroy();
@@ -215,20 +239,39 @@ export class PhaseFieldSolver {
 
   private initialize(): void {
     const phase = new Float32Array(PHASE_FIELD_WIDTH * PHASE_FIELD_HEIGHT);
+    let phaseMomentX = 0;
     for (let y = 0; y < PHASE_FIELD_HEIGHT; y += 1) {
       for (let x = 0; x < PHASE_FIELD_WIDTH; x += 1) {
-        const dx = x - PHASE_FIELD_WIDTH * 0.5;
+        const centerX = this.scenario === "wall-no-flux" ? 26 : 128;
+        const dx = x - centerX;
         const dy = y - PHASE_FIELD_HEIGHT * 0.5;
         const angle = Math.atan2(dy, dx);
-        const radius = 76 * (1 + 0.12 * Math.cos(3 * angle));
+        const radius =
+          this.scenario === "wall-no-flux"
+            ? 42
+            : 76 * (1 + 0.12 * Math.cos(3 * angle));
         const signedDistance = radius - Math.hypot(dx, dy);
-        const value = 0.5 * (1 + Math.tanh((2 * signedDistance) / 6));
+        const value =
+          this.scenario === "uniform-rest"
+            ? 0.37
+            : 0.5 * (1 + Math.tanh((2 * signedDistance) / 6));
         phase[y * PHASE_FIELD_WIDTH + x] = value;
         this.initialPhaseMass += value;
+        phaseMomentX += value * x;
       }
     }
+    this.initialPhaseCenterX = phaseMomentX / this.initialPhaseMass;
     for (const buffer of this.phaseBuffers)
       this.device.queue.writeBuffer(buffer, 0, phase);
+
+    const controlledVelocityX =
+      this.scenario === "controlled-advection" ? 0.08 : 0;
+    const distributions = createEquilibriumDistributions(
+      phase.length,
+      controlledVelocityX,
+      0,
+    );
+    this.device.queue.writeBuffer(this.distributionBuffer, 0, distributions);
     const uniforms = new ArrayBuffer(32);
     const view = new DataView(uniforms);
     view.setUint32(0, PHASE_FIELD_WIDTH, true);
@@ -237,6 +280,7 @@ export class PhaseFieldSolver {
     view.setFloat32(12, 0.1, true);
     view.setFloat32(16, 6, true);
     view.setFloat32(20, 1e-6, true);
+    view.setUint32(24, this.scenario === "wall-no-flux" ? 1 : 0, true);
     this.device.queue.writeBuffer(this.phaseUniformBuffer, 0, uniforms);
 
     const info = this.adapter.info;
@@ -251,7 +295,7 @@ export class PhaseFieldSolver {
           this.device.limits.maxComputeWorkgroupsPerDimension.toLocaleString(),
       },
       timestampQueries: this.timestampQuerySet !== null,
-      fieldMemoryBytes: phase.byteLength * 2,
+      fieldMemoryBytes: phase.byteLength * 2 + distributions.byteLength,
     });
   }
 
@@ -407,12 +451,16 @@ export class PhaseFieldSolver {
     try {
       await buffer.mapAsync(GPUMapMode.READ);
       const values = new Uint32Array(buffer.getMappedRange());
+      const phaseMass = this.bitsToFloat(values[3] ?? 0);
+      const phaseMomentX = this.bitsToFloat(values[4] ?? 0);
       this.callbacks.onPhaseDiagnostics({
         nonFiniteCellCount: values[0] ?? 0,
         minimumPhase: this.orderedBitsToFloat(values[1] ?? 0),
         maximumPhase: this.orderedBitsToFloat(values[2] ?? 0),
-        phaseMass: this.bitsToFloat(values[3] ?? 0),
+        phaseMass,
         initialPhaseMass: this.initialPhaseMass,
+        phaseCenterX: phaseMass === 0 ? null : phaseMomentX / phaseMass,
+        initialPhaseCenterX: this.initialPhaseCenterX,
         simulationStep,
       });
       buffer.unmap();
@@ -423,6 +471,8 @@ export class PhaseFieldSolver {
         maximumPhase: null,
         phaseMass: null,
         initialPhaseMass: this.initialPhaseMass,
+        phaseCenterX: null,
+        initialPhaseCenterX: this.initialPhaseCenterX,
         simulationStep,
       });
     } finally {
@@ -432,7 +482,7 @@ export class PhaseFieldSolver {
   }
 
   private resetDiagnostics(): void {
-    const reset = new Uint32Array(4);
+    const reset = new Uint32Array(5);
     reset[1] = this.orderedFloatBits(3e38);
     reset[2] = this.orderedFloatBits(-3e38);
     this.device.queue.writeBuffer(this.diagnosticBuffer, 0, reset);
@@ -492,6 +542,7 @@ export class PhaseFieldSolver {
     this.stop();
     for (const buffer of [
       ...this.phaseBuffers,
+      this.distributionBuffer,
       this.phaseUniformBuffer,
       this.renderUniformBuffer,
       this.diagnosticBuffer,
@@ -502,3 +553,48 @@ export class PhaseFieldSolver {
     this.device.destroy();
   }
 }
+
+const createEquilibriumDistributions = (
+  cellCount: number,
+  velocityX: number,
+  velocityY: number,
+): Float32Array<ArrayBuffer> => {
+  const weights = [
+    4 / 9,
+    1 / 9,
+    1 / 9,
+    1 / 9,
+    1 / 9,
+    1 / 36,
+    1 / 36,
+    1 / 36,
+    1 / 36,
+  ];
+  const directions = [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1],
+    [1, 1],
+    [-1, 1],
+    [-1, -1],
+    [1, -1],
+  ] as const;
+  const velocitySquared = velocityX * velocityX + velocityY * velocityY;
+  const distributions = new Float32Array(cellCount * 9);
+  for (let cell = 0; cell < cellCount; cell += 1) {
+    for (let direction = 0; direction < 9; direction += 1) {
+      const latticeVelocity = directions[direction] ?? [0, 0];
+      const projection =
+        latticeVelocity[0] * velocityX + latticeVelocity[1] * velocityY;
+      distributions[cell * 9 + direction] =
+        (weights[direction] ?? 0) *
+        (1 +
+          3 * projection +
+          4.5 * projection * projection -
+          1.5 * velocitySquared);
+    }
+  }
+  return distributions;
+};
