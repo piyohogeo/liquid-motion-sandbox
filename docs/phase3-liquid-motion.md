@@ -80,5 +80,18 @@ or momentum state.
 Playwright changed the four controls to 30%, 25%, 0.90, and 0.10 respectively,
 verified their displayed values, and kept the coupled solver running for 633
 steps with zero browser or non-finite errors. Reset still restores the complete
-default state. Broader behavior controls, pause/step, and pointer interaction
-remain Phase 3 work.
+default state. Broader behavior controls and pointer interaction remain Phase 3
+work.
+
+## Pause and single-step
+
+Pause stops physical fixed steps while presentation and compact diagnostics
+continue. The fixed-step accumulator is reset on both pause and resume so time
+spent paused cannot trigger catch-up work or change the recipe. Single-step is
+enabled only while paused and schedules exactly one `1/60`-second physical
+step.
+
+The browser check held at step 37 across two paused observations, advanced to
+step 38 after one single-step action, then resumed normal 60 steps/s operation.
+The test also confirmed that controls remain responsive and no WebGPU or browser
+errors were produced.

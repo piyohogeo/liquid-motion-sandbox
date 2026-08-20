@@ -65,6 +65,8 @@ const heaterWidth = requiredElement<HTMLInputElement>("heater-width");
 const heaterTemperature =
   requiredElement<HTMLInputElement>("heater-temperature");
 const sideTemperature = requiredElement<HTMLInputElement>("side-temperature");
+const pauseSimulation = requiredElement<HTMLButtonElement>("pause-simulation");
+const stepSimulation = requiredElement<HTMLButtonElement>("step-simulation");
 const benchmarkRecorder = new BenchmarkRecorder();
 const requestedSolver = new URLSearchParams(location.search).get("solver");
 const phase1Enabled = requestedSolver === "phase1";
@@ -125,6 +127,7 @@ const runtime = phase2Enabled
 let probeInfo: ProbeInfo | null = null;
 let phase1Solver: SinglePhaseThermalSolver | null = null;
 let phase2Solver: PhaseFieldSolver | null = null;
+let phase3Paused = false;
 
 if (phase2Enabled) {
   document.title = `${phase3Enabled ? "Phase 3" : "Phase 2"} | Liquid Motion Sandbox`;
@@ -654,6 +657,21 @@ for (const control of [
 ]) {
   control.addEventListener("input", updatePhase3ThermalBoundary);
 }
+
+pauseSimulation.addEventListener("click", () => {
+  phase3Paused = !phase3Paused;
+  phase2Solver?.setPaused(phase3Paused);
+  pauseSimulation.textContent = phase3Paused ? "Resume" : "Pause";
+  pauseSimulation.setAttribute("aria-pressed", String(phase3Paused));
+  stepSimulation.disabled = !phase3Paused;
+  status.textContent = phase3Paused
+    ? "Simulation paused. Rendering and diagnostics remain active."
+    : "Running a fixed-timestep conservative Allen–Cahn phase pass.";
+});
+
+stepSimulation.addEventListener("click", () => {
+  if (phase3Paused) phase2Solver?.stepOnce();
+});
 
 const start = async (): Promise<void> => {
   if (!("gpu" in navigator)) {

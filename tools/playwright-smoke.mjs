@@ -213,6 +213,7 @@ try {
     );
   }
   let phase3ControlsTested = null;
+  let phase3PauseStepTested = null;
   if (phase3Enabled) {
     await page.locator("#heater-position").fill("0.3");
     await page.locator("#heater-width").fill("0.25");
@@ -227,6 +228,37 @@ try {
       sideTemperature: document.querySelector("#side-temperature-value")
         ?.textContent,
     }));
+    const readValidationStep = async () => {
+      const validation = await page.locator("#validation-result").textContent();
+      const match = validation?.replaceAll(",", "").match(/step\s+(\d+)/);
+      return match ? Number(match[1]) : null;
+    };
+    await page.locator("#pause-simulation").click();
+    await page.waitForTimeout(750);
+    const pausedBefore = await readValidationStep();
+    await page.waitForTimeout(750);
+    const pausedAfter = await readValidationStep();
+    await page.locator("#step-simulation").click();
+    await page.waitForFunction(
+      (previousStep) => {
+        const validation = document
+          .querySelector("#validation-result")
+          ?.textContent?.replaceAll(",", "");
+        const match = validation?.match(/step\s+(\d+)/);
+        return match ? Number(match[1]) === Number(previousStep) + 1 : false;
+      },
+      pausedAfter,
+      { timeout: 5_000 },
+    );
+    const stepped = await readValidationStep();
+    phase3PauseStepTested = {
+      pausedBefore,
+      pausedAfter,
+      stepped,
+      held: pausedBefore === pausedAfter,
+      advancedExactlyOnce: pausedAfter !== null && stepped === pausedAfter + 1,
+    };
+    await page.locator("#pause-simulation").click();
   }
   const captureSample = () =>
     page.evaluate(() => {
@@ -364,6 +396,7 @@ try {
     resetTested: (phase1Enabled || phase2Enabled) && testReset,
     switchTested: switchScenario,
     phase3ControlsTested,
+    phase3PauseStepTested,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 
@@ -388,6 +421,9 @@ try {
     (phase2Enabled && stabilitySamples.length === 0) ||
     (phase2Enabled &&
       stabilitySamples.some((sample) => sample.nonFiniteCellCount !== 0)) ||
+    (phase3Enabled &&
+      (!phase3PauseStepTested?.held ||
+        !phase3PauseStepTested?.advancedExactlyOnce)) ||
     ((uniformRestEnabled ||
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&

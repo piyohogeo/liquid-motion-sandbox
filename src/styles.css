@@ -221,6 +221,17 @@ dd {
   background: rgb(255 255 255 / 11%);
 }
 
+.simulation-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.simulation-buttons button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 .note {
   margin: 2rem 0 0;
   color: rgb(246 244 255 / 48%);

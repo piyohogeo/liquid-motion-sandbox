@@ -103,6 +103,8 @@ export class PhaseFieldSolver {
   private thermalBoundary: LiquidMotionThermalBoundary = {
     ...DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
   };
+  private paused = false;
+  private pendingSingleStep = false;
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -365,6 +367,16 @@ export class PhaseFieldSolver {
     this.writeFlowUniforms();
   }
 
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!paused) this.pendingSingleStep = false;
+    this.clock.reset(performance.now());
+  }
+
+  stepOnce(): void {
+    if (this.paused) this.pendingSingleStep = true;
+  }
+
   private initialize(): void {
     const phase = new Float32Array(PHASE_FIELD_WIDTH * PHASE_FIELD_HEIGHT);
     let phaseMomentX = 0;
@@ -501,7 +513,15 @@ export class PhaseFieldSolver {
 
   private readonly frame = (now: number): void => {
     this.resizeCanvas();
-    const stepCount = this.clock.advance(now);
+    const stepCount = this.paused
+      ? this.pendingSingleStep
+        ? 1
+        : 0
+      : this.clock.advance(now);
+    if (this.paused) {
+      this.pendingSingleStep = false;
+      this.clock.reset(now);
+    }
     this.simulationStep += stepCount;
     this.encodeFrame(stepCount);
     this.framesSinceMetrics += 1;
