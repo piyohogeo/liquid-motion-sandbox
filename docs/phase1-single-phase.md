@@ -101,9 +101,9 @@ while the incoming west-moving population must return to its `1/9` baseline.
 The maximum absolute population error must be at most `1e-7` and no non-finite
 cells may occur.
 
-This is deliberately a single-phase checkpoint. It does not yet implement the
-conserved phase field, chemical potential, surface tension, or multiphase
-coupling required for the final Phase 1 solver.
+This is deliberately a single-phase solver and forms the Phase 1 checkpoint.
+It does not implement the conserved phase field, chemical potential, surface
+tension, or multiphase coupling assigned to Phase 2.
 
 ## Browser verification
 
@@ -152,9 +152,8 @@ status. The smoke run fails if any recorded sample has a nonzero or unavailable
 non-finite count. Generated reports remain ignored by Git.
 
 `LIQUID_MOTION_SETTLE_MS=1800000` and `LIQUID_MOTION_SAMPLE_MS=1000` provide the
-reproducible 30-minute path required for final Phase 1 acceptance. A shorter
-run is used during ordinary development; the full run must still be performed
-and reviewed before Phase 1 is claimed complete.
+reproducible 30-minute path used for Phase 1 acceptance. The completed run and
+its limitations are recorded in [phase1-results.md](./phase1-results.md).
 
 The initial time-series verification ran the thermal-convection case for 20
 seconds with a one-second interval and produced 20 schema-version-1 samples.
