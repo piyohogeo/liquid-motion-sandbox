@@ -152,3 +152,17 @@ Despite cooling below the density crossover, the centroid continued upward to
 therefore shortens the thermal timescale successfully but has not yet shown
 momentum reversal within five minutes. It remains an exploration candidate,
 not the accepted default.
+
+The same candidate subsequently ran for eight minutes and 28,832 steps. It
+reached its highest centroid at `-12.848` cells after about 320 seconds, then
+moved downward for 127 consecutive one-second intervals and recovered 3.831
+cells by the end. Average wax-like temperature ended at `0.3657`; maximum speed
+was `5.939e-2`, worst mass drift `5.390e-5`, maximum phase `1.000410`, and the
+minimum display and simulation rates were both 59.9/s. No non-finite or browser
+errors occurred.
+
+`npm run analyze:phase3` reproduces the first-reversal decision from the
+untracked Playwright report. Candidate A now passes the first rise-cool-sink
+reversal criterion. `sustainedCycleAccepted` remains explicitly false until the
+cooled phase returns to the heater, reheats through the crossover, and begins a
+second measured rise.

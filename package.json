@@ -7,6 +7,7 @@
     "dev": "vite",
     "smoke:browser": "node tools/playwright-smoke.mjs",
     "analyze:phase2": "node tools/analyze-phase2-stability.mjs",
+    "analyze:phase3": "node tools/analyze-phase3-cycle.mjs",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
