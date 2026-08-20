@@ -23,7 +23,7 @@ fn cellIndex(position: vec2<u32>) -> u32 {
 }
 
 fn neighbor(position: vec2<i32>) -> vec2<u32> {
-  if (params.scenario == 2u) {
+  if (params.scenario == 2u || params.scenario == 3u) {
     let dimensions = vec2<i32>(params.grid);
     return vec2<u32>((position + dimensions) % dimensions);
   }
@@ -54,11 +54,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let index = cellIndex(id.xy);
-  if (params.scenario != 2u && id.y == 0u) {
+  if (params.scenario != 2u && params.scenario != 3u && id.y == 0u) {
     temperatureDestination[index] = params.topTemperature;
     return;
   }
-  if (params.scenario != 2u && id.y + 1u == params.grid.y) {
+  if (params.scenario != 2u && params.scenario != 3u && id.y + 1u == params.grid.y) {
     temperatureDestination[index] = params.bottomTemperature;
     return;
   }
@@ -198,7 +198,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   for (var direction = 0u; direction < 9u; direction++) {
     let sourcePosition = vec2<i32>(id.xy) - directions[direction];
     let hitsWall = any(sourcePosition < vec2<i32>(0)) || any(sourcePosition >= gridUpper);
-    if (hitsWall) {
+    if (hitsWall && params.scenario == 3u) {
+      let wrappedSource = (sourcePosition + gridUpper) % gridUpper;
+      let sourceCell = u32(wrappedSource.y) * params.grid.x + u32(wrappedSource.x);
+      distributionsDestination[offset + direction] =
+        distributionsPostCollision[sourceCell * 9u + direction];
+    } else if (hitsWall) {
       distributionsDestination[offset + direction] =
         distributionsPostCollision[offset + opposite[direction]];
     } else {

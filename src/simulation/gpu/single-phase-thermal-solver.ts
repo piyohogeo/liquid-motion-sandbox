@@ -25,7 +25,10 @@ const DIAGNOSTIC_BYTE_LENGTH = 32;
 
 export type SinglePhaseViewMode = "temperature" | "velocity";
 export type SinglePhaseScenario =
-  "thermal-convection" | "uniform-rest" | "thermal-diffusion";
+  | "thermal-convection"
+  | "uniform-rest"
+  | "thermal-diffusion"
+  | "controlled-buoyancy";
 
 export interface SinglePhaseDiagnostics {
   maximumSpeed: number | null;
@@ -337,6 +340,8 @@ export class SinglePhaseThermalSolver {
         } else if (this.scenario === "thermal-diffusion") {
           temperature[y * SINGLE_PHASE_WIDTH + x] =
             0.4 + 0.25 * Math.sin((2 * Math.PI * x) / SINGLE_PHASE_WIDTH);
+        } else if (this.scenario === "controlled-buoyancy") {
+          temperature[y * SINGLE_PHASE_WIDTH + x] = 0.75;
         } else {
           const perturbation =
             0.06 *
@@ -564,10 +569,18 @@ export class SinglePhaseThermalSolver {
     view.setFloat32(24, 0.18, true);
     view.setFloat32(
       28,
-      this.scenario === "thermal-convection" ? 0.0002 : 0,
+      this.scenario === "thermal-convection" ||
+        this.scenario === "controlled-buoyancy"
+        ? 0.0002
+        : 0,
       true,
     );
-    const boundaryTemperature = this.scenario === "uniform-rest" ? 0.5 : 0.4;
+    const boundaryTemperature =
+      this.scenario === "uniform-rest"
+        ? 0.5
+        : this.scenario === "controlled-buoyancy"
+          ? 0.75
+          : 0.4;
     view.setFloat32(
       32,
       this.scenario === "thermal-convection" ? 1 : boundaryTemperature,
@@ -583,9 +596,11 @@ export class SinglePhaseThermalSolver {
       44,
       this.scenario === "thermal-diffusion"
         ? 2
-        : this.scenario === "uniform-rest"
-          ? 1
-          : 0,
+        : this.scenario === "controlled-buoyancy"
+          ? 3
+          : this.scenario === "uniform-rest"
+            ? 1
+            : 0,
       true,
     );
     this.device.queue.writeBuffer(this.simulationUniformBuffer, 0, data);

@@ -56,7 +56,9 @@ const singlePhaseScenario: SinglePhaseScenario =
     ? "uniform-rest"
     : phase1Enabled && requestedCase === "thermal-diffusion"
       ? "thermal-diffusion"
-      : "thermal-convection";
+      : phase1Enabled && requestedCase === "controlled-buoyancy"
+        ? "controlled-buoyancy"
+        : "thermal-convection";
 const runtime = phase1Enabled
   ? {
       width: SINGLE_PHASE_WIDTH,
@@ -106,6 +108,12 @@ if (phase1Enabled) {
     requiredElement("panel-title").textContent = "Thermal diffusion";
     requiredElement("runtime-note").textContent =
       "A periodic sinusoidal temperature mode should decay at the analytic diffusion rate while density remains uniform and flow remains at rest.";
+  } else if (singlePhaseScenario === "controlled-buoyancy") {
+    requiredElement("stage-label").textContent =
+      "Controlled thermal buoyancy validation";
+    requiredElement("panel-title").textContent = "Controlled buoyancy";
+    requiredElement("runtime-note").textContent =
+      "Uniform warm fluid in a periodic domain should accumulate the analytically expected upward momentum from the configured Guo body force.";
   }
 }
 
@@ -146,9 +154,11 @@ const renderInfo = (info: ProbeInfo): void => {
     ? "Running a fixed-timestep, GPU-resident field probe."
     : singlePhaseScenario === "thermal-diffusion"
       ? "Running periodic thermal diffusion against its analytic decay rate."
-      : singlePhaseScenario === "uniform-rest"
-        ? "Running the uniform-rest collision, streaming, and wall test."
-        : "Running fixed-timestep thermal advection, buoyancy, collision, and streaming.";
+      : singlePhaseScenario === "controlled-buoyancy"
+        ? "Running uniform thermal buoyancy against its expected momentum rate."
+        : singlePhaseScenario === "uniform-rest"
+          ? "Running the uniform-rest collision, streaming, and wall test."
+          : "Running fixed-timestep thermal advection, buoyancy, collision, and streaming.";
 };
 
 const renderMetrics = (metrics: ProbeMetrics): void => {
@@ -247,6 +257,42 @@ const renderDiagnostics = (diagnostics: SinglePhaseDiagnostics): void => {
       relativeAmplitudeError === null
         ? "Unavailable"
         : `${passed ? "Pass" : "Fail"} · amplitude error ${relativeAmplitudeError.toExponential(2)}`;
+    validationResult.dataset.state = passed ? "healthy" : "error";
+  } else if (singlePhaseScenario === "controlled-buoyancy") {
+    const forceY = -0.18 * (0.75 - 0.5) * 0.0002;
+    const expectedSpeed = Math.abs(forceY * diagnostics.simulationStep);
+    const expectedTotalMomentumY =
+      forceY *
+      diagnostics.simulationStep *
+      SINGLE_PHASE_WIDTH *
+      SINGLE_PHASE_HEIGHT;
+    const relativeSpeedError =
+      diagnostics.maximumSpeed === null || expectedSpeed === 0
+        ? null
+        : Math.abs(diagnostics.maximumSpeed - expectedSpeed) / expectedSpeed;
+    const relativeMomentumError =
+      diagnostics.totalMomentumY === null || expectedTotalMomentumY === 0
+        ? null
+        : Math.abs(diagnostics.totalMomentumY - expectedTotalMomentumY) /
+          Math.abs(expectedTotalMomentumY);
+    const passed =
+      diagnostics.nonFiniteCellCount === 0 &&
+      relativeSpeedError !== null &&
+      relativeSpeedError <= 5e-3 &&
+      relativeMomentumError !== null &&
+      relativeMomentumError <= 5e-3 &&
+      diagnostics.minimumTemperature !== null &&
+      Math.abs(diagnostics.minimumTemperature - 0.75) <= 1e-6 &&
+      diagnostics.maximumTemperature !== null &&
+      Math.abs(diagnostics.maximumTemperature - 0.75) <= 1e-6 &&
+      diagnostics.averageDensity !== null &&
+      Math.abs(diagnostics.averageDensity - 1) <= 1e-4 &&
+      diagnostics.totalMomentumX !== null &&
+      Math.abs(diagnostics.totalMomentumX) <= 1e-4;
+    validationResult.textContent =
+      relativeSpeedError === null || relativeMomentumError === null
+        ? "Unavailable"
+        : `${passed ? "Pass" : "Fail"} · speed ${relativeSpeedError.toExponential(2)}, momentum ${relativeMomentumError.toExponential(2)}`;
     validationResult.dataset.state = passed ? "healthy" : "error";
   }
 };

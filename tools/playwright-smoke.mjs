@@ -13,6 +13,9 @@ const uniformRestEnabled =
 const thermalDiffusionEnabled =
   phase1Enabled &&
   new URL(applicationUrl).searchParams.get("case") === "thermal-diffusion";
+const controlledBuoyancyEnabled =
+  phase1Enabled &&
+  new URL(applicationUrl).searchParams.get("case") === "controlled-buoyancy";
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -170,7 +173,9 @@ try {
     (phase1Enabled && result.metrics.temperatureRange === "Unavailable") ||
     (phase1Enabled && result.metrics.averageDensity === "Unavailable") ||
     (phase1Enabled && result.metrics.totalMomentum === "Unavailable") ||
-    ((uniformRestEnabled || thermalDiffusionEnabled) &&
+    ((uniformRestEnabled ||
+      thermalDiffusionEnabled ||
+      controlledBuoyancyEnabled) &&
       !result.validation?.startsWith("Pass")) ||
     (!phase1Enabled &&
       (benchmark?.schemaVersion !== 1 ||

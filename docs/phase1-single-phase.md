@@ -82,6 +82,16 @@ no non-finite cells occur. Periodicity is enabled only for this isolated
 validation scenario; the interactive thermal-convection case keeps its fixed
 top/bottom and adiabatic side boundaries.
 
+The `?solver=phase1&case=controlled-buoyancy` case initializes a periodic
+domain at `T = 0.75`, `rho = 1`, and zero velocity. With `beta = 0.18`,
+`Tref = 0.5`, and `gy = 0.0002`, the uniform Guo force is `Fy = -9e-6` per
+cell and lattice step. At diagnostic step `n`, maximum speed is compared with
+`n abs(Fy)` and total vertical momentum with `width * height * n * Fy`.
+Relative errors must be at most `5e-3`; the case also requires zero transverse
+momentum within `1e-4`, unit average density within `1e-4`, unchanged
+temperature within `1e-6`, and no non-finite cells. Periodic hydrodynamic
+streaming is used only to isolate the force discretization in this case.
+
 This is deliberately a single-phase checkpoint. It does not yet implement the
 conserved phase field, chemical potential, surface tension, or multiphase
 coupling required for the final Phase 1 solver.
@@ -108,3 +118,10 @@ simulation steps/s. After approximately 300 steps, its relative amplitude
 error against analytic decay was `1.95e-5`; maximum speed and total momentum
 remained zero, average density remained `1.000000`, and the non-finite count
 remained zero. The case reported `Pass`.
+
+The controlled-buoyancy case ran for five seconds at 59.9 simulation steps/s.
+It reported maximum speed `3.258e-3`, zero transverse momentum, and vertical
+total momentum `-4.27e2`. Relative errors were `7.00e-5` for speed and
+`7.41e-5` for total momentum. Temperature remained exactly `0.75`, average
+density remained `1.000000`, no non-finite cells occurred, and the case
+reported `Pass`.
