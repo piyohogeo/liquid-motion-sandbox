@@ -1,6 +1,10 @@
 import type { ProbeCallbacks, ProbeMetrics } from "../../gpu/webgpu-probe";
 import { FixedStepClock } from "../fixed-step-clock";
-import { DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY } from "../thermal/liquid-motion-boundary";
+import {
+  DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
+  validateLiquidMotionThermalBoundary,
+  type LiquidMotionThermalBoundary,
+} from "../thermal/liquid-motion-boundary";
 import {
   phaseDependentCollisionShader,
   phaseFieldDiagnosticsShader,
@@ -96,6 +100,9 @@ export class PhaseFieldSolver {
   private initialPhaseMass = 0;
   private initialPhaseCenterX = 0;
   private initialPhaseCenterY = 0;
+  private thermalBoundary: LiquidMotionThermalBoundary = {
+    ...DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
+  };
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -349,6 +356,13 @@ export class PhaseFieldSolver {
 
   stop(): void {
     cancelAnimationFrame(this.animationFrame);
+  }
+
+  setThermalBoundary(update: Partial<LiquidMotionThermalBoundary>): void {
+    const next = { ...this.thermalBoundary, ...update };
+    validateLiquidMotionThermalBoundary(next);
+    this.thermalBoundary = next;
+    this.writeFlowUniforms();
   }
 
   private initialize(): void {
@@ -740,7 +754,7 @@ export class PhaseFieldSolver {
     const thermalFlow =
       this.scenario === "thermal-flow-advection" ||
       this.scenario === "liquid-motion";
-    const thermalBoundary = DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY;
+    const thermalBoundary = this.thermalBoundary;
     view.setUint32(0, PHASE_FIELD_WIDTH, true);
     view.setUint32(4, PHASE_FIELD_HEIGHT, true);
     view.setFloat32(8, 1, true);

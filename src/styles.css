@@ -180,6 +180,20 @@ dd {
   font-size: 0.78rem;
 }
 
+.control-group label + label {
+  margin-top: 1rem;
+}
+
+.control-group input[type="range"] {
+  width: 100%;
+  accent-color: #cbb1ff;
+}
+
+.control-group output {
+  color: #f6f4ff;
+  text-align: right;
+}
+
 .view-control select,
 .control-group select {
   width: 100%;

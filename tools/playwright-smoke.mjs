@@ -171,6 +171,7 @@ try {
       const diagnosticsPhase =
         phaseLabel?.textContent?.includes("Phase 1") ||
         phaseLabel?.textContent?.includes("Phase 2") ||
+        phaseLabel?.textContent?.includes("Phase 3") ||
         false;
       const metricsReady = displayMetric?.textContent?.includes("FPS") ?? false;
       const diagnosticsReady =
@@ -210,6 +211,22 @@ try {
           ?.textContent?.includes("cells"),
       { timeout: 30_000 },
     );
+  }
+  let phase3ControlsTested = null;
+  if (phase3Enabled) {
+    await page.locator("#heater-position").fill("0.3");
+    await page.locator("#heater-width").fill("0.25");
+    await page.locator("#heater-temperature").fill("0.9");
+    await page.locator("#side-temperature").fill("0.1");
+    phase3ControlsTested = await page.evaluate(() => ({
+      heaterPosition: document.querySelector("#heater-position-value")
+        ?.textContent,
+      heaterWidth: document.querySelector("#heater-width-value")?.textContent,
+      heaterTemperature: document.querySelector("#heater-temperature-value")
+        ?.textContent,
+      sideTemperature: document.querySelector("#side-temperature-value")
+        ?.textContent,
+    }));
   }
   const captureSample = () =>
     page.evaluate(() => {
@@ -346,6 +363,7 @@ try {
     stability: stabilityResult,
     resetTested: (phase1Enabled || phase2Enabled) && testReset,
     switchTested: switchScenario,
+    phase3ControlsTested,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 

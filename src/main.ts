@@ -59,6 +59,12 @@ const viewMode = requiredElement<HTMLSelectElement>("view-mode");
 const scenarioControl = requiredElement<HTMLElement>("scenario-control");
 const scenarioSelect = requiredElement<HTMLSelectElement>("scenario-select");
 const resetSimulation = requiredElement<HTMLButtonElement>("reset-simulation");
+const phase3Controls = requiredElement<HTMLElement>("phase3-controls");
+const heaterPosition = requiredElement<HTMLInputElement>("heater-position");
+const heaterWidth = requiredElement<HTMLInputElement>("heater-width");
+const heaterTemperature =
+  requiredElement<HTMLInputElement>("heater-temperature");
+const sideTemperature = requiredElement<HTMLInputElement>("side-temperature");
 const benchmarkRecorder = new BenchmarkRecorder();
 const requestedSolver = new URLSearchParams(location.search).get("solver");
 const phase1Enabled = requestedSolver === "phase1";
@@ -136,6 +142,7 @@ if (phase2Enabled) {
     ? "Liquid-motion cycle"
     : "Diffuse interface";
   scenarioControl.hidden = false;
+  phase3Controls.hidden = !phase3Enabled;
   const phaseScenarios: Array<[PhaseFieldScenario, string]> = phase3Enabled
     ? [["liquid-motion", "Default liquid motion"]]
     : [
@@ -617,6 +624,36 @@ scenarioSelect.addEventListener("change", () => {
   location.search = parameters.toString();
 });
 resetSimulation.addEventListener("click", () => location.reload());
+
+const updatePhase3ThermalBoundary = (): void => {
+  const heaterCenterX = Number(heaterPosition.value);
+  const heaterWidthValue = Number(heaterWidth.value);
+  const heaterTemperatureValue = Number(heaterTemperature.value);
+  const sideTemperatureValue = Number(sideTemperature.value);
+  requiredElement<HTMLOutputElement>("heater-position-value").value =
+    `${Math.round(heaterCenterX * 100)}%`;
+  requiredElement<HTMLOutputElement>("heater-width-value").value =
+    `${Math.round(heaterWidthValue * 100)}%`;
+  requiredElement<HTMLOutputElement>("heater-temperature-value").value =
+    heaterTemperatureValue.toFixed(2);
+  requiredElement<HTMLOutputElement>("side-temperature-value").value =
+    sideTemperatureValue.toFixed(2);
+  phase2Solver?.setThermalBoundary({
+    heaterCenterX,
+    heaterWidth: heaterWidthValue,
+    heaterTemperature: heaterTemperatureValue,
+    sideTemperature: sideTemperatureValue,
+  });
+};
+
+for (const control of [
+  heaterPosition,
+  heaterWidth,
+  heaterTemperature,
+  sideTemperature,
+]) {
+  control.addEventListener("input", updatePhase3ThermalBoundary);
+}
 
 const start = async (): Promise<void> => {
   if (!("gpu" in navigator)) {

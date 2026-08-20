@@ -68,3 +68,17 @@ position and width changes, interior cells, bounds, and invalid inputs. A
 This is an initial motion-producing recipe, not yet evidence of a sustained
 rise-cool-sink cycle. Longer trajectory diagnostics and parameter tuning remain
 required before the Phase 3 exit claim.
+
+## First thermal-boundary controls
+
+The Phase 3 panel exposes heater position, heater width, heater temperature,
+and side-wall temperature as physical boundary controls. Input is bounded in
+the DOM and revalidated by the solver-side boundary model before the uniform
+buffer is updated. Changing these controls does not reset phase, temperature,
+or momentum state.
+
+Playwright changed the four controls to 30%, 25%, 0.90, and 0.10 respectively,
+verified their displayed values, and kept the coupled solver running for 633
+steps with zero browser or non-finite errors. Reset still restores the complete
+default state. Broader behavior controls, pause/step, and pointer interaction
+remain Phase 3 work.
