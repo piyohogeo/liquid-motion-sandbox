@@ -50,11 +50,13 @@ const viewMode = requiredElement<HTMLSelectElement>("view-mode");
 const benchmarkRecorder = new BenchmarkRecorder();
 const phase1Enabled =
   new URLSearchParams(location.search).get("solver") === "phase1";
+const requestedCase = new URLSearchParams(location.search).get("case");
 const singlePhaseScenario: SinglePhaseScenario =
-  phase1Enabled &&
-  new URLSearchParams(location.search).get("case") === "uniform-rest"
+  phase1Enabled && requestedCase === "uniform-rest"
     ? "uniform-rest"
-    : "thermal-convection";
+    : phase1Enabled && requestedCase === "thermal-diffusion"
+      ? "thermal-diffusion"
+      : "thermal-convection";
 const runtime = phase1Enabled
   ? {
       width: SINGLE_PHASE_WIDTH,
@@ -88,7 +90,7 @@ if (phase1Enabled) {
   requiredElement("average-density-row").hidden = false;
   requiredElement("total-momentum-row").hidden = false;
   requiredElement("validation-result-row").hidden =
-    singlePhaseScenario !== "uniform-rest";
+    singlePhaseScenario === "thermal-convection";
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
@@ -98,6 +100,12 @@ if (phase1Enabled) {
     requiredElement("panel-title").textContent = "Uniform rest";
     requiredElement("runtime-note").textContent =
       "Uniform temperature, unit density, zero velocity, and disabled buoyancy should remain at rest under collision, streaming, and wall boundaries.";
+  } else if (singlePhaseScenario === "thermal-diffusion") {
+    requiredElement("stage-label").textContent =
+      "Periodic thermal diffusion validation";
+    requiredElement("panel-title").textContent = "Thermal diffusion";
+    requiredElement("runtime-note").textContent =
+      "A periodic sinusoidal temperature mode should decay at the analytic diffusion rate while density remains uniform and flow remains at rest.";
   }
 }
 
@@ -134,9 +142,13 @@ const renderInfo = (info: ProbeInfo): void => {
       return row;
     }),
   );
-  status.textContent = phase1Enabled
-    ? "Running fixed-timestep thermal advection, buoyancy, collision, and streaming."
-    : "Running a fixed-timestep, GPU-resident field probe.";
+  status.textContent = !phase1Enabled
+    ? "Running a fixed-timestep, GPU-resident field probe."
+    : singlePhaseScenario === "thermal-diffusion"
+      ? "Running periodic thermal diffusion against its analytic decay rate."
+      : singlePhaseScenario === "uniform-rest"
+        ? "Running the uniform-rest collision, streaming, and wall test."
+        : "Running fixed-timestep thermal advection, buoyancy, collision, and streaming.";
 };
 
 const renderMetrics = (metrics: ProbeMetrics): void => {
@@ -198,6 +210,43 @@ const renderDiagnostics = (diagnostics: SinglePhaseDiagnostics): void => {
       diagnostics.totalMomentumY !== null &&
       Math.abs(diagnostics.totalMomentumY) <= 1e-4;
     validationResult.textContent = passed ? "Pass" : "Fail";
+    validationResult.dataset.state = passed ? "healthy" : "error";
+  } else if (singlePhaseScenario === "thermal-diffusion") {
+    const expectedAmplitude =
+      0.25 *
+      Math.exp(
+        -0.02 *
+          Math.pow((2 * Math.PI) / SINGLE_PHASE_WIDTH, 2) *
+          diagnostics.simulationStep,
+      );
+    const observedAmplitude =
+      diagnostics.minimumTemperature === null ||
+      diagnostics.maximumTemperature === null
+        ? null
+        : (diagnostics.maximumTemperature - diagnostics.minimumTemperature) / 2;
+    const relativeAmplitudeError =
+      observedAmplitude === null
+        ? null
+        : Math.abs(observedAmplitude - expectedAmplitude) / expectedAmplitude;
+    const observedMean =
+      diagnostics.minimumTemperature === null ||
+      diagnostics.maximumTemperature === null
+        ? null
+        : (diagnostics.maximumTemperature + diagnostics.minimumTemperature) / 2;
+    const passed =
+      diagnostics.nonFiniteCellCount === 0 &&
+      diagnostics.maximumSpeed !== null &&
+      diagnostics.maximumSpeed <= 1e-6 &&
+      observedMean !== null &&
+      Math.abs(observedMean - 0.4) <= 1e-5 &&
+      relativeAmplitudeError !== null &&
+      relativeAmplitudeError <= 5e-4 &&
+      diagnostics.averageDensity !== null &&
+      Math.abs(diagnostics.averageDensity - 1) <= 1e-4;
+    validationResult.textContent =
+      relativeAmplitudeError === null
+        ? "Unavailable"
+        : `${passed ? "Pass" : "Fail"} · amplitude error ${relativeAmplitudeError.toExponential(2)}`;
     validationResult.dataset.state = passed ? "healthy" : "error";
   }
 };

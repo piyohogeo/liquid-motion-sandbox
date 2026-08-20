@@ -71,6 +71,17 @@ maximum speed is at most `1e-6`, temperature differs from `0.5` by at most
 `1e-6`, average density differs from one by at most `1e-4`, and each component
 of total momentum is at most `1e-4` in magnitude.
 
+The `?solver=phase1&case=thermal-diffusion` case initializes
+`T(x) = 0.4 + 0.25 sin(2 pi x / 256)` with periodic thermal boundaries,
+diffusivity `alpha = 0.02`, zero gravity, and an initially resting fluid. At
+diagnostic step `n`, its measured amplitude is compared with the continuous
+reference `0.25 exp(-alpha (2 pi / 256)^2 n)`. The case passes when relative
+amplitude error is at most `5e-4`, mean-temperature error is at most `1e-5`,
+maximum speed is at most `1e-6`, average-density error is at most `1e-4`, and
+no non-finite cells occur. Periodicity is enabled only for this isolated
+validation scenario; the interactive thermal-convection case keeps its fixed
+top/bottom and adiabatic side boundaries.
+
 This is deliberately a single-phase checkpoint. It does not yet implement the
 conserved phase field, chemical potential, surface tension, or multiphase
 coupling required for the final Phase 1 solver.
@@ -91,3 +102,9 @@ The same headless Chrome configuration ran the uniform-rest case for five
 seconds. It reported exactly zero maximum speed and total momentum, temperature
 range `0.5000 … 0.5000`, average density `1.000000`, zero non-finite cells, and
 an overall `Pass` result at 59.9 simulation steps/s.
+
+The periodic thermal-diffusion case also ran for five seconds at 60.0
+simulation steps/s. After approximately 300 steps, its relative amplitude
+error against analytic decay was `1.95e-5`; maximum speed and total momentum
+remained zero, average density remained `1.000000`, and the non-finite count
+remained zero. The case reported `Pass`.

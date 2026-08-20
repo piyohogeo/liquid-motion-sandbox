@@ -24,7 +24,8 @@ const DIAGNOSTIC_SAMPLE_INTERVAL = 30;
 const DIAGNOSTIC_BYTE_LENGTH = 32;
 
 export type SinglePhaseViewMode = "temperature" | "velocity";
-export type SinglePhaseScenario = "thermal-convection" | "uniform-rest";
+export type SinglePhaseScenario =
+  "thermal-convection" | "uniform-rest" | "thermal-diffusion";
 
 export interface SinglePhaseDiagnostics {
   maximumSpeed: number | null;
@@ -34,6 +35,7 @@ export interface SinglePhaseDiagnostics {
   averageDensity: number | null;
   totalMomentumX: number | null;
   totalMomentumY: number | null;
+  simulationStep: number;
 }
 
 export interface SinglePhaseCallbacks extends ProbeCallbacks {
@@ -74,6 +76,7 @@ export class SinglePhaseThermalSolver {
   private gpuStepMilliseconds: number | null = null;
   private timestampReadPending = false;
   private diagnosticReadPending = false;
+  private simulationStep = 0;
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -331,6 +334,9 @@ export class SinglePhaseThermalSolver {
       for (let x = 0; x < SINGLE_PHASE_WIDTH; x += 1) {
         if (this.scenario === "uniform-rest") {
           temperature[y * SINGLE_PHASE_WIDTH + x] = 0.5;
+        } else if (this.scenario === "thermal-diffusion") {
+          temperature[y * SINGLE_PHASE_WIDTH + x] =
+            0.4 + 0.25 * Math.sin((2 * Math.PI * x) / SINGLE_PHASE_WIDTH);
         } else {
           const perturbation =
             0.06 *
@@ -397,6 +403,7 @@ export class SinglePhaseThermalSolver {
   private readonly frame = (now: number): void => {
     this.resizeCanvas();
     const stepCount = this.stepClock.advance(now);
+    this.simulationStep += stepCount;
     this.writeSimulationUniforms(now);
     this.encodeFrame(stepCount);
     this.framesSinceMetrics += 1;
@@ -541,7 +548,7 @@ export class SinglePhaseThermalSolver {
       void this.readTimestamp(readBuffer, stepCount);
     }
     if (diagnosticReadBuffer) {
-      void this.readDiagnostics(diagnosticReadBuffer);
+      void this.readDiagnostics(diagnosticReadBuffer, this.simulationStep);
     }
   }
 
@@ -555,10 +562,32 @@ export class SinglePhaseThermalSolver {
     view.setFloat32(16, 0.8, true);
     view.setFloat32(20, 0.5, true);
     view.setFloat32(24, 0.18, true);
-    view.setFloat32(28, this.scenario === "uniform-rest" ? 0 : 0.0002, true);
-    view.setFloat32(32, this.scenario === "uniform-rest" ? 0.5 : 1, true);
-    view.setFloat32(36, this.scenario === "uniform-rest" ? 0.5 : 0, true);
+    view.setFloat32(
+      28,
+      this.scenario === "thermal-convection" ? 0.0002 : 0,
+      true,
+    );
+    const boundaryTemperature = this.scenario === "uniform-rest" ? 0.5 : 0.4;
+    view.setFloat32(
+      32,
+      this.scenario === "thermal-convection" ? 1 : boundaryTemperature,
+      true,
+    );
+    view.setFloat32(
+      36,
+      this.scenario === "thermal-convection" ? 0 : boundaryTemperature,
+      true,
+    );
     view.setFloat32(40, now / 1000, true);
+    view.setUint32(
+      44,
+      this.scenario === "thermal-diffusion"
+        ? 2
+        : this.scenario === "uniform-rest"
+          ? 1
+          : 0,
+      true,
+    );
     this.device.queue.writeBuffer(this.simulationUniformBuffer, 0, data);
   }
 
@@ -597,7 +626,10 @@ export class SinglePhaseThermalSolver {
     }
   }
 
-  private async readDiagnostics(buffer: GPUBuffer): Promise<void> {
+  private async readDiagnostics(
+    buffer: GPUBuffer,
+    simulationStep: number,
+  ): Promise<void> {
     try {
       await buffer.mapAsync(GPUMapMode.READ);
       const values = new Uint32Array(buffer.getMappedRange());
@@ -615,6 +647,7 @@ export class SinglePhaseThermalSolver {
           validCellCount === 0 ? null : densitySum / validCellCount,
         totalMomentumX: this.bitsToFloat(values[5] ?? 0),
         totalMomentumY: this.bitsToFloat(values[6] ?? 0),
+        simulationStep,
       });
       buffer.unmap();
     } catch {
@@ -626,6 +659,7 @@ export class SinglePhaseThermalSolver {
         averageDensity: null,
         totalMomentumX: null,
         totalMomentumY: null,
+        simulationStep,
       });
     } finally {
       buffer.destroy();

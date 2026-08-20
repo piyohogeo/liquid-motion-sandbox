@@ -10,7 +10,7 @@ struct SimulationUniforms {
   bottomTemperature: f32,
   topTemperature: f32,
   time: f32,
-  padding: f32,
+  scenario: u32,
 }
 
 @group(0) @binding(0) var<storage, read> temperatureSource: array<f32>;
@@ -22,7 +22,11 @@ fn cellIndex(position: vec2<u32>) -> u32 {
   return position.y * params.grid.x + position.x;
 }
 
-fn clamped(position: vec2<i32>) -> vec2<u32> {
+fn neighbor(position: vec2<i32>) -> vec2<u32> {
+  if (params.scenario == 2u) {
+    let dimensions = vec2<i32>(params.grid);
+    return vec2<u32>((position + dimensions) % dimensions);
+  }
   return vec2<u32>(clamp(position, vec2<i32>(0), vec2<i32>(params.grid) - 1));
 }
 
@@ -50,20 +54,20 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let index = cellIndex(id.xy);
-  if (id.y == 0u) {
+  if (params.scenario != 2u && id.y == 0u) {
     temperatureDestination[index] = params.topTemperature;
     return;
   }
-  if (id.y + 1u == params.grid.y) {
+  if (params.scenario != 2u && id.y + 1u == params.grid.y) {
     temperatureDestination[index] = params.bottomTemperature;
     return;
   }
 
   let cell = vec2<i32>(id.xy);
-  let westPosition = clamped(cell + vec2<i32>(-1, 0));
-  let eastPosition = clamped(cell + vec2<i32>(1, 0));
-  let northPosition = clamped(cell + vec2<i32>(0, -1));
-  let southPosition = clamped(cell + vec2<i32>(0, 1));
+  let westPosition = neighbor(cell + vec2<i32>(-1, 0));
+  let eastPosition = neighbor(cell + vec2<i32>(1, 0));
+  let northPosition = neighbor(cell + vec2<i32>(0, -1));
+  let southPosition = neighbor(cell + vec2<i32>(0, 1));
   let center = temperatureSource[index];
   let west = temperatureSource[cellIndex(westPosition)];
   let east = temperatureSource[cellIndex(eastPosition)];
@@ -97,7 +101,7 @@ struct SimulationUniforms {
   bottomTemperature: f32,
   topTemperature: f32,
   time: f32,
-  padding: f32,
+  scenario: u32,
 }
 
 @group(0) @binding(0) var<storage, read> distributionsSource: array<f32>;
@@ -169,7 +173,7 @@ struct SimulationUniforms {
   bottomTemperature: f32,
   topTemperature: f32,
   time: f32,
-  padding: f32,
+  scenario: u32,
 }
 
 @group(0) @binding(0) var<storage, read> distributionsPostCollision: array<f32>;
@@ -218,7 +222,7 @@ struct SimulationUniforms {
   bottomTemperature: f32,
   topTemperature: f32,
   time: f32,
-  padding: f32,
+  scenario: u32,
 }
 
 struct DiagnosticOutput {
