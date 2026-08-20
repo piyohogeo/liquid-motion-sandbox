@@ -129,3 +129,24 @@ After adding the three flow passes, uniform rest, periodic droplet relaxation,
 controlled advection, and no-flux wall regression cases remained passing. The
 next checkpoint adds phase-dependent density and viscosity, then a
 phase-field-consistent capillary force to close the two-way coupling loop.
+
+## Phase-dependent material candidate
+
+The first Phase 2 material interpolation is deliberately a lattice-unit,
+quasi-incompressible Boussinesq candidate rather than a claim about calibrated
+physical material properties. The distribution field keeps reference density
+one. `phi` controls the density used by body force and the BGK relaxation time:
+
+```text
+rho_ref(phi) = mix(1.00, 1.02, phi)
+rho(phi, T)  = rho_ref(phi) [1 - 0.18 (T - 0.5)]
+tau(phi)     = mix(0.80, 1.10, phi)
+nu(phi)      = [tau(phi) - 0.5] / 3
+```
+
+Thus the carrier and dispersed lattice viscosities are `0.10` and `0.20`.
+Buoyancy uses `[rho(phi, T) - 1] g`; a cold `phi=1` region is heavier than the
+reference and a sufficiently warm region is lighter. The CPU reference checks
+both endpoints, diffuse-interface interpolation, the warm/cold sign change,
+and the practical BGK bound `0.5 < tau < 2`. Independent temperature curves and
+user-facing material controls remain Phase 3 work.
