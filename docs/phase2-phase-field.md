@@ -207,17 +207,18 @@ Four focused cases now expose compact GPU measurements without full-field CPU
 readback:
 
 - `coalescence` starts two tangent diffuse droplets with midpoint `phi = 0.5`;
-  after 633 steps the neck reached `0.676763`, demonstrating topology change
+  after 1,834 steps the neck reached `0.742341`, demonstrating topology change
   through the field equations rather than blob identity or scripted merging;
 - `laplace-droplet` measures D2Q9 pressure as `rho / 3` in `phi > 0.9` and
-  `phi < 0.1` regions. At 632 steps the jump was `9.982e-6`, 19.8% above the
+  `phi < 0.1` regions. At 1,834 steps the jump was `1.044e-5`, 25.3% above the
   planar-circle reference `sigma / R = 8.333e-6`, inside the initial 30%
   discretization tolerance;
 - `controlled-rise` freezes a warm dispersed-phase temperature profile and
-  moved the phase centroid upward by `2.414e-2` cell after 633 steps;
+  moved the phase centroid upward by `0.1386` cell after 1,833 steps;
 - `controlled-fall` freezes a cool profile and moved the centroid downward by
-  `3.565e-2` cell after 633 steps.
+  `0.2055` cell after 1,834 steps.
 
 All cases preserved the expected direction/sign, phase mass, bounded range, and
-finite fields, with no WebGPU or browser errors. Longer focused runs and the
-30-minute fully coupled stability run are still required before Phase 2 exit.
+finite fields through their 30-second runs, with no WebGPU or browser errors.
+The 30-minute fully coupled stability run is still required before Phase 2
+exit.
