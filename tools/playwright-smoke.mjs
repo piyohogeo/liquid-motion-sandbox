@@ -7,6 +7,8 @@ const applicationUrl =
   process.env.LIQUID_MOTION_URL ?? "http://127.0.0.1:5173/";
 const phase1Enabled =
   new URL(applicationUrl).searchParams.get("solver") === "phase1";
+const phase2Enabled =
+  new URL(applicationUrl).searchParams.get("solver") === "phase2";
 const uniformRestEnabled =
   phase1Enabled &&
   new URL(applicationUrl).searchParams.get("case") === "uniform-rest";
@@ -34,7 +36,11 @@ const sampleIntervalMilliseconds = Number(
 const outputDirectory = path.resolve("test-results", "playwright");
 const screenshotPath = path.join(
   outputDirectory,
-  phase1Enabled ? "phase1-temperature.png" : "phase0-smoke.png",
+  phase2Enabled
+    ? "phase2-phase-field.png"
+    : phase1Enabled
+      ? "phase1-temperature.png"
+      : "phase0-smoke.png",
 );
 const velocityScreenshotPath = path.join(
   outputDirectory,
@@ -134,10 +140,14 @@ try {
       const phaseLabel = document.querySelector("#phase-label");
       const nonFiniteCount = document.querySelector("#non-finite-count");
       const unsupported = document.querySelector("#unsupported");
-      const phase1 = phaseLabel?.textContent?.includes("Phase 1") ?? false;
+      const diagnosticsPhase =
+        phaseLabel?.textContent?.includes("Phase 1") ||
+        phaseLabel?.textContent?.includes("Phase 2") ||
+        false;
       const metricsReady = displayMetric?.textContent?.includes("FPS") ?? false;
       const diagnosticsReady =
-        !phase1 || (nonFiniteCount?.textContent?.includes("cells") ?? false);
+        !diagnosticsPhase ||
+        (nonFiniteCount?.textContent?.includes("cells") ?? false);
       return (
         (metricsReady && diagnosticsReady) ||
         (unsupported instanceof HTMLElement && !unsupported.hidden)
@@ -255,7 +265,7 @@ try {
 
   let benchmark = null;
   let downloadResult = null;
-  if (!phase1Enabled) {
+  if (!phase1Enabled && !phase2Enabled) {
     const downloadPromise = page.waitForEvent("download", { timeout: 10_000 });
     await page.locator("#download-report").click();
     const download = await downloadPromise;
@@ -323,6 +333,8 @@ try {
     (phase1Enabled && stabilitySamples.length === 0) ||
     (phase1Enabled &&
       stabilitySamples.some((sample) => sample.nonFiniteCellCount !== 0)) ||
+    (phase2Enabled && result.metrics.nonFiniteCells !== "0 cells") ||
+    (phase2Enabled && !result.validation?.startsWith("Pass")) ||
     ((uniformRestEnabled ||
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&
@@ -332,6 +344,7 @@ try {
       switchScenario !== "thermal-convection" &&
       !result.validation?.startsWith("Pass")) ||
     (!phase1Enabled &&
+      !phase2Enabled &&
       (benchmark?.schemaVersion !== 1 ||
         !(benchmark?.measurements?.sampleCount > 0)))
   ) {

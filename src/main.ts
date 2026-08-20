@@ -1,6 +1,14 @@
 import "./styles.css";
 import { BenchmarkRecorder } from "./diagnostics/benchmark-report";
 import {
+  PHASE_FIELD_HEIGHT,
+  PHASE_FIELD_PASSES_PER_STEP,
+  PHASE_FIELD_WIDTH,
+  PHASE_FIELD_WORKGROUP_SIZE,
+  PhaseFieldSolver,
+  type PhaseFieldDiagnostics,
+} from "./simulation/gpu/phase-field-solver";
+import {
   PASSES_PER_STEP,
   PROBE_HEIGHT,
   PROBE_WIDTH,
@@ -53,6 +61,8 @@ const resetSimulation = requiredElement<HTMLButtonElement>("reset-simulation");
 const benchmarkRecorder = new BenchmarkRecorder();
 const phase1Enabled =
   new URLSearchParams(location.search).get("solver") === "phase1";
+const phase2Enabled =
+  new URLSearchParams(location.search).get("solver") === "phase2";
 const requestedCase = new URLSearchParams(location.search).get("case");
 const singlePhaseScenario: SinglePhaseScenario =
   phase1Enabled && requestedCase === "uniform-rest"
@@ -64,21 +74,53 @@ const singlePhaseScenario: SinglePhaseScenario =
         : phase1Enabled && requestedCase === "wall-bounceback"
           ? "wall-bounceback"
           : "thermal-convection";
-const runtime = phase1Enabled
+const runtime = phase2Enabled
   ? {
-      width: SINGLE_PHASE_WIDTH,
-      height: SINGLE_PHASE_HEIGHT,
-      passesPerStep: SINGLE_PHASE_PASSES_PER_STEP,
-      workgroupSize: SINGLE_PHASE_WORKGROUP_SIZE,
+      width: PHASE_FIELD_WIDTH,
+      height: PHASE_FIELD_HEIGHT,
+      passesPerStep: PHASE_FIELD_PASSES_PER_STEP,
+      workgroupSize: PHASE_FIELD_WORKGROUP_SIZE,
     }
-  : {
-      width: PROBE_WIDTH,
-      height: PROBE_HEIGHT,
-      passesPerStep: PASSES_PER_STEP,
-      workgroupSize: WORKGROUP_SIZE,
-    };
+  : phase1Enabled
+    ? {
+        width: SINGLE_PHASE_WIDTH,
+        height: SINGLE_PHASE_HEIGHT,
+        passesPerStep: SINGLE_PHASE_PASSES_PER_STEP,
+        workgroupSize: SINGLE_PHASE_WORKGROUP_SIZE,
+      }
+    : {
+        width: PROBE_WIDTH,
+        height: PROBE_HEIGHT,
+        passesPerStep: PASSES_PER_STEP,
+        workgroupSize: WORKGROUP_SIZE,
+      };
 let probeInfo: ProbeInfo | null = null;
 let phase1Solver: SinglePhaseThermalSolver | null = null;
+let phase2Solver: PhaseFieldSolver | null = null;
+
+if (phase2Enabled) {
+  document.title = "Phase 2 | Liquid Motion Sandbox";
+  requiredElement("stage").setAttribute(
+    "aria-label",
+    "Conservative Allen-Cahn phase field",
+  );
+  requiredElement("stage-label").textContent =
+    "GPU-resident conservative phase field";
+  requiredElement("phase-label").textContent = "Phase 2 diagnostics";
+  requiredElement("panel-title").textContent = "Diffuse interface";
+  requiredElement("non-finite-row").hidden = false;
+  requiredElement("temperature-range-row").hidden = false;
+  requiredElement("temperature-range-row").querySelector("dt")!.textContent =
+    "Phase range";
+  requiredElement("average-density-row").hidden = false;
+  requiredElement("average-density-row").querySelector("dt")!.textContent =
+    "Phase mass drift";
+  requiredElement("validation-result-row").hidden = false;
+  reportStatus.textContent =
+    "Benchmark export is currently limited to Phase 0.";
+  requiredElement("runtime-note").textContent =
+    "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact mass, range, and non-finite diagnostics are read back.";
+}
 
 if (phase1Enabled) {
   document.title = "Phase 1 | Liquid Motion Sandbox";
@@ -163,21 +205,23 @@ const renderInfo = (info: ProbeInfo): void => {
       return row;
     }),
   );
-  status.textContent = !phase1Enabled
-    ? "Running a fixed-timestep, GPU-resident field probe."
-    : singlePhaseScenario === "thermal-diffusion"
-      ? "Running periodic thermal diffusion against its analytic decay rate."
-      : singlePhaseScenario === "controlled-buoyancy"
-        ? "Running uniform thermal buoyancy against its expected momentum rate."
-        : singlePhaseScenario === "wall-bounceback"
-          ? "Checking one-step D2Q9 link reflection at the left wall."
-          : singlePhaseScenario === "uniform-rest"
-            ? "Running the uniform-rest collision, streaming, and wall test."
-            : "Running fixed-timestep thermal advection, buoyancy, collision, and streaming.";
+  status.textContent = phase2Enabled
+    ? "Running a fixed-timestep conservative Allen–Cahn phase pass."
+    : !phase1Enabled
+      ? "Running a fixed-timestep, GPU-resident field probe."
+      : singlePhaseScenario === "thermal-diffusion"
+        ? "Running periodic thermal diffusion against its analytic decay rate."
+        : singlePhaseScenario === "controlled-buoyancy"
+          ? "Running uniform thermal buoyancy against its expected momentum rate."
+          : singlePhaseScenario === "wall-bounceback"
+            ? "Checking one-step D2Q9 link reflection at the left wall."
+            : singlePhaseScenario === "uniform-rest"
+              ? "Running the uniform-rest collision, streaming, and wall test."
+              : "Running fixed-timestep thermal advection, buoyancy, collision, and streaming.";
 };
 
 const renderMetrics = (metrics: ProbeMetrics): void => {
-  if (!phase1Enabled) benchmarkRecorder.record(metrics);
+  if (!phase1Enabled && !phase2Enabled) benchmarkRecorder.record(metrics);
   displayFps.textContent = `${metrics.displayFps.toFixed(1)} FPS`;
   stepsPerSecond.textContent = `${metrics.submittedStepsPerSecond.toFixed(1)} / s`;
   dispatchesPerSecond.textContent = `${metrics.submittedDispatchesPerSecond.toFixed(0)} / s`;
@@ -189,10 +233,43 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
     metrics.gpuCapacityStepsPerSecond === null
       ? "Unavailable"
       : `${metrics.gpuCapacityStepsPerSecond.toFixed(1)} steps/s`;
-  if (!phase1Enabled) {
+  if (!phase1Enabled && !phase2Enabled) {
     downloadReport.disabled = false;
     reportStatus.textContent = `${benchmarkRecorder.sampleCount} measurement samples retained.`;
   }
+};
+
+const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
+  maximumSpeed.textContent = "Not coupled yet";
+  nonFiniteCount.textContent =
+    diagnostics.nonFiniteCellCount === null
+      ? "Unavailable"
+      : `${diagnostics.nonFiniteCellCount.toLocaleString()} cells`;
+  nonFiniteCount.dataset.state =
+    diagnostics.nonFiniteCellCount === 0 ? "healthy" : "error";
+  temperatureRange.textContent =
+    diagnostics.minimumPhase === null || diagnostics.maximumPhase === null
+      ? "Unavailable"
+      : `${diagnostics.minimumPhase.toFixed(6)} … ${diagnostics.maximumPhase.toFixed(6)}`;
+  const relativeMassDrift =
+    diagnostics.phaseMass === null || diagnostics.initialPhaseMass === 0
+      ? null
+      : (diagnostics.phaseMass - diagnostics.initialPhaseMass) /
+        diagnostics.initialPhaseMass;
+  averageDensity.textContent =
+    relativeMassDrift === null
+      ? "Unavailable"
+      : relativeMassDrift.toExponential(3);
+  const passed =
+    diagnostics.nonFiniteCellCount === 0 &&
+    diagnostics.minimumPhase !== null &&
+    diagnostics.minimumPhase >= -1e-4 &&
+    diagnostics.maximumPhase !== null &&
+    diagnostics.maximumPhase <= 1 + 1e-4 &&
+    relativeMassDrift !== null &&
+    Math.abs(relativeMassDrift) <= 5e-5;
+  validationResult.textContent = `${passed ? "Pass" : "Fail"} · step ${diagnostics.simulationStep.toLocaleString()}`;
+  validationResult.dataset.state = passed ? "healthy" : "error";
 };
 
 const renderDiagnostics = (diagnostics: SinglePhaseDiagnostics): void => {
@@ -338,7 +415,7 @@ const renderDiagnostics = (diagnostics: SinglePhaseDiagnostics): void => {
 };
 
 const downloadBenchmarkReport = (): void => {
-  if (!probeInfo || phase1Enabled) return;
+  if (!probeInfo || phase1Enabled || phase2Enabled) return;
   const report = benchmarkRecorder.createReport({
     now: new Date(),
     userAgent: navigator.userAgent,
@@ -391,13 +468,17 @@ const start = async (): Promise<void> => {
     onReady: renderInfo,
     onMetrics: renderMetrics,
     onDiagnostics: renderDiagnostics,
+    onPhaseDiagnostics: renderPhaseDiagnostics,
     onDeviceLost: (message: string) =>
       showUnsupported(
         `The GPU device was lost. Reload to restart the simulation. ${message}`,
       ),
   };
   try {
-    if (phase1Enabled) {
+    if (phase2Enabled) {
+      phase2Solver = await PhaseFieldSolver.create(canvas, callbacks);
+      phase2Solver.start();
+    } else if (phase1Enabled) {
       phase1Solver = await SinglePhaseThermalSolver.create(
         canvas,
         callbacks,

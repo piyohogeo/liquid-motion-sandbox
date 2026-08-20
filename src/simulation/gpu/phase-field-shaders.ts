@@ -1,0 +1,196 @@
+export const phaseFieldUpdateShader = /* wgsl */ `
+struct PhaseUniforms {
+  grid: vec2<u32>,
+  timestep: f32,
+  mobility: f32,
+  interfaceWidth: f32,
+  normalEpsilon: f32,
+  padding: vec2<u32>,
+}
+
+@group(0) @binding(0) var<storage, read> source: array<f32>;
+@group(0) @binding(1) var<storage, read_write> destination: array<f32>;
+@group(0) @binding(2) var<uniform> params: PhaseUniforms;
+
+fn wrap(position: vec2<i32>) -> vec2<u32> {
+  let dimensions = vec2<i32>(params.grid);
+  return vec2<u32>((position + dimensions) % dimensions);
+}
+
+fn indexAt(position: vec2<i32>) -> u32 {
+  let wrapped = wrap(position);
+  return wrapped.y * params.grid.x + wrapped.x;
+}
+
+fn phaseAt(position: vec2<i32>) -> f32 {
+  return source[indexAt(position)];
+}
+
+fn normalAt(position: vec2<i32>) -> vec2<f32> {
+  let gradient = 0.5 * vec2<f32>(
+    phaseAt(position + vec2<i32>(1, 0)) - phaseAt(position - vec2<i32>(1, 0)),
+    phaseAt(position + vec2<i32>(0, 1)) - phaseAt(position - vec2<i32>(0, 1)),
+  );
+  let magnitude = length(gradient);
+  return select(vec2<f32>(0.0), gradient / magnitude, magnitude > params.normalEpsilon);
+}
+
+fn compressionAt(position: vec2<i32>) -> f32 {
+  let phase = phaseAt(position);
+  return 4.0 * phase * (1.0 - phase) / params.interfaceWidth;
+}
+
+fn regularizationFlux(a: vec2<i32>, b: vec2<i32>, axis: u32) -> f32 {
+  let gradient = phaseAt(b) - phaseAt(a);
+  let faceNormal = 0.5 * (normalAt(a) + normalAt(b));
+  let faceCompression = 0.5 * (compressionAt(a) + compressionAt(b));
+  let normalComponent = select(faceNormal.x, faceNormal.y, axis == 1u);
+  return -params.mobility * (gradient - faceCompression * normalComponent);
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= params.grid.x || id.y >= params.grid.y) {
+    return;
+  }
+  let cell = vec2<i32>(id.xy);
+  let east = regularizationFlux(cell, cell + vec2<i32>(1, 0), 0u);
+  let west = regularizationFlux(cell - vec2<i32>(1, 0), cell, 0u);
+  let south = regularizationFlux(cell, cell + vec2<i32>(0, 1), 1u);
+  let north = regularizationFlux(cell - vec2<i32>(0, 1), cell, 1u);
+  let divergence = east - west + south - north;
+  destination[indexAt(cell)] = phaseAt(cell) - params.timestep * divergence;
+}
+`;
+
+export const phaseFieldDiagnosticsShader = /* wgsl */ `
+struct PhaseUniforms {
+  grid: vec2<u32>,
+  timestep: f32,
+  mobility: f32,
+  interfaceWidth: f32,
+  normalEpsilon: f32,
+  padding: vec2<u32>,
+}
+
+struct DiagnosticOutput {
+  nonFiniteCellCount: atomic<u32>,
+  minimumPhaseOrdered: atomic<u32>,
+  maximumPhaseOrdered: atomic<u32>,
+  phaseMassBits: atomic<u32>,
+}
+
+@group(0) @binding(0) var<storage, read> phase: array<f32>;
+@group(0) @binding(1) var<storage, read_write> output: DiagnosticOutput;
+@group(0) @binding(2) var<uniform> params: PhaseUniforms;
+
+fn isNonFinite(value: f32) -> bool {
+  return !(value >= -3.0e38 && value <= 3.0e38);
+}
+
+fn orderedFloatBits(value: f32) -> u32 {
+  let bits = bitcast<u32>(value);
+  return select(~bits, bits | 0x80000000u, (bits & 0x80000000u) == 0u);
+}
+
+fn atomicAddFloat(destination: ptr<storage, atomic<u32>, read_write>, value: f32) {
+  var oldBits = atomicLoad(destination);
+  loop {
+    let result = atomicCompareExchangeWeak(
+      destination,
+      oldBits,
+      bitcast<u32>(bitcast<f32>(oldBits) + value),
+    );
+    if (result.exchanged) {
+      break;
+    }
+    oldBits = result.old_value;
+  }
+}
+
+var<workgroup> minimumPhase: array<f32, 64>;
+var<workgroup> maximumPhase: array<f32, 64>;
+var<workgroup> phaseMass: array<f32, 64>;
+var<workgroup> invalidCount: array<u32, 64>;
+
+@compute @workgroup_size(8, 8)
+fn main(
+  @builtin(global_invocation_id) id: vec3<u32>,
+  @builtin(local_invocation_index) localIndex: u32,
+) {
+  let inside = id.x < params.grid.x && id.y < params.grid.y;
+  let cell = min(id.y, params.grid.y - 1u) * params.grid.x + min(id.x, params.grid.x - 1u);
+  let value = phase[cell];
+  let invalid = inside && isNonFinite(value);
+  minimumPhase[localIndex] = select(3.0e38, value, inside && !invalid);
+  maximumPhase[localIndex] = select(-3.0e38, value, inside && !invalid);
+  phaseMass[localIndex] = select(0.0, value, inside && !invalid);
+  invalidCount[localIndex] = select(0u, 1u, invalid);
+  workgroupBarrier();
+
+  for (var stride = 32u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      let other = localIndex + stride;
+      minimumPhase[localIndex] = min(minimumPhase[localIndex], minimumPhase[other]);
+      maximumPhase[localIndex] = max(maximumPhase[localIndex], maximumPhase[other]);
+      phaseMass[localIndex] += phaseMass[other];
+      invalidCount[localIndex] += invalidCount[other];
+    }
+    workgroupBarrier();
+  }
+
+  if (localIndex == 0u) {
+    atomicAdd(&output.nonFiniteCellCount, invalidCount[0]);
+    atomicMin(&output.minimumPhaseOrdered, orderedFloatBits(minimumPhase[0]));
+    atomicMax(&output.maximumPhaseOrdered, orderedFloatBits(maximumPhase[0]));
+    atomicAddFloat(&output.phaseMassBits, phaseMass[0]);
+  }
+}
+`;
+
+export const phaseFieldRenderShader = /* wgsl */ `
+struct RenderUniforms {
+  grid: vec2<u32>,
+  viewport: vec2<u32>,
+}
+
+@group(0) @binding(0) var<storage, read> phase: array<f32>;
+@group(0) @binding(1) var<uniform> params: RenderUniforms;
+
+struct VertexOutput { @builtin(position) position: vec4<f32> }
+
+@vertex
+fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+  let positions = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0),
+  );
+  var output: VertexOutput;
+  output.position = vec4<f32>(positions[vertexIndex], 0.0, 1.0);
+  return output;
+}
+
+fn phaseAt(position: vec2<u32>) -> f32 {
+  return phase[position.y * params.grid.x + position.x];
+}
+
+@fragment
+fn fragmentMain(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+  let uv = clamp(position.xy / vec2<f32>(params.viewport), vec2<f32>(0.0), vec2<f32>(0.999999));
+  let gridPosition = uv * vec2<f32>(params.grid - 1u);
+  let low = vec2<u32>(floor(gridPosition));
+  let high = min(low + 1u, params.grid - 1u);
+  let blend = fract(gridPosition);
+  let a = mix(phaseAt(low), phaseAt(vec2<u32>(high.x, low.y)), blend.x);
+  let b = mix(phaseAt(vec2<u32>(low.x, high.y)), phaseAt(high), blend.x);
+  let value = clamp(mix(a, b, blend.y), 0.0, 1.0);
+  let outside = vec3<f32>(0.012, 0.018, 0.055);
+  let interfaceColor = vec3<f32>(0.84, 0.12, 0.78);
+  let inside = vec3<f32>(1.0, 0.37, 0.06);
+  let color = select(
+    mix(outside, interfaceColor, value * 2.0),
+    mix(interfaceColor, inside, (value - 0.5) * 2.0),
+    value >= 0.5,
+  );
+  return vec4<f32>(color, 1.0);
+}
+`;
