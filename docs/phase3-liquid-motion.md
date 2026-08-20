@@ -111,3 +111,24 @@ the documented buoyancy coupling. Playwright selected both tools and applied
 them at 40%, 60% and 60%, 60% canvas positions. The GPU workload continued at
 about 60 steps/s with bounded fields and zero WebGPU, console, page, or request
 errors.
+
+## Cycle trajectory diagnostics
+
+Phase 3 now reports the phase-weighted wax-like temperature and vertical phase
+centroid using the existing compact GPU reduction. Temperature is included in
+non-finite detection. Only the additional aggregate is read back; no full field
+transfer was introduced.
+
+The first untouched-default exploration ran for five minutes and 18,021 steps.
+It retained 297 one-second samples, zero non-finite or browser errors, at least
+59.9 FPS and 59.9 steps/s. Maximum speed reached `4.056e-2`, worst phase-mass
+drift was `2.492e-5`, and the centroid moved upward by 9.433 cells. Of 296
+sample intervals, 267 moved upward by more than 0.01 cell, 29 were effectively
+flat, and none moved downward.
+
+This is stable buoyant rise, not a completed cycle. The initial wax-like average
+temperature is about `0.765`, already above the `0.598` density crossover, and
+the large pool does not reach the cooled region within five minutes. The next
+tuning work must shorten the thermal/travel timescale while preserving bounded
+speed and phase mass; this run is recorded as a rejected cycle candidate rather
+than a Phase 3 acceptance result.

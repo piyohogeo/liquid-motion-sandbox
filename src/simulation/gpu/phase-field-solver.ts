@@ -21,7 +21,7 @@ export const PHASE_FIELD_WIDTH = 256;
 export const PHASE_FIELD_HEIGHT = 512;
 export const PHASE_FIELD_PASSES_PER_STEP = 4;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
-const DIAGNOSTIC_BYTES = 48;
+const DIAGNOSTIC_BYTES = 52;
 
 export type PhaseFieldScenario =
   | "droplet-relaxation"
@@ -49,6 +49,7 @@ export interface PhaseFieldDiagnostics {
   initialPhaseCenterY: number;
   pressureJump: number | null;
   midpointPhase: number | null;
+  phaseAverageTemperature: number | null;
   simulationStep: number;
 }
 
@@ -81,7 +82,10 @@ export class PhaseFieldSolver {
     [GPUBindGroup, GPUBindGroup],
   ];
   private readonly streamingBindGroup: GPUBindGroup;
-  private readonly diagnosticBindGroups: [GPUBindGroup, GPUBindGroup];
+  private readonly diagnosticBindGroups: [
+    [GPUBindGroup, GPUBindGroup],
+    [GPUBindGroup, GPUBindGroup],
+  ];
   private readonly renderBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly temperatureInteractionBindGroups: [
     GPUBindGroup,
@@ -256,14 +260,24 @@ export class PhaseFieldSolver {
           { binding: 3, resource: { buffer: this.distributionBuffers[0] } },
         ],
       });
-    const diagnosticGroup = (source: 0 | 1): GPUBindGroup =>
+    const diagnosticGroup = (
+      phaseSource: 0 | 1,
+      temperatureSource: 0 | 1,
+    ): GPUBindGroup =>
       device.createBindGroup({
         layout: this.diagnosticsPipeline.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: this.phaseBuffers[source] } },
+          {
+            binding: 0,
+            resource: { buffer: this.phaseBuffers[phaseSource] },
+          },
           { binding: 1, resource: { buffer: this.diagnosticBuffer } },
           { binding: 2, resource: { buffer: this.phaseUniformBuffer } },
           { binding: 3, resource: { buffer: this.distributionBuffers[0] } },
+          {
+            binding: 4,
+            resource: { buffer: this.temperatureBuffers[temperatureSource] },
+          },
         ],
       });
     const renderGroup = (source: 0 | 1): GPUBindGroup =>
@@ -316,7 +330,10 @@ export class PhaseFieldSolver {
         { binding: 2, resource: { buffer: this.flowUniformBuffer } },
       ],
     });
-    this.diagnosticBindGroups = [diagnosticGroup(0), diagnosticGroup(1)];
+    this.diagnosticBindGroups = [
+      [diagnosticGroup(0, 0), diagnosticGroup(0, 1)],
+      [diagnosticGroup(1, 0), diagnosticGroup(1, 1)],
+    ];
     this.renderBindGroups = [renderGroup(0), renderGroup(1)];
     this.temperatureInteractionBindGroups = this.temperatureBuffers.map(
       (buffer) =>
@@ -671,7 +688,12 @@ export class PhaseFieldSolver {
     if (sampleDiagnostics) {
       const pass = encoder.beginComputePass();
       pass.setPipeline(this.diagnosticsPipeline);
-      pass.setBindGroup(0, this.diagnosticBindGroups[this.phaseSourceIndex]);
+      pass.setBindGroup(
+        0,
+        this.diagnosticBindGroups[this.phaseSourceIndex][
+          this.temperatureSourceIndex
+        ],
+      );
       pass.dispatchWorkgroups(
         PHASE_FIELD_WIDTH / PHASE_FIELD_WORKGROUP_SIZE,
         PHASE_FIELD_HEIGHT / PHASE_FIELD_WORKGROUP_SIZE,
@@ -792,6 +814,10 @@ export class PhaseFieldSolver {
         initialPhaseCenterY: this.initialPhaseCenterY,
         pressureJump: this.pressureJump(values),
         midpointPhase: this.bitsToFloat(values[11] ?? 0),
+        phaseAverageTemperature:
+          phaseMass === 0
+            ? null
+            : this.bitsToFloat(values[12] ?? 0) / phaseMass,
         simulationStep,
       });
       buffer.unmap();
@@ -809,6 +835,7 @@ export class PhaseFieldSolver {
         initialPhaseCenterY: this.initialPhaseCenterY,
         pressureJump: null,
         midpointPhase: null,
+        phaseAverageTemperature: null,
         simulationStep,
       });
     } finally {
@@ -818,7 +845,7 @@ export class PhaseFieldSolver {
   }
 
   private resetDiagnostics(): void {
-    const reset = new Uint32Array(12);
+    const reset = new Uint32Array(13);
     reset[1] = this.orderedFloatBits(3e38);
     reset[2] = this.orderedFloatBits(-3e38);
     this.device.queue.writeBuffer(this.diagnosticBuffer, 0, reset);

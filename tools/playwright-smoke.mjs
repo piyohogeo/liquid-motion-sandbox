@@ -34,6 +34,8 @@ const expectedScenario =
       ? "droplet-relaxation"
       : "thermal-convection");
 const testReset = process.env.LIQUID_MOTION_TEST_RESET === "true";
+const testPhase3Controls =
+  process.env.LIQUID_MOTION_TEST_PHASE3_CONTROLS !== "false";
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -125,6 +127,10 @@ const normalizeSample = (elapsedMilliseconds, raw) => {
     validation: raw.validation,
     phaseMassDrift: phase2Enabled ? numericPrefix(raw.averageDensity) : null,
     auxiliary: phase2Enabled ? raw.totalMomentum : null,
+    verticalShift: phase3Enabled ? numericPrefix(raw.totalMomentum) : null,
+    phaseAverageTemperature: phase3Enabled
+      ? numericPrefix(raw.phaseTemperature)
+      : null,
   };
 };
 
@@ -215,7 +221,7 @@ try {
   let phase3ControlsTested = null;
   let phase3PauseStepTested = null;
   let phase3PointerToolsTested = null;
-  if (phase3Enabled) {
+  if (phase3Enabled && testPhase3Controls) {
     await page.locator("#heater-position").fill("0.3");
     await page.locator("#heater-width").fill("0.25");
     await page.locator("#heater-temperature").fill("0.9");
@@ -295,6 +301,7 @@ try {
         temperatureRange: text("#temperature-range"),
         averageDensity: text("#average-density"),
         totalMomentum: text("#total-momentum"),
+        phaseTemperature: text("#phase-temperature"),
         validation: text("#validation-result"),
       };
     });
@@ -350,6 +357,7 @@ try {
         temperatureRange: text("#temperature-range"),
         averageDensity: text("#average-density"),
         totalMomentum: text("#total-momentum"),
+        phaseTemperature: text("#phase-temperature"),
       },
       adapter: Object.fromEntries(
         adapterRows.map(({ label, value }) => [label, value]),
@@ -444,9 +452,11 @@ try {
     (phase2Enabled &&
       stabilitySamples.some((sample) => sample.nonFiniteCellCount !== 0)) ||
     (phase3Enabled &&
+      testPhase3Controls &&
       (!phase3PauseStepTested?.held ||
         !phase3PauseStepTested?.advancedExactlyOnce)) ||
     (phase3Enabled &&
+      testPhase3Controls &&
       (!phase3PointerToolsTested?.heatApplied ||
         !phase3PointerToolsTested?.coolApplied)) ||
     ((uniformRestEnabled ||

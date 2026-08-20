@@ -50,6 +50,7 @@ const nonFiniteCount = requiredElement<HTMLElement>("non-finite-count");
 const temperatureRange = requiredElement<HTMLElement>("temperature-range");
 const averageDensity = requiredElement<HTMLElement>("average-density");
 const totalMomentum = requiredElement<HTMLElement>("total-momentum");
+const phaseTemperature = requiredElement<HTMLElement>("phase-temperature");
 const validationResult = requiredElement<HTMLElement>("validation-result");
 const adapterDetails = requiredElement<HTMLElement>("adapter-details");
 const downloadReport = requiredElement<HTMLButtonElement>("download-report");
@@ -180,15 +181,18 @@ if (phase2Enabled) {
   requiredElement("average-density-row").querySelector("dt")!.textContent =
     "Phase mass drift";
   requiredElement("total-momentum-row").hidden = false;
+  requiredElement("phase-temperature-row").hidden = !phase3Enabled;
   requiredElement("total-momentum-row").querySelector("dt")!.textContent =
-    phaseFieldScenario === "coalescence"
-      ? "Neck phase"
-      : phaseFieldScenario === "laplace-droplet"
-        ? "Pressure jump"
-        : phaseFieldScenario === "controlled-rise" ||
-            phaseFieldScenario === "controlled-fall"
-          ? "Vertical shift"
-          : "Centroid error";
+    phaseFieldScenario === "liquid-motion"
+      ? "Vertical shift"
+      : phaseFieldScenario === "coalescence"
+        ? "Neck phase"
+        : phaseFieldScenario === "laplace-droplet"
+          ? "Pressure jump"
+          : phaseFieldScenario === "controlled-rise" ||
+              phaseFieldScenario === "controlled-fall"
+            ? "Vertical shift"
+            : "Centroid error";
   requiredElement("validation-result-row").hidden = false;
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
@@ -371,19 +375,26 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
       ? null
       : diagnostics.phaseCenterY - diagnostics.initialPhaseCenterY;
   totalMomentum.textContent =
-    phaseFieldScenario === "coalescence" && diagnostics.midpointPhase !== null
-      ? diagnostics.midpointPhase.toFixed(6)
-      : phaseFieldScenario === "laplace-droplet" &&
-          diagnostics.pressureJump !== null
-        ? diagnostics.pressureJump.toExponential(3)
-        : (phaseFieldScenario === "controlled-rise" ||
-              phaseFieldScenario === "controlled-fall") &&
-            verticalShift !== null
-          ? `${verticalShift.toExponential(3)} cells`
-          : phaseFieldScenario === "controlled-advection" &&
-              centroidError !== null
-            ? centroidError.toExponential(3)
-            : "—";
+    phaseFieldScenario === "liquid-motion" && verticalShift !== null
+      ? `${verticalShift.toFixed(3)} cells`
+      : phaseFieldScenario === "coalescence" &&
+          diagnostics.midpointPhase !== null
+        ? diagnostics.midpointPhase.toFixed(6)
+        : phaseFieldScenario === "laplace-droplet" &&
+            diagnostics.pressureJump !== null
+          ? diagnostics.pressureJump.toExponential(3)
+          : (phaseFieldScenario === "controlled-rise" ||
+                phaseFieldScenario === "controlled-fall") &&
+              verticalShift !== null
+            ? `${verticalShift.toExponential(3)} cells`
+            : phaseFieldScenario === "controlled-advection" &&
+                centroidError !== null
+              ? centroidError.toExponential(3)
+              : "—";
+  phaseTemperature.textContent =
+    diagnostics.phaseAverageTemperature === null
+      ? "Unavailable"
+      : diagnostics.phaseAverageTemperature.toFixed(4);
   const phaseBoundTolerance =
     phaseFieldScenario === "thermal-flow-advection" ||
     phaseFieldScenario === "liquid-motion" ||
