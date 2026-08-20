@@ -190,3 +190,19 @@ maximum phase `1.000025`, with no non-finite or browser errors. Diffusivity
 `0.08`, buoyancy `3e-4`, and 80% heater width are promoted to the provisional
 default with this initial condition. This promotion advances the playable
 candidate; it is not yet a sustained-cycle exit claim.
+
+## Normal-tier runtime path
+
+The phase-field solver now accepts a runtime grid size instead of allocating
+and dispatching against Low-tier constants. `?solver=phase3&quality=normal`
+selects the 512 x 1024 Normal tier; omitting `quality=normal` retains the
+256 x 512 Low tier used for cycle tuning. Initial geometry is scaled with the
+grid so both tiers represent the same normalized placement and droplet size.
+
+A 30-second headless Playwright run on the development NVIDIA Ampere adapter
+confirmed the Normal grid, four passes per physical step, and 44 MiB of primary
+GPU-resident fields. It sustained 59.9 display FPS and 59.9 submitted steps/s;
+the timestamp query reported 0.33 ms per GPU step. The run ended with zero
+non-finite cells and no console, page, failed-request, or WebGPU validation
+errors. This exceeds the initial 30 steps/s Normal target on this adapter, but
+does not substitute for measurement on the specified RTX 3080 Ti/3090 target.

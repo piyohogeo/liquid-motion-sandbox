@@ -2,6 +2,8 @@ import "./styles.css";
 import { BenchmarkRecorder } from "./diagnostics/benchmark-report";
 import {
   PHASE_FIELD_HEIGHT,
+  PHASE_FIELD_NORMAL_HEIGHT,
+  PHASE_FIELD_NORMAL_WIDTH,
   PHASE_FIELD_PASSES_PER_STEP,
   PHASE_FIELD_WIDTH,
   PHASE_FIELD_WORKGROUP_SIZE,
@@ -76,9 +78,14 @@ const pointerTool = requiredElement<HTMLSelectElement>("pointer-tool");
 const pointerToolStatus = requiredElement<HTMLElement>("pointer-tool-status");
 const benchmarkRecorder = new BenchmarkRecorder();
 const requestedSolver = new URLSearchParams(location.search).get("solver");
+const requestedQuality = new URLSearchParams(location.search).get("quality");
 const phase1Enabled = requestedSolver === "phase1";
 const phase3Enabled = requestedSolver === "phase3";
 const phase2Enabled = requestedSolver === "phase2" || phase3Enabled;
+const phaseFieldGrid =
+  requestedQuality === "normal"
+    ? { width: PHASE_FIELD_NORMAL_WIDTH, height: PHASE_FIELD_NORMAL_HEIGHT }
+    : { width: PHASE_FIELD_WIDTH, height: PHASE_FIELD_HEIGHT };
 const requestedCase = new URLSearchParams(location.search).get("case");
 const singlePhaseScenario: SinglePhaseScenario =
   phase1Enabled && requestedCase === "uniform-rest"
@@ -113,8 +120,8 @@ const phaseFieldScenario: PhaseFieldScenario = phase3Enabled
                     : "droplet-relaxation";
 const runtime = phase2Enabled
   ? {
-      width: PHASE_FIELD_WIDTH,
-      height: PHASE_FIELD_HEIGHT,
+      width: phaseFieldGrid.width,
+      height: phaseFieldGrid.height,
       passesPerStep: PHASE_FIELD_PASSES_PER_STEP,
       workgroupSize: PHASE_FIELD_WORKGROUP_SIZE,
     }
@@ -747,6 +754,7 @@ const start = async (): Promise<void> => {
         canvas,
         callbacks,
         phaseFieldScenario,
+        phaseFieldGrid,
       );
       phase2Solver.start();
     } else if (phase1Enabled) {

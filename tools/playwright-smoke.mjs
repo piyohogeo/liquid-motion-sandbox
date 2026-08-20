@@ -370,6 +370,11 @@ try {
       scenario: scenario instanceof HTMLSelectElement ? scenario.value : null,
       webGpuExposed: "gpu" in navigator,
       status: text("#status"),
+      workload: {
+        gridSize: text("#grid-size"),
+        passCount: text("#pass-count"),
+        fieldMemory: text("#field-memory"),
+      },
       unsupportedVisible:
         unsupported instanceof HTMLElement && !unsupported.hidden,
       unsupportedMessage: text("#unsupported p"),
@@ -422,6 +427,7 @@ try {
       durationMilliseconds: settleMilliseconds,
       sampleIntervalMilliseconds,
       adapter: result.adapter,
+      workload: result.workload,
       canvas: result.canvas,
       consoleErrors,
       pageErrors,

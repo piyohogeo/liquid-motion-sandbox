@@ -24,6 +24,8 @@ import {
 
 export const PHASE_FIELD_WIDTH = 256;
 export const PHASE_FIELD_HEIGHT = 512;
+export const PHASE_FIELD_NORMAL_WIDTH = 512;
+export const PHASE_FIELD_NORMAL_HEIGHT = 1024;
 export const PHASE_FIELD_PASSES_PER_STEP = 4;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
 const DIAGNOSTIC_BYTES = 52;
@@ -60,6 +62,11 @@ export interface PhaseFieldDiagnostics {
 
 export interface PhaseFieldCallbacks extends ProbeCallbacks {
   onPhaseDiagnostics(diagnostics: PhaseFieldDiagnostics): void;
+}
+
+export interface PhaseFieldGridSize {
+  width: number;
+  height: number;
 }
 
 export class PhaseFieldSolver {
@@ -131,6 +138,7 @@ export class PhaseFieldSolver {
     private readonly device: GPUDevice,
     private readonly callbacks: PhaseFieldCallbacks,
     private readonly scenario: PhaseFieldScenario,
+    private readonly grid: PhaseFieldGridSize,
   ) {
     const context = canvas.getContext("webgpu");
     if (!context) throw new Error("Could not create a WebGPU canvas context.");
@@ -138,7 +146,7 @@ export class PhaseFieldSolver {
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device, format, alphaMode: "opaque" });
 
-    const fieldBytes = PHASE_FIELD_WIDTH * PHASE_FIELD_HEIGHT * 4;
+    const fieldBytes = grid.width * grid.height * 4;
     const createField = (label: string): GPUBuffer =>
       device.createBuffer({
         label,
@@ -153,7 +161,7 @@ export class PhaseFieldSolver {
     const createDistributions = (label: string): GPUBuffer =>
       device.createBuffer({
         label,
-        size: PHASE_FIELD_WIDTH * PHASE_FIELD_HEIGHT * 9 * 4,
+        size: grid.width * grid.height * 9 * 4,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
     this.distributionBuffers = [
@@ -376,7 +384,12 @@ export class PhaseFieldSolver {
     canvas: HTMLCanvasElement,
     callbacks: PhaseFieldCallbacks,
     scenario: PhaseFieldScenario = "droplet-relaxation",
+    grid: PhaseFieldGridSize = {
+      width: PHASE_FIELD_WIDTH,
+      height: PHASE_FIELD_HEIGHT,
+    },
   ): Promise<PhaseFieldSolver> {
+    validateGridSize(grid);
     const adapter = await navigator.gpu.requestAdapter({
       powerPreference: "high-performance",
     });
@@ -394,6 +407,7 @@ export class PhaseFieldSolver {
       device,
       callbacks,
       scenario,
+      grid,
     );
     const error = await device.popErrorScope();
     if (error) {
@@ -460,8 +474,8 @@ export class PhaseFieldSolver {
     }
     const data = new ArrayBuffer(32);
     const view = new DataView(data);
-    view.setUint32(0, PHASE_FIELD_WIDTH, true);
-    view.setUint32(4, PHASE_FIELD_HEIGHT, true);
+    view.setUint32(0, this.grid.width, true);
+    view.setUint32(4, this.grid.height, true);
     view.setFloat32(8, normalizedX, true);
     view.setFloat32(12, normalizedY, true);
     view.setFloat32(16, 0.06, true);
@@ -479,8 +493,8 @@ export class PhaseFieldSolver {
     for (const bindGroup of this.temperatureInteractionBindGroups) {
       pass.setBindGroup(0, bindGroup);
       pass.dispatchWorkgroups(
-        Math.ceil(PHASE_FIELD_WIDTH / PHASE_FIELD_WORKGROUP_SIZE),
-        Math.ceil(PHASE_FIELD_HEIGHT / PHASE_FIELD_WORKGROUP_SIZE),
+        Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+        Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
       );
     }
     pass.end();
@@ -488,26 +502,30 @@ export class PhaseFieldSolver {
   }
 
   private initialize(): void {
-    const phase = new Float32Array(PHASE_FIELD_WIDTH * PHASE_FIELD_HEIGHT);
+    const phase = new Float32Array(this.grid.width * this.grid.height);
+    const scaleX = this.grid.width / PHASE_FIELD_WIDTH;
+    const scaleY = this.grid.height / PHASE_FIELD_HEIGHT;
+    const radiusScale = Math.min(scaleX, scaleY);
     let phaseMomentX = 0;
     let phaseMomentY = 0;
-    for (let y = 0; y < PHASE_FIELD_HEIGHT; y += 1) {
-      for (let x = 0; x < PHASE_FIELD_WIDTH; x += 1) {
-        const centerX = this.scenario === "wall-no-flux" ? 26 : 128;
+    for (let y = 0; y < this.grid.height; y += 1) {
+      for (let x = 0; x < this.grid.width; x += 1) {
+        const centerX = (this.scenario === "wall-no-flux" ? 26 : 128) * scaleX;
         const centerY =
           this.scenario === "controlled-rise" ||
           this.scenario === "controlled-fall"
-            ? 300
+            ? 300 * scaleY
             : this.scenario === "liquid-motion"
-              ? 448
-              : 256;
+              ? 448 * scaleY
+              : 256 * scaleY;
         const dx = x - centerX;
         const dy = y - centerY;
         const angle = Math.atan2(dy, dx);
         const radius =
           this.scenario === "wall-no-flux"
-            ? 42
+            ? 42 * radiusScale
             : (this.scenario === "liquid-motion" ? 55 : 76) *
+              radiusScale *
               (1 +
                 (this.scenario === "liquid-motion" ? 0.15 : 0.12) *
                   Math.cos(3 * angle));
@@ -515,7 +533,7 @@ export class PhaseFieldSolver {
           this.scenario === "laplace-droplet" ||
           this.scenario === "controlled-rise" ||
           this.scenario === "controlled-fall"
-            ? 60
+            ? 60 * radiusScale
             : radius;
         const signedDistance = baseRadius - Math.hypot(dx, dy);
         let value =
@@ -523,14 +541,16 @@ export class PhaseFieldSolver {
             ? 0.37
             : 0.5 * (1 + Math.tanh((2 * signedDistance) / 6));
         if (this.scenario === "coalescence") {
-          const leftDistance = 46 - Math.hypot(x - 82, y - 256);
-          const rightDistance = 46 - Math.hypot(x - 174, y - 256);
+          const leftDistance =
+            46 * radiusScale - Math.hypot(x - 82 * scaleX, y - 256 * scaleY);
+          const rightDistance =
+            46 * radiusScale - Math.hypot(x - 174 * scaleX, y - 256 * scaleY);
           value = Math.max(
             0.5 * (1 + Math.tanh((2 * leftDistance) / 6)),
             0.5 * (1 + Math.tanh((2 * rightDistance) / 6)),
           );
         }
-        phase[y * PHASE_FIELD_WIDTH + x] = value;
+        phase[y * this.grid.width + x] = value;
         this.initialPhaseMass += value;
         phaseMomentX += value * x;
         phaseMomentY += value * y;
@@ -552,10 +572,10 @@ export class PhaseFieldSolver {
       this.device.queue.writeBuffer(buffer, 0, distributions);
     }
     const temperature = new Float32Array(phase.length);
-    for (let y = 0; y < PHASE_FIELD_HEIGHT; y += 1) {
-      const vertical = y / (PHASE_FIELD_HEIGHT - 1);
-      for (let x = 0; x < PHASE_FIELD_WIDTH; x += 1) {
-        const cell = y * PHASE_FIELD_WIDTH + x;
+    for (let y = 0; y < this.grid.height; y += 1) {
+      const vertical = y / (this.grid.height - 1);
+      for (let x = 0; x < this.grid.width; x += 1) {
+        const cell = y * this.grid.width + x;
         temperature[cell] =
           this.scenario === "controlled-rise"
             ? 0.5 + 0.25 * (phase[cell] ?? 0)
@@ -570,7 +590,7 @@ export class PhaseFieldSolver {
                         0,
                         vertical +
                           0.06 *
-                            Math.sin((2 * Math.PI * x) / PHASE_FIELD_WIDTH) *
+                            Math.sin((2 * Math.PI * x) / this.grid.width) *
                             Math.sin(Math.PI * vertical),
                       ),
                     )
@@ -582,8 +602,8 @@ export class PhaseFieldSolver {
     }
     const uniforms = new ArrayBuffer(32);
     const view = new DataView(uniforms);
-    view.setUint32(0, PHASE_FIELD_WIDTH, true);
-    view.setUint32(4, PHASE_FIELD_HEIGHT, true);
+    view.setUint32(0, this.grid.width, true);
+    view.setUint32(4, this.grid.height, true);
     view.setFloat32(8, 0.05, true);
     view.setFloat32(12, 0.1, true);
     view.setFloat32(16, 6, true);
@@ -670,8 +690,8 @@ export class PhaseFieldSolver {
           this.temperatureBindGroups[this.temperatureSourceIndex],
         );
         pass.dispatchWorkgroups(
-          PHASE_FIELD_WIDTH / PHASE_FIELD_WORKGROUP_SIZE,
-          PHASE_FIELD_HEIGHT / PHASE_FIELD_WORKGROUP_SIZE,
+          Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+          Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
         );
         this.temperatureSourceIndex = this.temperatureSourceIndex === 0 ? 1 : 0;
         pass.setPipeline(this.collisionPipeline);
@@ -682,20 +702,20 @@ export class PhaseFieldSolver {
           ],
         );
         pass.dispatchWorkgroups(
-          PHASE_FIELD_WIDTH / PHASE_FIELD_WORKGROUP_SIZE,
-          PHASE_FIELD_HEIGHT / PHASE_FIELD_WORKGROUP_SIZE,
+          Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+          Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
         );
         pass.setPipeline(this.streamingPipeline);
         pass.setBindGroup(0, this.streamingBindGroup);
         pass.dispatchWorkgroups(
-          PHASE_FIELD_WIDTH / PHASE_FIELD_WORKGROUP_SIZE,
-          PHASE_FIELD_HEIGHT / PHASE_FIELD_WORKGROUP_SIZE,
+          Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+          Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
         );
         pass.setPipeline(this.updatePipeline);
         pass.setBindGroup(0, this.updateBindGroups[this.phaseSourceIndex]);
         pass.dispatchWorkgroups(
-          PHASE_FIELD_WIDTH / PHASE_FIELD_WORKGROUP_SIZE,
-          PHASE_FIELD_HEIGHT / PHASE_FIELD_WORKGROUP_SIZE,
+          Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+          Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
         );
         this.phaseSourceIndex = this.phaseSourceIndex === 0 ? 1 : 0;
       }
@@ -711,15 +731,15 @@ export class PhaseFieldSolver {
         ],
       );
       pass.dispatchWorkgroups(
-        PHASE_FIELD_WIDTH / PHASE_FIELD_WORKGROUP_SIZE,
-        PHASE_FIELD_HEIGHT / PHASE_FIELD_WORKGROUP_SIZE,
+        Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+        Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
       );
       pass.end();
     }
 
     const renderData = new Uint32Array([
-      PHASE_FIELD_WIDTH,
-      PHASE_FIELD_HEIGHT,
+      this.grid.width,
+      this.grid.height,
       this.canvas.width,
       this.canvas.height,
     ]);
@@ -896,8 +916,8 @@ export class PhaseFieldSolver {
       this.scenario === "thermal-flow-advection" ||
       this.scenario === "liquid-motion";
     const thermalBoundary = this.thermalBoundary;
-    view.setUint32(0, PHASE_FIELD_WIDTH, true);
-    view.setUint32(4, PHASE_FIELD_HEIGHT, true);
+    view.setUint32(0, this.grid.width, true);
+    view.setUint32(4, this.grid.height, true);
     view.setFloat32(8, 1, true);
     view.setFloat32(
       12,
@@ -1094,4 +1114,17 @@ const createEquilibriumDistributions = (
     }
   }
   return distributions;
+};
+
+const validateGridSize = (grid: PhaseFieldGridSize): void => {
+  if (
+    !Number.isInteger(grid.width) ||
+    !Number.isInteger(grid.height) ||
+    grid.width < PHASE_FIELD_WORKGROUP_SIZE ||
+    grid.height < PHASE_FIELD_WORKGROUP_SIZE ||
+    grid.width > 16_384 ||
+    grid.height > 16_384
+  ) {
+    throw new Error("Phase-field grid dimensions must be bounded integers.");
+  }
 };
