@@ -70,3 +70,10 @@ and an internal solid mask. The validation contract keeps solid-cell
 distributions at zero, reflects populations on fluid-solid links, preserves a
 uniform rest state, and conserves total fluid population. Channel-flow and
 wall-location accuracy tests remain necessary before selecting this treatment.
+
+A BGK Guo-forcing candidate provides the reference force discretization for a
+future buoyancy pass. In a periodic validation domain it reduces to unforced
+BGK for a zero force field, preserves mass, and changes total momentum by the
+applied lattice impulse. Temperature-dependent density and wall-bounded flow
+are not coupled yet, so this remains a candidate rather than a production force
+scheme.
