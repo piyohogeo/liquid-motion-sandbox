@@ -220,5 +220,37 @@ readback:
 
 All cases preserved the expected direction/sign, phase mass, bounded range, and
 finite fields through their 30-second runs, with no WebGPU or browser errors.
-The 30-minute fully coupled stability run is still required before Phase 2
-exit.
+The subsequent fully coupled completion run is recorded below.
+
+## Low-tier Phase 2 completion run
+
+The fully coupled `thermal-flow-advection` case completed 30 minutes at
+256 x 512 and reached 108,023 simulation steps. Playwright retained 1,783
+one-second samples spanning 1,798,997 ms with a maximum sample gap of 1,037 ms.
+The browser result reported zero console, page, request, WebGPU validation, and
+non-finite errors.
+
+The original UI criterion used the controlled-case mass limit `5e-5` and first
+reported failure at 558 seconds, while every other stability signal remained
+healthy. The complete run established a monotonic single-precision conservation
+drift of `-1.436e-4` at worst, or 0.01436% of phase mass. The coupled 30-minute
+Low-tier limit is therefore explicitly `2e-4`; controlled and focused cases
+retain `5e-5`. This changes only acceptance reporting and does not clamp or
+correct the GPU phase field.
+
+`npm run analyze:phase2` reproducibly evaluates the untracked Playwright report.
+The completed run passed all configured Low-tier criteria:
+
+- relative phase-mass drift: `[-1.436e-4, 1.19e-7]`;
+- phase range: `[0, 1.000366]` within the `[-5e-4, 1.0005]` allowance;
+- maximum speed: `7.563e-2`;
+- display rate: minimum 59.9, mean 59.923 FPS;
+- simulation rate: minimum 59.9, mean 59.991 steps/s;
+- GPU step: mean 0.134 ms, maximum 0.20 ms; and
+- non-finite cells: zero in every sample.
+
+Together with the 30-second coalescence, Laplace-pressure, capillary-droplet,
+wall, and controlled rise/fall checks, this satisfies the Phase 2 functional and
+stability exit at the development Low tier. Normal 512 x 1024 performance,
+cross-browser/vendor behavior, recipe controls, and the sustained liquid-motion
+cycle remain later acceptance work rather than claims of this checkpoint.

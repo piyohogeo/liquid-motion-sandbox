@@ -304,6 +304,9 @@ try {
       sampleIntervalMilliseconds,
       adapter: result.adapter,
       canvas: result.canvas,
+      consoleErrors,
+      pageErrors,
+      failedRequests,
       samples: stabilitySamples,
     };
     await writeFile(

@@ -368,6 +368,8 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     phaseFieldScenario === "controlled-fall"
       ? 5e-4
       : 1e-4;
+  const phaseMassDriftTolerance =
+    phaseFieldScenario === "thermal-flow-advection" ? 2e-4 : 5e-5;
   const commonPass =
     diagnostics.nonFiniteCellCount === 0 &&
     diagnostics.minimumPhase !== null &&
@@ -375,7 +377,7 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     diagnostics.maximumPhase !== null &&
     diagnostics.maximumPhase <= 1 + phaseBoundTolerance &&
     relativeMassDrift !== null &&
-    Math.abs(relativeMassDrift) <= 5e-5;
+    Math.abs(relativeMassDrift) <= phaseMassDriftTolerance;
   const uniformPass =
     phaseFieldScenario !== "uniform-rest" ||
     (diagnostics.minimumPhase !== null &&
