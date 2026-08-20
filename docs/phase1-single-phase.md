@@ -139,3 +139,27 @@ The wall-bounceback case submitted one isolated streaming step. The reflected
 and baseline populations matched their expected values with maximum absolute
 error `1.26e-9`; temperature remained exactly `0.5`, no non-finite cells
 occurred, and the case reported `Pass`.
+
+## Stability time series
+
+The Playwright smoke path samples the Phase 1 DOM diagnostics at a configurable
+interval and writes `test-results/playwright/phase1-stability.json`. Schema
+version 1 records the URL and scenario, browser channel, adapter, canvas size,
+requested duration and interval, and numeric samples for display FPS,
+simulation steps/s, dispatches/s, GPU step time, maximum speed, non-finite cell
+count, temperature range, average density, total momentum, and validation
+status. The smoke run fails if any recorded sample has a nonzero or unavailable
+non-finite count. Generated reports remain ignored by Git.
+
+`LIQUID_MOTION_SETTLE_MS=1800000` and `LIQUID_MOTION_SAMPLE_MS=1000` provide the
+reproducible 30-minute path required for final Phase 1 acceptance. A shorter
+run is used during ordinary development; the full run must still be performed
+and reviewed before Phase 1 is claimed complete.
+
+The initial time-series verification ran the thermal-convection case for 20
+seconds with a one-second interval and produced 20 schema-version-1 samples.
+Within the recorded interval, display rate was 59.9–60.0 FPS, simulation rate
+was 59.9–61.9 steps/s, maximum speed grew from `9.399e-4` to `3.364e-3`, average
+density stayed within `0.999993–1.000013`, temperature stayed within
+`0.0–1.0`, and every sample reported zero non-finite cells. This verifies the
+reporting path, not the pending 30-minute acceptance run.

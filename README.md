@@ -36,6 +36,18 @@ visible browser run.
 Screenshots and downloaded benchmark reports are written below `test-results/`
 and are not committed.
 
+Phase 1 smoke runs also write a versioned time series to
+`test-results/playwright/phase1-stability.json`. Configure its duration and
+sampling interval in milliseconds with `LIQUID_MOTION_SETTLE_MS` and
+`LIQUID_MOTION_SAMPLE_MS`. For example, a 30-minute PowerShell run is:
+
+```powershell
+$env:LIQUID_MOTION_URL='http://127.0.0.1:5173/?solver=phase1'
+$env:LIQUID_MOTION_SETTLE_MS='1800000'
+$env:LIQUID_MOTION_SAMPLE_MS='1000'
+npm run smoke:browser
+```
+
 ## Verify
 
 ```sh

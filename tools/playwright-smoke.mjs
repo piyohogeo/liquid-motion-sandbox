@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { chromium } from "playwright";
@@ -22,6 +22,9 @@ const wallBouncebackEnabled =
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
+const sampleIntervalMilliseconds = Number(
+  process.env.LIQUID_MOTION_SAMPLE_MS ?? 1_000,
+);
 const outputDirectory = path.resolve("test-results", "playwright");
 const screenshotPath = path.join(
   outputDirectory,
@@ -32,9 +35,46 @@ const velocityScreenshotPath = path.join(
   "phase1-velocity.png",
 );
 const benchmarkPath = path.join(outputDirectory, "phase0-benchmark.json");
+const stabilityPath = path.join(outputDirectory, "phase1-stability.json");
 const consoleErrors = [];
 const pageErrors = [];
 const failedRequests = [];
+
+if (
+  !Number.isFinite(settleMilliseconds) ||
+  settleMilliseconds < 0 ||
+  !Number.isFinite(sampleIntervalMilliseconds) ||
+  sampleIntervalMilliseconds <= 0
+) {
+  throw new Error(
+    "Smoke duration and sample interval must be finite and positive.",
+  );
+}
+
+const numericPrefix = (value) => {
+  const parsed = Number.parseFloat(value ?? "");
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const normalizeSample = (elapsedMilliseconds, raw) => {
+  const temperature = raw.temperatureRange?.split("…") ?? [];
+  const momentum = raw.totalMomentum?.split(",") ?? [];
+  return {
+    elapsedMilliseconds,
+    displayFps: numericPrefix(raw.display),
+    submittedStepsPerSecond: numericPrefix(raw.submittedSteps),
+    submittedDispatchesPerSecond: numericPrefix(raw.submittedDispatches),
+    gpuStepMilliseconds: numericPrefix(raw.gpuStep),
+    maximumSpeed: numericPrefix(raw.maximumSpeed),
+    nonFiniteCellCount: numericPrefix(raw.nonFiniteCells),
+    minimumTemperature: numericPrefix(temperature[0]),
+    maximumTemperature: numericPrefix(temperature[1]),
+    averageDensity: numericPrefix(raw.averageDensity),
+    totalMomentumX: numericPrefix(momentum[0]),
+    totalMomentumY: numericPrefix(momentum[1]),
+    validation: raw.validation,
+  };
+};
 
 await mkdir(outputDirectory, { recursive: true });
 
@@ -87,7 +127,34 @@ try {
     },
     { timeout: 30_000 },
   );
-  await page.waitForTimeout(settleMilliseconds);
+  const captureSample = () =>
+    page.evaluate(() => {
+      const text = (selector) =>
+        document.querySelector(selector)?.textContent?.trim() ?? null;
+      return {
+        display: text("#display-fps"),
+        submittedSteps: text("#steps-per-second"),
+        submittedDispatches: text("#dispatches-per-second"),
+        gpuStep: text("#gpu-step-time"),
+        maximumSpeed: text("#maximum-speed"),
+        nonFiniteCells: text("#non-finite-count"),
+        temperatureRange: text("#temperature-range"),
+        averageDensity: text("#average-density"),
+        totalMomentum: text("#total-momentum"),
+        validation: text("#validation-result"),
+      };
+    });
+  const stabilitySamples = [];
+  const samplingStartedAt = Date.now();
+  while (Date.now() - samplingStartedAt < settleMilliseconds) {
+    const remaining = settleMilliseconds - (Date.now() - samplingStartedAt);
+    await page.waitForTimeout(Math.min(sampleIntervalMilliseconds, remaining));
+    if (phase1Enabled) {
+      stabilitySamples.push(
+        normalizeSample(Date.now() - samplingStartedAt, await captureSample()),
+      );
+    }
+  }
   await page.screenshot({ path: screenshotPath, fullPage: true });
 
   if (phase1Enabled) {
@@ -154,6 +221,31 @@ try {
     };
   }
 
+  let stabilityResult = null;
+  if (phase1Enabled) {
+    const stabilityReport = {
+      schemaVersion: 1,
+      generatedAt: new Date().toISOString(),
+      applicationUrl,
+      browserChannel: executablePath ? null : browserChannel,
+      durationMilliseconds: settleMilliseconds,
+      sampleIntervalMilliseconds,
+      adapter: result.adapter,
+      canvas: result.canvas,
+      samples: stabilitySamples,
+    };
+    await writeFile(
+      stabilityPath,
+      `${JSON.stringify(stabilityReport, null, 2)}\n`,
+      "utf8",
+    );
+    stabilityResult = {
+      savedPath: stabilityPath,
+      schemaVersion: stabilityReport.schemaVersion,
+      sampleCount: stabilitySamples.length,
+    };
+  }
+
   const report = {
     ...result,
     consoleErrors,
@@ -162,6 +254,7 @@ try {
     screenshotPath,
     velocityScreenshotPath: phase1Enabled ? velocityScreenshotPath : null,
     download: downloadResult,
+    stability: stabilityResult,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 
@@ -176,6 +269,9 @@ try {
     (phase1Enabled && result.metrics.temperatureRange === "Unavailable") ||
     (phase1Enabled && result.metrics.averageDensity === "Unavailable") ||
     (phase1Enabled && result.metrics.totalMomentum === "Unavailable") ||
+    (phase1Enabled && stabilitySamples.length === 0) ||
+    (phase1Enabled &&
+      stabilitySamples.some((sample) => sample.nonFiniteCellCount !== 0)) ||
     ((uniformRestEnabled ||
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&
