@@ -39,3 +39,9 @@ Browser-independent reference checks for the next phase cover D2Q9 equilibrium
 mass/momentum recovery and the analytic decay of a periodic thermal-diffusion
 mode. These references do not select the production collision or thermal
 transport scheme; they provide comparison targets for the future WGSL solver.
+
+An explicit two-dimensional diffusion candidate is also exercised against that
+analytic mode. It uses periodic boundaries only for the validation case,
+preserves the mean temperature, rejects non-finite fields, and enforces the
+forward-Euler stability condition `rx + ry <= 0.5`. Selection versus thermal
+LBM remains pending representative GPU measurements.

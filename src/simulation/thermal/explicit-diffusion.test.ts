@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+
+import { periodicThermalModeTemperature } from "../reference/thermal-diffusion";
+import {
+  advancePeriodicDiffusion,
+  evaluateDiffusionStability,
+  type ExplicitDiffusionGrid,
+  type ExplicitDiffusionStep,
+} from "./explicit-diffusion";
+
+const grid: ExplicitDiffusionGrid = {
+  width: 64,
+  height: 4,
+  cellWidth: 2 / 64,
+  cellHeight: 1,
+};
+const step: ExplicitDiffusionStep = {
+  thermalDiffusivity: 0.015,
+  timestep: 0.001,
+};
+
+describe("explicit periodic thermal diffusion candidate", () => {
+  it("preserves a uniform rest field", () => {
+    const source = new Float64Array(grid.width * grid.height).fill(0.375);
+    const result = advancePeriodicDiffusion(source, grid, step);
+
+    expect([...result]).toEqual([...source]);
+  });
+
+  it("preserves mean temperature while diffusing", () => {
+    const source = createSineField();
+    const initialMean = mean(source);
+    let current = source;
+    for (let iteration = 0; iteration < 100; iteration += 1) {
+      current = advancePeriodicDiffusion(current, grid, step);
+    }
+
+    expect(mean(current)).toBeCloseTo(initialMean, 14);
+  });
+
+  it("tracks the analytic sinusoidal decay", () => {
+    let current = createSineField();
+    for (let iteration = 0; iteration < 100; iteration += 1) {
+      current = advancePeriodicDiffusion(current, grid, step);
+    }
+
+    const elapsedTime = 100 * step.timestep;
+    let squaredError = 0;
+    let squaredReference = 0;
+    for (let y = 0; y < grid.height; y += 1) {
+      for (let x = 0; x < grid.width; x += 1) {
+        const position = x * grid.cellWidth;
+        const expected = periodicThermalModeTemperature(position, elapsedTime, {
+          meanTemperature: 0.4,
+          amplitude: 0.25,
+          thermalDiffusivity: step.thermalDiffusivity,
+          wavelength: 2,
+        });
+        const difference = (current[y * grid.width + x] ?? 0) - expected;
+        squaredError += difference * difference;
+        squaredReference += (expected - 0.4) * (expected - 0.4);
+      }
+    }
+
+    expect(Math.sqrt(squaredError / squaredReference)).toBeLessThan(0.0002);
+  });
+
+  it("reports and rejects an unstable timestep", () => {
+    const unstableStep = { ...step, timestep: 1 };
+    expect(evaluateDiffusionStability(grid, unstableStep).stable).toBe(false);
+    expect(() =>
+      advancePeriodicDiffusion(createSineField(), grid, unstableStep),
+    ).toThrow("exceeds 0.5");
+  });
+
+  it("rejects in-place updates and non-finite fields", () => {
+    const source = createSineField();
+    expect(() => advancePeriodicDiffusion(source, grid, step, source)).toThrow(
+      "distinct",
+    );
+    source[3] = Number.NaN;
+    expect(() => advancePeriodicDiffusion(source, grid, step)).toThrow(
+      "non-finite",
+    );
+  });
+});
+
+const createSineField = (): Float64Array => {
+  const field = new Float64Array(grid.width * grid.height);
+  for (let y = 0; y < grid.height; y += 1) {
+    for (let x = 0; x < grid.width; x += 1) {
+      field[y * grid.width + x] = periodicThermalModeTemperature(
+        x * grid.cellWidth,
+        0,
+        {
+          meanTemperature: 0.4,
+          amplitude: 0.25,
+          thermalDiffusivity: step.thermalDiffusivity,
+          wavelength: 2,
+        },
+      );
+    }
+  }
+  return field;
+};
+
+const mean = (values: Float64Array): number =>
+  values.reduce((sum, value) => sum + value, 0) / values.length;
