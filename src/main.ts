@@ -16,6 +16,7 @@ import {
   SINGLE_PHASE_WORKGROUP_SIZE,
   SinglePhaseThermalSolver,
   type SinglePhaseDiagnostics,
+  type SinglePhaseScenario,
   type SinglePhaseViewMode,
 } from "./simulation/gpu/single-phase-thermal-solver";
 
@@ -37,6 +38,10 @@ const gpuStepTime = requiredElement<HTMLElement>("gpu-step-time");
 const gpuCapacity = requiredElement<HTMLElement>("gpu-capacity");
 const maximumSpeed = requiredElement<HTMLElement>("maximum-speed");
 const nonFiniteCount = requiredElement<HTMLElement>("non-finite-count");
+const temperatureRange = requiredElement<HTMLElement>("temperature-range");
+const averageDensity = requiredElement<HTMLElement>("average-density");
+const totalMomentum = requiredElement<HTMLElement>("total-momentum");
+const validationResult = requiredElement<HTMLElement>("validation-result");
 const adapterDetails = requiredElement<HTMLElement>("adapter-details");
 const downloadReport = requiredElement<HTMLButtonElement>("download-report");
 const reportStatus = requiredElement<HTMLElement>("report-status");
@@ -45,6 +50,11 @@ const viewMode = requiredElement<HTMLSelectElement>("view-mode");
 const benchmarkRecorder = new BenchmarkRecorder();
 const phase1Enabled =
   new URLSearchParams(location.search).get("solver") === "phase1";
+const singlePhaseScenario: SinglePhaseScenario =
+  phase1Enabled &&
+  new URLSearchParams(location.search).get("case") === "uniform-rest"
+    ? "uniform-rest"
+    : "thermal-convection";
 const runtime = phase1Enabled
   ? {
       width: SINGLE_PHASE_WIDTH,
@@ -74,10 +84,21 @@ if (phase1Enabled) {
   viewControl.hidden = false;
   requiredElement("maximum-speed-row").hidden = false;
   requiredElement("non-finite-row").hidden = false;
+  requiredElement("temperature-range-row").hidden = false;
+  requiredElement("average-density-row").hidden = false;
+  requiredElement("total-momentum-row").hidden = false;
+  requiredElement("validation-result-row").hidden =
+    singlePhaseScenario !== "uniform-rest";
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
     "This is a GPU-resident single-phase D2Q9 BGK thermal-buoyancy candidate in lattice units. Temperature and velocity views read simulation fields directly on the GPU.";
+  if (singlePhaseScenario === "uniform-rest") {
+    requiredElement("stage-label").textContent = "Uniform rest GPU validation";
+    requiredElement("panel-title").textContent = "Uniform rest";
+    requiredElement("runtime-note").textContent =
+      "Uniform temperature, unit density, zero velocity, and disabled buoyancy should remain at rest under collision, streaming, and wall boundaries.";
+  }
 }
 
 const formatBytes = (bytes: number): string =>
@@ -148,6 +169,37 @@ const renderDiagnostics = (diagnostics: SinglePhaseDiagnostics): void => {
       : `${diagnostics.nonFiniteCellCount.toLocaleString()} cells`;
   nonFiniteCount.dataset.state =
     diagnostics.nonFiniteCellCount === 0 ? "healthy" : "error";
+  temperatureRange.textContent =
+    diagnostics.minimumTemperature === null ||
+    diagnostics.maximumTemperature === null
+      ? "Unavailable"
+      : `${diagnostics.minimumTemperature.toFixed(4)} … ${diagnostics.maximumTemperature.toFixed(4)}`;
+  averageDensity.textContent =
+    diagnostics.averageDensity === null
+      ? "Unavailable"
+      : diagnostics.averageDensity.toFixed(6);
+  totalMomentum.textContent =
+    diagnostics.totalMomentumX === null || diagnostics.totalMomentumY === null
+      ? "Unavailable"
+      : `${diagnostics.totalMomentumX.toExponential(2)}, ${diagnostics.totalMomentumY.toExponential(2)}`;
+  if (singlePhaseScenario === "uniform-rest") {
+    const passed =
+      diagnostics.nonFiniteCellCount === 0 &&
+      diagnostics.maximumSpeed !== null &&
+      diagnostics.maximumSpeed <= 1e-6 &&
+      diagnostics.minimumTemperature !== null &&
+      Math.abs(diagnostics.minimumTemperature - 0.5) <= 1e-6 &&
+      diagnostics.maximumTemperature !== null &&
+      Math.abs(diagnostics.maximumTemperature - 0.5) <= 1e-6 &&
+      diagnostics.averageDensity !== null &&
+      Math.abs(diagnostics.averageDensity - 1) <= 1e-4 &&
+      diagnostics.totalMomentumX !== null &&
+      Math.abs(diagnostics.totalMomentumX) <= 1e-4 &&
+      diagnostics.totalMomentumY !== null &&
+      Math.abs(diagnostics.totalMomentumY) <= 1e-4;
+    validationResult.textContent = passed ? "Pass" : "Fail";
+    validationResult.dataset.state = passed ? "healthy" : "error";
+  }
 };
 
 const downloadBenchmarkReport = (): void => {
@@ -199,7 +251,11 @@ const start = async (): Promise<void> => {
   };
   try {
     if (phase1Enabled) {
-      phase1Solver = await SinglePhaseThermalSolver.create(canvas, callbacks);
+      phase1Solver = await SinglePhaseThermalSolver.create(
+        canvas,
+        callbacks,
+        singlePhaseScenario,
+      );
       phase1Solver.start();
     } else {
       const probe = await WebGpuProbe.create(canvas, callbacks);

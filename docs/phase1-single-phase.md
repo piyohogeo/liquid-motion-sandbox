@@ -57,11 +57,19 @@ diagnostic scale. Timestamp queries, where supported, measure the
 three-dispatch compute pass separately from presentation.
 
 Every 30 rendered frames, a separate GPU reduction scans temperature and all
-nine D2Q9 populations. It atomically counts cells containing non-finite values
-or near-zero density and records the maximum lattice speed. Only the compact
-two-value result is read back; full simulation fields remain GPU-resident. This
-diagnostic dispatch is periodic and is therefore not included in the reported
-three passes per simulation step.
+nine D2Q9 populations. A workgroup reduction followed by compact atomics
+records non-finite or near-zero-density cell count, maximum speed, temperature
+range, average density, and total momentum. Only the 32-byte aggregate is read
+back; full simulation fields remain GPU-resident. This diagnostic dispatch is
+periodic and is therefore not included in the reported three passes per
+simulation step.
+
+The `?solver=phase1&case=uniform-rest` validation case initializes uniform
+temperature `T = 0.5`, density `rho = 1`, zero velocity, equal top and bottom
+temperatures, and zero gravity. It passes when no non-finite cells are present,
+maximum speed is at most `1e-6`, temperature differs from `0.5` by at most
+`1e-6`, average density differs from one by at most `1e-4`, and each component
+of total momentum is at most `1e-4` in magnitude.
 
 This is deliberately a single-phase checkpoint. It does not yet implement the
 conserved phase field, chemical potential, surface tension, or multiphase
@@ -69,7 +77,7 @@ coupling required for the final Phase 1 solver.
 
 ## Browser verification
 
-On 2026-08-20, headed Playwright with Chrome 151 ran this workload on an NVIDIA
+On 2026-08-20, Playwright with Chrome 151 ran this workload on an NVIDIA
 Ampere adapter at a 1040 × 1400 presentation surface. A 20-second smoke run
 submitted 60.0 simulation steps/s and 180 dispatches/s, with 56.0 display FPS
 in the final sample. The maximum lattice speed was `3.073e-3` and the GPU
@@ -78,3 +86,8 @@ and 0.13 ms per three-dispatch step. Both diagnostic views remained visible,
 and Playwright reported no console errors, page errors, failed requests, or
 WebGPU validation errors. These are checkpoint measurements, not yet the
 sustained Normal-tier Phase 1 benchmark.
+
+The same headless Chrome configuration ran the uniform-rest case for five
+seconds. It reported exactly zero maximum speed and total momentum, temperature
+range `0.5000 … 0.5000`, average density `1.000000`, zero non-finite cells, and
+an overall `Pass` result at 59.9 simulation steps/s.

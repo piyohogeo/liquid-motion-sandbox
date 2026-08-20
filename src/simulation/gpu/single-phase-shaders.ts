@@ -224,6 +224,12 @@ struct SimulationUniforms {
 struct DiagnosticOutput {
   nonFiniteCellCount: atomic<u32>,
   maximumSpeedBits: atomic<u32>,
+  minimumTemperatureOrdered: atomic<u32>,
+  maximumTemperatureOrdered: atomic<u32>,
+  densitySumBits: atomic<u32>,
+  momentumXSumBits: atomic<u32>,
+  momentumYSumBits: atomic<u32>,
+  validCellCount: atomic<u32>,
 }
 
 @group(0) @binding(0) var<storage, read> temperature: array<f32>;
@@ -235,16 +241,44 @@ fn isNonFinite(value: f32) -> bool {
   return !(value >= -3.0e38 && value <= 3.0e38);
 }
 
-@compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (id.x >= params.grid.x || id.y >= params.grid.y) {
-    return;
+fn orderedFloatBits(value: f32) -> u32 {
+  let bits = bitcast<u32>(value);
+  return select(~bits, bits | 0x80000000u, (bits & 0x80000000u) == 0u);
+}
+
+fn atomicAddFloat(destination: ptr<storage, atomic<u32>, read_write>, value: f32) {
+  var oldBits = atomicLoad(destination);
+  loop {
+    let oldValue = bitcast<f32>(oldBits);
+    let result = atomicCompareExchangeWeak(destination, oldBits, bitcast<u32>(oldValue + value));
+    if (result.exchanged) {
+      break;
+    }
+    oldBits = result.old_value;
   }
-  let cell = id.y * params.grid.x + id.x;
+}
+
+var<workgroup> reducedMinimumTemperature: array<f32, 64>;
+var<workgroup> reducedMaximumTemperature: array<f32, 64>;
+var<workgroup> reducedMaximumSpeed: array<f32, 64>;
+var<workgroup> reducedDensity: array<f32, 64>;
+var<workgroup> reducedMomentumX: array<f32, 64>;
+var<workgroup> reducedMomentumY: array<f32, 64>;
+var<workgroup> reducedInvalidCount: array<u32, 64>;
+var<workgroup> reducedValidCount: array<u32, 64>;
+
+@compute @workgroup_size(8, 8)
+fn main(
+  @builtin(global_invocation_id) id: vec3<u32>,
+  @builtin(local_invocation_index) localIndex: u32,
+) {
+  let inside = id.x < params.grid.x && id.y < params.grid.y;
+  let cell = min(id.y, params.grid.y - 1u) * params.grid.x + min(id.x, params.grid.x - 1u);
   let offset = cell * 9u;
   var density = 0.0;
   var momentum = vec2<f32>(0.0);
-  var invalid = isNonFinite(temperature[cell]);
+  let cellTemperature = temperature[cell];
+  var invalid = !inside || isNonFinite(cellTemperature);
   let directions = array<vec2<f32>, 9>(
     vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
     vec2<f32>(-1.0, 0.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, 1.0),
@@ -257,16 +291,56 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     momentum += distribution * directions[direction];
   }
   invalid = invalid || isNonFinite(density) || abs(density) < 1e-6;
-  if (invalid) {
-    atomicAdd(&output.nonFiniteCellCount, 1u);
-    return;
-  }
   let speed = length(momentum / density);
-  if (isNonFinite(speed)) {
-    atomicAdd(&output.nonFiniteCellCount, 1u);
-    return;
+  invalid = invalid || isNonFinite(speed);
+
+  reducedMinimumTemperature[localIndex] = select(cellTemperature, 3.0e38, invalid);
+  reducedMaximumTemperature[localIndex] = select(cellTemperature, -3.0e38, invalid);
+  reducedMaximumSpeed[localIndex] = select(speed, 0.0, invalid);
+  reducedDensity[localIndex] = select(density, 0.0, invalid);
+  reducedMomentumX[localIndex] = select(momentum.x, 0.0, invalid);
+  reducedMomentumY[localIndex] = select(momentum.y, 0.0, invalid);
+  reducedInvalidCount[localIndex] = select(0u, 1u, invalid && inside);
+  reducedValidCount[localIndex] = select(1u, 0u, invalid);
+  workgroupBarrier();
+
+  for (var stride = 32u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      let other = localIndex + stride;
+      reducedMinimumTemperature[localIndex] = min(
+        reducedMinimumTemperature[localIndex], reducedMinimumTemperature[other],
+      );
+      reducedMaximumTemperature[localIndex] = max(
+        reducedMaximumTemperature[localIndex], reducedMaximumTemperature[other],
+      );
+      reducedMaximumSpeed[localIndex] = max(
+        reducedMaximumSpeed[localIndex], reducedMaximumSpeed[other],
+      );
+      reducedDensity[localIndex] += reducedDensity[other];
+      reducedMomentumX[localIndex] += reducedMomentumX[other];
+      reducedMomentumY[localIndex] += reducedMomentumY[other];
+      reducedInvalidCount[localIndex] += reducedInvalidCount[other];
+      reducedValidCount[localIndex] += reducedValidCount[other];
+    }
+    workgroupBarrier();
   }
-  atomicMax(&output.maximumSpeedBits, bitcast<u32>(speed));
+
+  if (localIndex == 0u) {
+    atomicAdd(&output.nonFiniteCellCount, reducedInvalidCount[0]);
+    atomicMax(&output.maximumSpeedBits, bitcast<u32>(reducedMaximumSpeed[0]));
+    atomicMin(
+      &output.minimumTemperatureOrdered,
+      orderedFloatBits(reducedMinimumTemperature[0]),
+    );
+    atomicMax(
+      &output.maximumTemperatureOrdered,
+      orderedFloatBits(reducedMaximumTemperature[0]),
+    );
+    atomicAddFloat(&output.densitySumBits, reducedDensity[0]);
+    atomicAddFloat(&output.momentumXSumBits, reducedMomentumX[0]);
+    atomicAddFloat(&output.momentumYSumBits, reducedMomentumY[0]);
+    atomicAdd(&output.validCellCount, reducedValidCount[0]);
+  }
 }
 `;
 

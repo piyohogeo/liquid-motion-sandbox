@@ -21,12 +21,19 @@ const MAX_STEPS_PER_FRAME = 3;
 const METRICS_INTERVAL_MS = 500;
 const TIMESTAMP_SAMPLE_INTERVAL = 30;
 const DIAGNOSTIC_SAMPLE_INTERVAL = 30;
+const DIAGNOSTIC_BYTE_LENGTH = 32;
 
 export type SinglePhaseViewMode = "temperature" | "velocity";
+export type SinglePhaseScenario = "thermal-convection" | "uniform-rest";
 
 export interface SinglePhaseDiagnostics {
   maximumSpeed: number | null;
   nonFiniteCellCount: number | null;
+  minimumTemperature: number | null;
+  maximumTemperature: number | null;
+  averageDensity: number | null;
+  totalMomentumX: number | null;
+  totalMomentumY: number | null;
 }
 
 export interface SinglePhaseCallbacks extends ProbeCallbacks {
@@ -73,6 +80,7 @@ export class SinglePhaseThermalSolver {
     private readonly adapter: GPUAdapter,
     private readonly device: GPUDevice,
     private readonly callbacks: SinglePhaseCallbacks,
+    private readonly scenario: SinglePhaseScenario,
   ) {
     const context = canvas.getContext("webgpu");
     if (!context) {
@@ -116,7 +124,7 @@ export class SinglePhaseThermalSolver {
     });
     this.diagnosticsBuffer = device.createBuffer({
       label: "Single-phase compact diagnostics",
-      size: 8,
+      size: DIAGNOSTIC_BYTE_LENGTH,
       usage:
         GPUBufferUsage.STORAGE |
         GPUBufferUsage.COPY_SRC |
@@ -265,6 +273,7 @@ export class SinglePhaseThermalSolver {
   static async create(
     canvas: HTMLCanvasElement,
     callbacks: SinglePhaseCallbacks,
+    scenario: SinglePhaseScenario = "thermal-convection",
   ): Promise<SinglePhaseThermalSolver> {
     const adapter = await navigator.gpu.requestAdapter({
       powerPreference: "high-performance",
@@ -284,6 +293,7 @@ export class SinglePhaseThermalSolver {
       adapter,
       device,
       callbacks,
+      scenario,
     );
     const validationError = await device.popErrorScope();
     if (validationError) {
@@ -319,14 +329,18 @@ export class SinglePhaseThermalSolver {
     for (let y = 0; y < SINGLE_PHASE_HEIGHT; y += 1) {
       const vertical = y / (SINGLE_PHASE_HEIGHT - 1);
       for (let x = 0; x < SINGLE_PHASE_WIDTH; x += 1) {
-        const perturbation =
-          0.06 *
-          Math.sin((2 * Math.PI * x) / SINGLE_PHASE_WIDTH) *
-          Math.sin(Math.PI * vertical);
-        temperature[y * SINGLE_PHASE_WIDTH + x] = Math.min(
-          1,
-          Math.max(0, vertical + perturbation),
-        );
+        if (this.scenario === "uniform-rest") {
+          temperature[y * SINGLE_PHASE_WIDTH + x] = 0.5;
+        } else {
+          const perturbation =
+            0.06 *
+            Math.sin((2 * Math.PI * x) / SINGLE_PHASE_WIDTH) *
+            Math.sin(Math.PI * vertical);
+          temperature[y * SINGLE_PHASE_WIDTH + x] = Math.min(
+            1,
+            Math.max(0, vertical + perturbation),
+          );
+        }
       }
     }
     for (const buffer of this.temperatureBuffers) {
@@ -403,7 +417,7 @@ export class SinglePhaseThermalSolver {
       stepCount > 0;
     const encoder = this.device.createCommandEncoder();
     if (sampleDiagnostics) {
-      encoder.clearBuffer(this.diagnosticsBuffer);
+      this.resetDiagnostics();
     }
     if (stepCount > 0) {
       const pass = encoder.beginComputePass(
@@ -510,7 +524,7 @@ export class SinglePhaseThermalSolver {
     if (sampleDiagnostics) {
       diagnosticReadBuffer = this.device.createBuffer({
         label: "Single-phase diagnostic readback",
-        size: 8,
+        size: DIAGNOSTIC_BYTE_LENGTH,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       });
       encoder.copyBufferToBuffer(
@@ -518,7 +532,7 @@ export class SinglePhaseThermalSolver {
         0,
         diagnosticReadBuffer,
         0,
-        8,
+        DIAGNOSTIC_BYTE_LENGTH,
       );
       this.diagnosticReadPending = true;
     }
@@ -541,9 +555,9 @@ export class SinglePhaseThermalSolver {
     view.setFloat32(16, 0.8, true);
     view.setFloat32(20, 0.5, true);
     view.setFloat32(24, 0.18, true);
-    view.setFloat32(28, 0.0002, true);
-    view.setFloat32(32, 1, true);
-    view.setFloat32(36, 0, true);
+    view.setFloat32(28, this.scenario === "uniform-rest" ? 0 : 0.0002, true);
+    view.setFloat32(32, this.scenario === "uniform-rest" ? 0.5 : 1, true);
+    view.setFloat32(36, this.scenario === "uniform-rest" ? 0.5 : 0, true);
     view.setFloat32(40, now / 1000, true);
     this.device.queue.writeBuffer(this.simulationUniformBuffer, 0, data);
   }
@@ -589,23 +603,56 @@ export class SinglePhaseThermalSolver {
       const values = new Uint32Array(buffer.getMappedRange());
       const nonFiniteCellCount = values[0] ?? 0;
       const maximumSpeedBits = values[1] ?? 0;
-      const maximumSpeed = new Float32Array(
-        new Uint32Array([maximumSpeedBits]).buffer,
-      )[0];
+      const validCellCount = values[7] ?? 0;
+      const maximumSpeed = this.bitsToFloat(maximumSpeedBits);
+      const densitySum = this.bitsToFloat(values[4] ?? 0);
       this.callbacks.onDiagnostics({
-        maximumSpeed: maximumSpeed ?? 0,
+        maximumSpeed,
         nonFiniteCellCount,
+        minimumTemperature: this.orderedBitsToFloat(values[2] ?? 0),
+        maximumTemperature: this.orderedBitsToFloat(values[3] ?? 0),
+        averageDensity:
+          validCellCount === 0 ? null : densitySum / validCellCount,
+        totalMomentumX: this.bitsToFloat(values[5] ?? 0),
+        totalMomentumY: this.bitsToFloat(values[6] ?? 0),
       });
       buffer.unmap();
     } catch {
       this.callbacks.onDiagnostics({
         maximumSpeed: null,
         nonFiniteCellCount: null,
+        minimumTemperature: null,
+        maximumTemperature: null,
+        averageDensity: null,
+        totalMomentumX: null,
+        totalMomentumY: null,
       });
     } finally {
       buffer.destroy();
       this.diagnosticReadPending = false;
     }
+  }
+
+  private resetDiagnostics(): void {
+    const reset = new Uint32Array(DIAGNOSTIC_BYTE_LENGTH / 4);
+    reset[2] = this.orderedFloatBits(3e38);
+    reset[3] = this.orderedFloatBits(-3e38);
+    this.device.queue.writeBuffer(this.diagnosticsBuffer, 0, reset);
+  }
+
+  private bitsToFloat(bits: number): number {
+    return new Float32Array(new Uint32Array([bits]).buffer)[0] ?? 0;
+  }
+
+  private orderedFloatBits(value: number): number {
+    const bits = new Uint32Array(new Float32Array([value]).buffer)[0] ?? 0;
+    return (bits & 0x80000000) === 0 ? bits | 0x80000000 : ~bits >>> 0;
+  }
+
+  private orderedBitsToFloat(ordered: number): number {
+    const bits =
+      (ordered & 0x80000000) === 0 ? ~ordered >>> 0 : ordered & 0x7fffffff;
+    return this.bitsToFloat(bits);
   }
 
   private reportMetrics(now: number): void {

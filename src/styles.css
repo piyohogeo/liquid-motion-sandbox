@@ -142,11 +142,11 @@ dd {
   font-weight: 650;
 }
 
-#non-finite-count[data-state="healthy"] {
+[data-state="healthy"] {
   color: #8ce8bf;
 }
 
-#non-finite-count[data-state="error"] {
+[data-state="error"] {
   color: #ff8f9c;
 }
 

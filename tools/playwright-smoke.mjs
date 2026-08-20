@@ -7,6 +7,9 @@ const applicationUrl =
   process.env.LIQUID_MOTION_URL ?? "http://127.0.0.1:5173/";
 const phase1Enabled =
   new URL(applicationUrl).searchParams.get("solver") === "phase1";
+const uniformRestEnabled =
+  phase1Enabled &&
+  new URL(applicationUrl).searchParams.get("case") === "uniform-rest";
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -98,10 +101,12 @@ try {
     return {
       title: document.title,
       phase: text("#phase-label"),
+      validation: text("#validation-result"),
       webGpuExposed: "gpu" in navigator,
       status: text("#status"),
       unsupportedVisible:
         unsupported instanceof HTMLElement && !unsupported.hidden,
+      unsupportedMessage: text("#unsupported p"),
       metrics: {
         display: text("#display-fps"),
         submittedSteps: text("#steps-per-second"),
@@ -110,6 +115,9 @@ try {
         gpuCapacity: text("#gpu-capacity"),
         maximumSpeed: text("#maximum-speed"),
         nonFiniteCells: text("#non-finite-count"),
+        temperatureRange: text("#temperature-range"),
+        averageDensity: text("#average-density"),
+        totalMomentum: text("#total-momentum"),
       },
       adapter: Object.fromEntries(
         adapterRows.map(({ label, value }) => [label, value]),
@@ -156,6 +164,10 @@ try {
     failedRequests.length > 0 ||
     (phase1Enabled && result.metrics.nonFiniteCells !== "0 cells") ||
     (phase1Enabled && !result.metrics.maximumSpeed?.includes("lu/step")) ||
+    (phase1Enabled && result.metrics.temperatureRange === "Unavailable") ||
+    (phase1Enabled && result.metrics.averageDensity === "Unavailable") ||
+    (phase1Enabled && result.metrics.totalMomentum === "Unavailable") ||
+    (uniformRestEnabled && result.validation !== "Pass") ||
     (!phase1Enabled &&
       (benchmark?.schemaVersion !== 1 ||
         !(benchmark?.measurements?.sampleCount > 0)))
