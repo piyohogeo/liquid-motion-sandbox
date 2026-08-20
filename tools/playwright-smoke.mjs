@@ -47,7 +47,10 @@ const velocityScreenshotPath = path.join(
   "phase1-velocity.png",
 );
 const benchmarkPath = path.join(outputDirectory, "phase0-benchmark.json");
-const stabilityPath = path.join(outputDirectory, "phase1-stability.json");
+const stabilityPath = path.join(
+  outputDirectory,
+  phase2Enabled ? "phase2-stability.json" : "phase1-stability.json",
+);
 const consoleErrors = [];
 const pageErrors = [];
 const failedRequests = [];
@@ -106,6 +109,8 @@ const normalizeSample = (elapsedMilliseconds, raw) => {
     totalMomentumX: numericPrefix(momentum[0]),
     totalMomentumY: numericPrefix(momentum[1]),
     validation: raw.validation,
+    phaseMassDrift: phase2Enabled ? numericPrefix(raw.averageDensity) : null,
+    auxiliary: phase2Enabled ? raw.totalMomentum : null,
   };
 };
 
@@ -214,7 +219,7 @@ try {
   while (Date.now() - samplingStartedAt < settleMilliseconds) {
     const remaining = settleMilliseconds - (Date.now() - samplingStartedAt);
     await page.waitForTimeout(Math.min(sampleIntervalMilliseconds, remaining));
-    if (phase1Enabled) {
+    if (phase1Enabled || phase2Enabled) {
       stabilitySamples.push(
         normalizeSample(Date.now() - samplingStartedAt, await captureSample()),
       );
@@ -289,7 +294,7 @@ try {
   }
 
   let stabilityResult = null;
-  if (phase1Enabled) {
+  if (phase1Enabled || phase2Enabled) {
     const stabilityReport = {
       schemaVersion: 1,
       generatedAt: new Date().toISOString(),
@@ -345,6 +350,9 @@ try {
     (phase2Enabled && result.metrics.nonFiniteCells !== "0 cells") ||
     (phase2Enabled && !result.validation?.startsWith("Pass")) ||
     (phase2Enabled && result.scenario !== expectedScenario) ||
+    (phase2Enabled && stabilitySamples.length === 0) ||
+    (phase2Enabled &&
+      stabilitySamples.some((sample) => sample.nonFiniteCellCount !== 0)) ||
     ((uniformRestEnabled ||
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&
