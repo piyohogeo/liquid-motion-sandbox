@@ -12,10 +12,10 @@
   </head>
   <body>
     <main class="app-shell">
-      <section class="stage" aria-label="WebGPU feasibility probe">
+      <section id="stage" class="stage" aria-label="WebGPU feasibility probe">
         <canvas id="simulation-canvas"></canvas>
         <div class="stage-copy">
-          <p class="eyebrow">WebGPU feasibility probe</p>
+          <p id="stage-label" class="eyebrow">WebGPU feasibility probe</p>
           <h1>Liquid Motion Sandbox</h1>
           <p id="status" class="status" role="status">Requesting a GPU…</p>
         </div>
@@ -30,8 +30,8 @@
 
       <aside class="panel" aria-label="Probe diagnostics">
         <header>
-          <p class="eyebrow">Phase 0 diagnostics</p>
-          <h2>Live workload</h2>
+          <p id="phase-label" class="eyebrow">Phase 0 diagnostics</p>
+          <h2 id="panel-title">Live workload</h2>
         </header>
 
         <dl class="metrics">
@@ -79,6 +79,17 @@
           </dl>
         </section>
 
+        <section id="view-control" class="details view-control" hidden>
+          <h3>Diagnostic view</h3>
+          <label>
+            Field
+            <select id="view-mode">
+              <option value="temperature">Temperature</option>
+              <option value="velocity">Velocity magnitude</option>
+            </select>
+          </label>
+        </section>
+
         <section class="details">
           <h3>Adapter</h3>
           <dl id="adapter-details"></dl>
@@ -91,7 +102,7 @@
           <p id="report-status">Waiting for measurement samples.</p>
         </section>
 
-        <p class="note">
+        <p id="runtime-note" class="note">
           This is a representative bandwidth and rendering probe, not yet a
           fluid solver. Submitted fixed-timestep work is distinct from measured
           GPU capacity; the JSON report records both.

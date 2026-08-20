@@ -164,6 +164,23 @@ dd {
   white-space: nowrap;
 }
 
+.view-control label {
+  display: grid;
+  gap: 0.65rem;
+  color: rgb(246 244 255 / 55%);
+  font-size: 0.78rem;
+}
+
+.view-control select {
+  width: 100%;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgb(208 182 255 / 32%);
+  border-radius: 0.5rem;
+  color: #f6f4ff;
+  background: #171225;
+  font: inherit;
+}
+
 .note {
   margin: 2rem 0 0;
   color: rgb(246 244 255 / 48%);

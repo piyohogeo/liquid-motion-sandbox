@@ -9,12 +9,18 @@ import {
   type ProbeInfo,
   type ProbeMetrics,
 } from "./gpu/webgpu-probe";
+import {
+  SINGLE_PHASE_HEIGHT,
+  SINGLE_PHASE_PASSES_PER_STEP,
+  SINGLE_PHASE_WIDTH,
+  SINGLE_PHASE_WORKGROUP_SIZE,
+  SinglePhaseThermalSolver,
+  type SinglePhaseViewMode,
+} from "./simulation/gpu/single-phase-thermal-solver";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
-  if (!element) {
-    throw new Error(`Missing required element #${id}`);
-  }
+  if (!element) throw new Error(`Missing required element #${id}`);
   return element as T;
 };
 
@@ -31,25 +37,59 @@ const gpuCapacity = requiredElement<HTMLElement>("gpu-capacity");
 const adapterDetails = requiredElement<HTMLElement>("adapter-details");
 const downloadReport = requiredElement<HTMLButtonElement>("download-report");
 const reportStatus = requiredElement<HTMLElement>("report-status");
+const viewControl = requiredElement<HTMLElement>("view-control");
+const viewMode = requiredElement<HTMLSelectElement>("view-mode");
 const benchmarkRecorder = new BenchmarkRecorder();
+const phase1Enabled =
+  new URLSearchParams(location.search).get("solver") === "phase1";
+const runtime = phase1Enabled
+  ? {
+      width: SINGLE_PHASE_WIDTH,
+      height: SINGLE_PHASE_HEIGHT,
+      passesPerStep: SINGLE_PHASE_PASSES_PER_STEP,
+      workgroupSize: SINGLE_PHASE_WORKGROUP_SIZE,
+    }
+  : {
+      width: PROBE_WIDTH,
+      height: PROBE_HEIGHT,
+      passesPerStep: PASSES_PER_STEP,
+      workgroupSize: WORKGROUP_SIZE,
+    };
 let probeInfo: ProbeInfo | null = null;
+let phase1Solver: SinglePhaseThermalSolver | null = null;
+
+if (phase1Enabled) {
+  document.title = "Phase 1 | Liquid Motion Sandbox";
+  requiredElement("stage").setAttribute(
+    "aria-label",
+    "Single-phase thermal fluid candidate",
+  );
+  requiredElement("stage-label").textContent =
+    "Single-phase thermal fluid candidate";
+  requiredElement("phase-label").textContent = "Phase 1 diagnostics";
+  requiredElement("panel-title").textContent = "Thermal flow";
+  viewControl.hidden = false;
+  reportStatus.textContent =
+    "Benchmark export is currently limited to Phase 0.";
+  requiredElement("runtime-note").textContent =
+    "This is a GPU-resident single-phase D2Q9 BGK thermal-buoyancy candidate in lattice units. Temperature and velocity views read simulation fields directly on the GPU.";
+}
 
 const formatBytes = (bytes: number): string =>
   `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
 
 const showUnsupported = (message: string): void => {
-  status.textContent = "Unable to start the WebGPU probe.";
+  status.textContent = "Unable to start the WebGPU workload.";
   unsupported.hidden = false;
   const explanation = unsupported.querySelector("p");
-  if (explanation) {
-    explanation.textContent = message;
-  }
+  if (explanation) explanation.textContent = message;
 };
 
 const renderInfo = (info: ProbeInfo): void => {
   probeInfo = info;
-  requiredElement("grid-size").textContent = `${PROBE_WIDTH} × ${PROBE_HEIGHT}`;
-  requiredElement("pass-count").textContent = String(PASSES_PER_STEP);
+  requiredElement("grid-size").textContent =
+    `${runtime.width} × ${runtime.height}`;
+  requiredElement("pass-count").textContent = String(runtime.passesPerStep);
   requiredElement("field-memory").textContent = formatBytes(
     info.fieldMemoryBytes,
   );
@@ -68,11 +108,13 @@ const renderInfo = (info: ProbeInfo): void => {
       return row;
     }),
   );
-  status.textContent = "Running a fixed-timestep, GPU-resident field probe.";
+  status.textContent = phase1Enabled
+    ? "Running fixed-timestep thermal advection, buoyancy, collision, and streaming."
+    : "Running a fixed-timestep, GPU-resident field probe.";
 };
 
 const renderMetrics = (metrics: ProbeMetrics): void => {
-  benchmarkRecorder.record(metrics);
+  if (!phase1Enabled) benchmarkRecorder.record(metrics);
   displayFps.textContent = `${metrics.displayFps.toFixed(1)} FPS`;
   stepsPerSecond.textContent = `${metrics.submittedStepsPerSecond.toFixed(1)} / s`;
   dispatchesPerSecond.textContent = `${metrics.submittedDispatchesPerSecond.toFixed(0)} / s`;
@@ -84,29 +126,26 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
     metrics.gpuCapacityStepsPerSecond === null
       ? "Unavailable"
       : `${metrics.gpuCapacityStepsPerSecond.toFixed(1)} steps/s`;
-  downloadReport.disabled = false;
-  reportStatus.textContent = `${benchmarkRecorder.sampleCount} measurement samples retained.`;
+  if (!phase1Enabled) {
+    downloadReport.disabled = false;
+    reportStatus.textContent = `${benchmarkRecorder.sampleCount} measurement samples retained.`;
+  }
 };
 
 const downloadBenchmarkReport = (): void => {
-  if (!probeInfo) {
-    return;
-  }
+  if (!probeInfo || phase1Enabled) return;
   const report = benchmarkRecorder.createReport({
     now: new Date(),
     userAgent: navigator.userAgent,
     info: probeInfo,
-    gridWidth: PROBE_WIDTH,
-    gridHeight: PROBE_HEIGHT,
-    passesPerStep: PASSES_PER_STEP,
-    workgroupSize: WORKGROUP_SIZE,
+    gridWidth: runtime.width,
+    gridHeight: runtime.height,
+    passesPerStep: runtime.passesPerStep,
+    workgroupSize: runtime.workgroupSize,
     canvasWidth: canvas.width,
     canvasHeight: canvas.height,
   });
-  if (!report) {
-    return;
-  }
-
+  if (!report) return;
   const blob = new Blob([`${JSON.stringify(report, null, 2)}\n`], {
     type: "application/json",
   });
@@ -120,6 +159,9 @@ const downloadBenchmarkReport = (): void => {
 };
 
 downloadReport.addEventListener("click", downloadBenchmarkReport);
+viewMode.addEventListener("change", () =>
+  phase1Solver?.setViewMode(viewMode.value as SinglePhaseViewMode),
+);
 
 const start = async (): Promise<void> => {
   if (!("gpu" in navigator)) {
@@ -128,21 +170,25 @@ const start = async (): Promise<void> => {
     );
     return;
   }
-
+  const callbacks = {
+    onReady: renderInfo,
+    onMetrics: renderMetrics,
+    onDeviceLost: (message: string) =>
+      showUnsupported(
+        `The GPU device was lost. Reload to restart the simulation. ${message}`,
+      ),
+  };
   try {
-    const probe = await WebGpuProbe.create(canvas, {
-      onReady: renderInfo,
-      onMetrics: renderMetrics,
-      onDeviceLost: (message) => {
-        showUnsupported(
-          `The GPU device was lost. Reload to restart the simulation. ${message}`,
-        );
-      },
-    });
-    probe.start();
+    if (phase1Enabled) {
+      phase1Solver = await SinglePhaseThermalSolver.create(canvas, callbacks);
+      phase1Solver.start();
+    } else {
+      const probe = await WebGpuProbe.create(canvas, callbacks);
+      probe.start();
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    showUnsupported(`The WebGPU probe could not start: ${message}`);
+    showUnsupported(`The WebGPU workload could not start: ${message}`);
   }
 };
 

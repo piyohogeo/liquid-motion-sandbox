@@ -5,10 +5,20 @@ import { chromium } from "playwright";
 
 const applicationUrl =
   process.env.LIQUID_MOTION_URL ?? "http://127.0.0.1:5173/";
+const phase1Enabled =
+  new URL(applicationUrl).searchParams.get("solver") === "phase1";
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
+const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
 const outputDirectory = path.resolve("test-results", "playwright");
-const screenshotPath = path.join(outputDirectory, "phase0-smoke.png");
+const screenshotPath = path.join(
+  outputDirectory,
+  phase1Enabled ? "phase1-temperature.png" : "phase0-smoke.png",
+);
+const velocityScreenshotPath = path.join(
+  outputDirectory,
+  "phase1-velocity.png",
+);
 const benchmarkPath = path.join(outputDirectory, "phase0-benchmark.json");
 const consoleErrors = [];
 const pageErrors = [];
@@ -50,17 +60,23 @@ try {
   });
   await page.waitForFunction(
     () => {
-      const reportButton = document.querySelector("#download-report");
+      const displayMetric = document.querySelector("#display-fps");
       const unsupported = document.querySelector("#unsupported");
       return (
-        (reportButton instanceof HTMLButtonElement && !reportButton.disabled) ||
+        (displayMetric?.textContent?.includes("FPS") ?? false) ||
         (unsupported instanceof HTMLElement && !unsupported.hidden)
       );
     },
     { timeout: 30_000 },
   );
-  await page.waitForTimeout(2_000);
+  await page.waitForTimeout(settleMilliseconds);
   await page.screenshot({ path: screenshotPath, fullPage: true });
+
+  if (phase1Enabled) {
+    await page.locator("#view-mode").selectOption("velocity");
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: velocityScreenshotPath, fullPage: true });
+  }
 
   const result = await page.evaluate(() => {
     const text = (selector) =>
@@ -75,6 +91,7 @@ try {
     const canvas = document.querySelector("#simulation-canvas");
     return {
       title: document.title,
+      phase: text("#phase-label"),
       webGpuExposed: "gpu" in navigator,
       status: text("#status"),
       unsupportedVisible:
@@ -96,11 +113,21 @@ try {
     };
   });
 
-  const downloadPromise = page.waitForEvent("download", { timeout: 10_000 });
-  await page.locator("#download-report").click();
-  const download = await downloadPromise;
-  await download.saveAs(benchmarkPath);
-  const benchmark = JSON.parse(await readFile(benchmarkPath, "utf8"));
+  let benchmark = null;
+  let downloadResult = null;
+  if (!phase1Enabled) {
+    const downloadPromise = page.waitForEvent("download", { timeout: 10_000 });
+    await page.locator("#download-report").click();
+    const download = await downloadPromise;
+    await download.saveAs(benchmarkPath);
+    benchmark = JSON.parse(await readFile(benchmarkPath, "utf8"));
+    downloadResult = {
+      suggestedFilename: download.suggestedFilename(),
+      savedPath: benchmarkPath,
+      schemaVersion: benchmark.schemaVersion ?? null,
+      sampleCount: benchmark.measurements?.sampleCount ?? null,
+    };
+  }
 
   const report = {
     ...result,
@@ -108,12 +135,8 @@ try {
     pageErrors,
     failedRequests,
     screenshotPath,
-    download: {
-      suggestedFilename: download.suggestedFilename(),
-      savedPath: benchmarkPath,
-      schemaVersion: benchmark.schemaVersion ?? null,
-      sampleCount: benchmark.measurements?.sampleCount ?? null,
-    },
+    velocityScreenshotPath: phase1Enabled ? velocityScreenshotPath : null,
+    download: downloadResult,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 
@@ -123,8 +146,9 @@ try {
     consoleErrors.length > 0 ||
     pageErrors.length > 0 ||
     failedRequests.length > 0 ||
-    benchmark.schemaVersion !== 1 ||
-    !(benchmark.measurements?.sampleCount > 0)
+    (!phase1Enabled &&
+      (benchmark?.schemaVersion !== 1 ||
+        !(benchmark?.measurements?.sampleCount > 0)))
   ) {
     exitCode = 1;
   }

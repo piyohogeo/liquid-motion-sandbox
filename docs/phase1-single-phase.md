@@ -1,0 +1,72 @@
+# Phase 1 single-phase thermal-flow candidate
+
+This checkpoint connects the validated CPU reference formulations to an initial
+GPU-resident, single-phase thermal-flow workload. It is available at
+`/?solver=phase1`; the default URL remains the Phase 0 feasibility probe until
+this candidate has broader validation coverage.
+
+## Numerical contract
+
+- Grid: Low tier, 256 × 512 cells.
+- Units: lattice units. The controls and constants are numerical parameters,
+  not directly predictive physical material properties.
+- Time integration: one lattice step per fixed 1/60 second application step,
+  with at most three catch-up steps per rendered frame.
+- Hydrodynamics: D2Q9 BGK collision with relaxation time `tau = 0.8`, giving
+  lattice kinematic viscosity `nu = (tau - 0.5) / 3 = 0.1`.
+- Thermal transport: conservative first-order face-upwind advection plus
+  explicit five-point diffusion with lattice diffusivity `alpha = 0.02`.
+- Buoyancy: Boussinesq density difference
+  `rhoDelta = -beta * (T - Tref)` with `beta = 0.18`, `Tref = 0.5`, and
+  downward lattice gravity `gy = 0.0002`. Guo forcing is applied during BGK
+  collision, including the half-force velocity correction.
+- Initialization: a linear cold-top/hot-bottom temperature profile with a
+  deterministic sinusoidal perturbation with amplitude `0.06`; density starts uniformly at one and
+  velocity at rest.
+
+Each lattice step uses three compute dispatches in this order:
+
+1. conservative temperature advection-diffusion;
+2. D2Q9 BGK collision plus Guo thermal forcing; and
+3. pull streaming with link bounce-back.
+
+All catch-up steps for a frame share one command submission. WebGPU pass order
+provides storage-buffer visibility between the dispatches.
+
+## Boundaries and stability
+
+The top temperature is fixed at zero and the bottom temperature at one. Side
+thermal boundaries are zero-normal-gradient through clamped neighbor samples.
+All four hydrodynamic boundaries use halfway link bounce-back at the outer
+domain links.
+
+For the explicit thermal update in two dimensions, diffusion contributes
+`4 * alpha = 0.08` to the monotonicity bound. The conservative upwind portion
+also requires a cell Courant bound; the current candidate therefore requires
+`abs(ux) + abs(uy) + 4 * alpha <= 1`. GPU-side maximum velocity and non-finite
+reductions are not yet connected, so sustained stability validation remains a
+required Phase 1 task.
+
+## Rendering and diagnostics
+
+The renderer reads the current temperature and D2Q9 populations directly from
+GPU storage buffers, with no per-frame field readback. The temperature view is
+bilinearly filtered. The velocity-magnitude view reconstructs momentum and
+density in the fragment shader and maps lattice speed with a fixed `128x`
+diagnostic scale. Timestamp queries, where supported, measure the
+three-dispatch compute pass separately from presentation.
+
+This is deliberately a single-phase checkpoint. It does not yet implement the
+conserved phase field, chemical potential, surface tension, or multiphase
+coupling required for the final Phase 1 solver.
+
+## Browser verification
+
+On 2026-08-20, headed Playwright with Chrome 151 ran this workload on an NVIDIA
+Ampere adapter at a 1040 × 1300 presentation surface. A 10-second smoke run
+submitted 59.9 simulation steps/s and 180 dispatches/s, with 55.9 display FPS
+in the final sample. Timestamp samples varied between 0.07 and 0.13 ms per
+three-dispatch step. Both diagnostic views remained visible, and Playwright
+reported no console errors, page errors, failed requests, or WebGPU validation
+errors. These are checkpoint measurements, not yet the sustained Normal-tier
+Phase 1 benchmark.
