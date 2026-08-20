@@ -16,12 +16,16 @@ struct FlowUniforms {
 struct MaterialUniforms {
   carrierDensityRatio: f32,
   dispersedDensityRatio: f32,
+  carrierThermalExpansion: f32,
+  dispersedThermalExpansion: f32,
   carrierRelaxationTime: f32,
   dispersedRelaxationTime: f32,
   surfaceTension: f32,
   normalEpsilon: f32,
   boundaryMode: u32,
-  padding: u32,
+  padding0: u32,
+  padding1: u32,
+  padding2: u32,
 }
 
 @group(0) @binding(0) var<storage, read> distributionsSource: array<f32>;
@@ -92,14 +96,16 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   density = max(density, 1e-6);
   let phaseValue = clamp(phase[cell], 0.0, 1.0);
-  let referenceDensityRatio = mix(
-    material.carrierDensityRatio,
-    material.dispersedDensityRatio,
+  let temperatureDelta = temperature[cell] - flow.referenceTemperature;
+  let carrierDensityRatio = material.carrierDensityRatio *
+    (1.0 - material.carrierThermalExpansion * temperatureDelta);
+  let dispersedDensityRatio = material.dispersedDensityRatio *
+    (1.0 - material.dispersedThermalExpansion * temperatureDelta);
+  let modeledDensityRatio = mix(
+    carrierDensityRatio,
+    dispersedDensityRatio,
     phaseValue,
   );
-  let modeledDensityRatio = referenceDensityRatio *
-    (1.0 - flow.thermalExpansion *
-      (temperature[cell] - flow.referenceTemperature));
   let buoyancyForce = vec2<f32>(
     0.0,
     (modeledDensityRatio - 1.0) * flow.gravityY,

@@ -142,7 +142,7 @@ export class PhaseFieldSolver {
     });
     this.materialUniformBuffer = device.createBuffer({
       label: "Phase 2 material uniforms",
-      size: 32,
+      size: 48,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.renderUniformBuffer = device.createBuffer({
@@ -774,14 +774,16 @@ export class PhaseFieldSolver {
   }
 
   private writeMaterialUniforms(): void {
-    const data = new ArrayBuffer(32);
+    const data = new ArrayBuffer(48);
     const view = new DataView(data);
     view.setFloat32(0, 1, true);
     view.setFloat32(4, 1.02, true);
-    view.setFloat32(8, 0.8, true);
-    view.setFloat32(12, 1.1, true);
+    view.setFloat32(8, 0.05, true);
+    view.setFloat32(12, 0.25, true);
+    view.setFloat32(16, 0.8, true);
+    view.setFloat32(20, 1.1, true);
     view.setFloat32(
-      16,
+      24,
       this.scenario === "capillary-droplet" ||
         this.scenario === "thermal-flow-advection" ||
         this.scenario === "coalescence" ||
@@ -792,9 +794,9 @@ export class PhaseFieldSolver {
         : 0,
       true,
     );
-    view.setFloat32(20, 1e-6, true);
+    view.setFloat32(28, 1e-6, true);
     view.setUint32(
-      24,
+      32,
       this.scenario === "wall-no-flux" ||
         this.scenario === "thermal-flow-advection" ||
         this.scenario === "controlled-rise" ||

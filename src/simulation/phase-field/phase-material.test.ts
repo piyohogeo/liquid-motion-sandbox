@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  densityCrossoverTemperature,
   samplePhaseMaterial,
   validatePhaseMaterialParameters,
   type PhaseMaterialParameters,
@@ -9,9 +10,10 @@ import {
 const parameters: PhaseMaterialParameters = {
   carrierDensityRatio: 1,
   dispersedDensityRatio: 1.02,
+  carrierThermalExpansion: 0.05,
+  dispersedThermalExpansion: 0.25,
   carrierRelaxationTime: 0.8,
   dispersedRelaxationTime: 1.1,
-  thermalExpansion: 0.18,
   referenceTemperature: 0.5,
 };
 
@@ -45,6 +47,31 @@ describe("phase-dependent lattice material candidate", () => {
     const warm = samplePhaseMaterial(1, 0.7, parameters);
     expect(cold.buoyancyDensityDifference).toBeGreaterThan(0);
     expect(warm.buoyancyDensityDifference).toBeLessThan(0);
+  });
+
+  it("crosses the independent carrier and dispersed density curves", () => {
+    const crossover = densityCrossoverTemperature(parameters);
+    expect(crossover).toBeCloseTo(0.5975609756, 10);
+    expect(crossover).not.toBeNull();
+    const carrier = samplePhaseMaterial(0, crossover!, parameters);
+    const dispersed = samplePhaseMaterial(1, crossover!, parameters);
+    expect(dispersed.densityRatio).toBeCloseTo(carrier.densityRatio, 12);
+    expect(
+      samplePhaseMaterial(1, 0.4, parameters).densityRatio,
+    ).toBeGreaterThan(samplePhaseMaterial(0, 0.4, parameters).densityRatio);
+    expect(samplePhaseMaterial(1, 0.75, parameters).densityRatio).toBeLessThan(
+      samplePhaseMaterial(0, 0.75, parameters).densityRatio,
+    );
+  });
+
+  it("reports no finite crossover for parallel density curves", () => {
+    expect(
+      densityCrossoverTemperature({
+        ...parameters,
+        dispersedDensityRatio: 1,
+        dispersedThermalExpansion: 0.05,
+      }),
+    ).toBeNull();
   });
 
   it("rejects unstable relaxation times and invalid samples", () => {

@@ -1,9 +1,10 @@
 export interface PhaseMaterialParameters {
   carrierDensityRatio: number;
   dispersedDensityRatio: number;
+  carrierThermalExpansion: number;
+  dispersedThermalExpansion: number;
   carrierRelaxationTime: number;
   dispersedRelaxationTime: number;
-  thermalExpansion: number;
   referenceTemperature: number;
 }
 
@@ -28,16 +29,23 @@ export const samplePhaseMaterial = (
   ) {
     throw new Error("Phase and temperature must be finite and in range.");
   }
-  const referenceDensityRatio = interpolate(
+  const carrierDensityRatio = densityAtTemperature(
     parameters.carrierDensityRatio,
+    parameters.carrierThermalExpansion,
+    temperature,
+    parameters.referenceTemperature,
+  );
+  const dispersedDensityRatio = densityAtTemperature(
     parameters.dispersedDensityRatio,
+    parameters.dispersedThermalExpansion,
+    temperature,
+    parameters.referenceTemperature,
+  );
+  const densityRatio = interpolate(
+    carrierDensityRatio,
+    dispersedDensityRatio,
     phase,
   );
-  const densityRatio =
-    referenceDensityRatio *
-    (1 -
-      parameters.thermalExpansion *
-        (temperature - parameters.referenceTemperature));
   const relaxationTime = interpolate(
     parameters.carrierRelaxationTime,
     parameters.dispersedRelaxationTime,
@@ -49,6 +57,21 @@ export const samplePhaseMaterial = (
     relaxationTime,
     kinematicViscosity: (relaxationTime - 0.5) / 3,
   };
+};
+
+export const densityCrossoverTemperature = (
+  parameters: PhaseMaterialParameters,
+): number | null => {
+  validatePhaseMaterialParameters(parameters);
+  const denominator =
+    parameters.dispersedDensityRatio * parameters.dispersedThermalExpansion -
+    parameters.carrierDensityRatio * parameters.carrierThermalExpansion;
+  if (Math.abs(denominator) <= Number.EPSILON) return null;
+  return (
+    parameters.referenceTemperature +
+    (parameters.dispersedDensityRatio - parameters.carrierDensityRatio) /
+      denominator
+  );
 };
 
 export const validatePhaseMaterialParameters = (
@@ -65,8 +88,10 @@ export const validatePhaseMaterialParameters = (
     !Number.isFinite(parameters.dispersedRelaxationTime) ||
     parameters.dispersedRelaxationTime <= 0.5 ||
     parameters.dispersedRelaxationTime >= 2 ||
-    !Number.isFinite(parameters.thermalExpansion) ||
-    parameters.thermalExpansion < 0 ||
+    !Number.isFinite(parameters.carrierThermalExpansion) ||
+    parameters.carrierThermalExpansion < 0 ||
+    !Number.isFinite(parameters.dispersedThermalExpansion) ||
+    parameters.dispersedThermalExpansion < 0 ||
     !Number.isFinite(parameters.referenceTemperature)
   ) {
     throw new Error(
@@ -77,3 +102,12 @@ export const validatePhaseMaterialParameters = (
 
 const interpolate = (low: number, high: number, amount: number): number =>
   low + (high - low) * amount;
+
+const densityAtTemperature = (
+  referenceDensityRatio: number,
+  thermalExpansion: number,
+  temperature: number,
+  referenceTemperature: number,
+): number =>
+  referenceDensityRatio *
+  (1 - thermalExpansion * (temperature - referenceTemperature));
