@@ -84,7 +84,9 @@ const phaseFieldScenario: PhaseFieldScenario =
         ? "wall-no-flux"
         : phase2Enabled && requestedCase === "thermal-flow-advection"
           ? "thermal-flow-advection"
-          : "droplet-relaxation";
+          : phase2Enabled && requestedCase === "capillary-droplet"
+            ? "capillary-droplet"
+            : "droplet-relaxation";
 const runtime = phase2Enabled
   ? {
       width: PHASE_FIELD_WIDTH,
@@ -126,6 +128,7 @@ if (phase2Enabled) {
     ["controlled-advection", "D2Q9 advection comparison"],
     ["wall-no-flux", "No-flux wall"],
     ["thermal-flow-advection", "Thermal-flow advection"],
+    ["capillary-droplet", "Capillary droplet"],
   ];
   scenarioSelect.replaceChildren(
     ...phaseScenarios.map(([value, label]) => {
@@ -151,15 +154,17 @@ if (phase2Enabled) {
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
-    phaseFieldScenario === "thermal-flow-advection"
-      ? "Temperature transport, D2Q9 collision and streaming run before the conservative Allen–Cahn pass. The phase field is advected by the resulting time-varying thermal-buoyancy flow."
-      : phaseFieldScenario === "controlled-advection"
-        ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
-        : phaseFieldScenario === "wall-no-flux"
-          ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
-          : phaseFieldScenario === "uniform-rest"
-            ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
-            : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
+    phaseFieldScenario === "capillary-droplet"
+      ? "A diffuse droplet drives the D2Q9 momentum field through phase-field curvature force at zero gravity. Maximum speed exposes parasitic-current stability."
+      : phaseFieldScenario === "thermal-flow-advection"
+        ? "Temperature transport, D2Q9 collision and streaming run before the conservative Allen–Cahn pass. The phase field is advected by the resulting time-varying thermal-buoyancy flow."
+        : phaseFieldScenario === "controlled-advection"
+          ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
+          : phaseFieldScenario === "wall-no-flux"
+            ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
+            : phaseFieldScenario === "uniform-rest"
+              ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
+              : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
 }
 
 if (phase1Enabled) {
@@ -335,7 +340,10 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
   const advectionPass =
     phaseFieldScenario !== "controlled-advection" ||
     (centroidError !== null && Math.abs(centroidError) <= 5e-2);
-  const passed = commonPass && uniformPass && advectionPass;
+  const capillaryPass =
+    phaseFieldScenario !== "capillary-droplet" ||
+    (diagnostics.maximumSpeed !== null && diagnostics.maximumSpeed <= 5e-3);
+  const passed = commonPass && uniformPass && advectionPass && capillaryPass;
   validationResult.textContent = `${passed ? "Pass" : "Fail"} · step ${diagnostics.simulationStep.toLocaleString()}`;
   validationResult.dataset.state = passed ? "healthy" : "error";
 };

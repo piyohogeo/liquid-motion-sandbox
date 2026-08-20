@@ -74,6 +74,7 @@ if (
     "controlled-advection",
     "wall-no-flux",
     "thermal-flow-advection",
+    "capillary-droplet",
   ].includes(switchScenario)
 ) {
   throw new Error(`Unknown switch scenario: ${switchScenario}`);

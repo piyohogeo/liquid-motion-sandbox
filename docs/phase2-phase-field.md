@@ -180,3 +180,23 @@ circular droplet, negligible total periodic force, linear scaling with `sigma`,
 and invalid-input rejection. The first GPU candidate uses `sigma = 5e-4`; it
 must pass static-droplet/spurious-current checks before being accepted for the
 thermal-flow recipe.
+
+The GPU collision pass now evaluates curvature and capillary force from the
+current phase field before applying Guo forcing. It shares the phase boundary
+mode with Allen-Cahn: periodic for the isolated droplet and no-flux/clamped
+gradients at thermal-flow walls. No additional dispatch is required because the
+force is evaluated in the collision invocation.
+
+At 256 x 512, the zero-gravity capillary droplet ran for 30 seconds and 1,834
+steps with maximum parasitic speed `1.440e-4`, relative phase-mass drift
+`5.459e-7`, phase range `[0, 1.000001]`, and zero non-finite or browser errors.
+The fully coupled thermal case, with capillarity, phase-dependent density and
+viscosity, and thermal buoyancy enabled together, also reached 1,834 steps with
+maximum speed `5.810e-3`, mass drift `-1.055e-6`, range `[0, 1.000014]`, and no
+errors. Both sustained 59.9 display frames and simulation steps per second; the
+sampled four-pass GPU step remained 0.13 ms on the development NVIDIA Ampere
+adapter.
+
+This completes the first two-way coupling path, but not Phase 2 acceptance.
+Coalescence, isolated-droplet pressure/relaxation measurement, controlled
+buoyant rise/fall, and the required 30-minute sustained run remain pending.

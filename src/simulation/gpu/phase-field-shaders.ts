@@ -18,6 +18,10 @@ struct MaterialUniforms {
   dispersedDensityRatio: f32,
   carrierRelaxationTime: f32,
   dispersedRelaxationTime: f32,
+  surfaceTension: f32,
+  normalEpsilon: f32,
+  boundaryMode: u32,
+  padding: u32,
 }
 
 @group(0) @binding(0) var<storage, read> distributionsSource: array<f32>;
@@ -36,6 +40,41 @@ const weights = array<f32, 9>(
   4.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0,
   1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0,
 );
+
+fn resolve(position: vec2<i32>) -> vec2<u32> {
+  let dimensions = vec2<i32>(flow.grid);
+  if (material.boundaryMode == 1u) {
+    return vec2<u32>(clamp(position, vec2<i32>(0), dimensions - 1));
+  }
+  return vec2<u32>((position + dimensions) % dimensions);
+}
+
+fn phaseAt(position: vec2<i32>) -> f32 {
+  let resolved = resolve(position);
+  return phase[resolved.y * flow.grid.x + resolved.x];
+}
+
+fn gradientAt(position: vec2<i32>) -> vec2<f32> {
+  return 0.5 * vec2<f32>(
+    phaseAt(position + vec2<i32>(1, 0)) - phaseAt(position - vec2<i32>(1, 0)),
+    phaseAt(position + vec2<i32>(0, 1)) - phaseAt(position - vec2<i32>(0, 1)),
+  );
+}
+
+fn normalAt(position: vec2<i32>) -> vec2<f32> {
+  let gradient = gradientAt(position);
+  let magnitude = length(gradient);
+  return select(vec2<f32>(0.0), gradient / magnitude, magnitude > material.normalEpsilon);
+}
+
+fn curvatureAt(position: vec2<i32>) -> f32 {
+  return -0.5 * (
+    normalAt(position + vec2<i32>(1, 0)).x -
+      normalAt(position - vec2<i32>(1, 0)).x +
+    normalAt(position + vec2<i32>(0, 1)).y -
+      normalAt(position - vec2<i32>(0, 1)).y
+  );
+}
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -61,10 +100,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let modeledDensityRatio = referenceDensityRatio *
     (1.0 - flow.thermalExpansion *
       (temperature[cell] - flow.referenceTemperature));
-  let force = vec2<f32>(
+  let buoyancyForce = vec2<f32>(
     0.0,
     (modeledDensityRatio - 1.0) * flow.gravityY,
   );
+  let position = vec2<i32>(id.xy);
+  let capillaryForce = material.surfaceTension *
+    curvatureAt(position) * gradientAt(position);
+  let force = buoyancyForce + capillaryForce;
   let relaxationTime = mix(
     material.carrierRelaxationTime,
     material.dispersedRelaxationTime,

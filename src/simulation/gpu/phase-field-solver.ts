@@ -22,7 +22,8 @@ export type PhaseFieldScenario =
   | "uniform-rest"
   | "controlled-advection"
   | "wall-no-flux"
-  | "thermal-flow-advection";
+  | "thermal-flow-advection"
+  | "capillary-droplet";
 
 export interface PhaseFieldDiagnostics {
   nonFiniteCellCount: number | null;
@@ -132,7 +133,7 @@ export class PhaseFieldSolver {
     });
     this.materialUniformBuffer = device.createBuffer({
       label: "Phase 2 material uniforms",
-      size: 16,
+      size: 32,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.renderUniformBuffer = device.createBuffer({
@@ -416,11 +417,7 @@ export class PhaseFieldSolver {
     );
     this.device.queue.writeBuffer(this.phaseUniformBuffer, 0, uniforms);
     this.writeFlowUniforms();
-    this.device.queue.writeBuffer(
-      this.materialUniformBuffer,
-      0,
-      new Float32Array([1, 1.02, 0.8, 1.1]),
-    );
+    this.writeMaterialUniforms();
 
     const info = this.adapter.info;
     this.callbacks.onReady({
@@ -719,6 +716,33 @@ export class PhaseFieldSolver {
       true,
     );
     this.device.queue.writeBuffer(this.flowUniformBuffer, 0, data);
+  }
+
+  private writeMaterialUniforms(): void {
+    const data = new ArrayBuffer(32);
+    const view = new DataView(data);
+    view.setFloat32(0, 1, true);
+    view.setFloat32(4, 1.02, true);
+    view.setFloat32(8, 0.8, true);
+    view.setFloat32(12, 1.1, true);
+    view.setFloat32(
+      16,
+      this.scenario === "capillary-droplet" ||
+        this.scenario === "thermal-flow-advection"
+        ? 0.0005
+        : 0,
+      true,
+    );
+    view.setFloat32(20, 1e-6, true);
+    view.setUint32(
+      24,
+      this.scenario === "wall-no-flux" ||
+        this.scenario === "thermal-flow-advection"
+        ? 1
+        : 0,
+      true,
+    );
+    this.device.queue.writeBuffer(this.materialUniformBuffer, 0, data);
   }
 
   private resizeCanvas(): void {
