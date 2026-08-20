@@ -163,3 +163,19 @@ was 59.9–61.9 steps/s, maximum speed grew from `9.399e-4` to `3.364e-3`, avera
 density stayed within `0.999993–1.000013`, temperature stayed within
 `0.0–1.0`, and every sample reported zero non-finite cells. This verifies the
 reporting path, not the pending 30-minute acceptance run.
+
+## Scenario and reset controls
+
+The Phase 1 diagnostics panel exposes the interactive thermal-convection case
+and all four validation cases in one selector. Selection updates the versioned
+case name in the URL query and reloads the page, so a new GPU device lifecycle,
+buffers, initial fields, counters, and fixed-step clock are created atomically.
+The Reset button reloads the current URL and therefore restores the selected
+case without changing it. No physical or numerical state is retained across a
+case change or reset.
+
+Headless Playwright clicked Reset on thermal convection, waited for diagnostics
+to resume, selected Uniform rest through the DOM control, waited for the second
+GPU initialization, and observed the selected value `uniform-rest` and a
+validation `Pass`. No console, page, request, or WebGPU validation errors were
+reported.

@@ -81,6 +81,27 @@
           </div>
         </dl>
 
+        <section id="scenario-control" class="details control-group" hidden>
+          <h3>Simulation</h3>
+          <label>
+            Case
+            <select id="scenario-select">
+              <option value="thermal-convection">Thermal convection</option>
+              <option value="uniform-rest">Uniform rest validation</option>
+              <option value="thermal-diffusion">
+                Thermal diffusion validation
+              </option>
+              <option value="controlled-buoyancy">
+                Controlled buoyancy validation
+              </option>
+              <option value="wall-bounceback">
+                Wall bounce-back validation
+              </option>
+            </select>
+          </label>
+          <button id="reset-simulation" type="button">Reset simulation</button>
+        </section>
+
         <section class="details">
           <h3>Workload</h3>
           <dl>

@@ -47,6 +47,9 @@ const downloadReport = requiredElement<HTMLButtonElement>("download-report");
 const reportStatus = requiredElement<HTMLElement>("report-status");
 const viewControl = requiredElement<HTMLElement>("view-control");
 const viewMode = requiredElement<HTMLSelectElement>("view-mode");
+const scenarioControl = requiredElement<HTMLElement>("scenario-control");
+const scenarioSelect = requiredElement<HTMLSelectElement>("scenario-select");
+const resetSimulation = requiredElement<HTMLButtonElement>("reset-simulation");
 const benchmarkRecorder = new BenchmarkRecorder();
 const phase1Enabled =
   new URLSearchParams(location.search).get("solver") === "phase1";
@@ -88,6 +91,8 @@ if (phase1Enabled) {
   requiredElement("phase-label").textContent = "Phase 1 diagnostics";
   requiredElement("panel-title").textContent = "Thermal flow";
   viewControl.hidden = false;
+  scenarioControl.hidden = false;
+  scenarioSelect.value = singlePhaseScenario;
   requiredElement("maximum-speed-row").hidden = false;
   requiredElement("non-finite-row").hidden = false;
   requiredElement("temperature-range-row").hidden = false;
@@ -362,6 +367,18 @@ downloadReport.addEventListener("click", downloadBenchmarkReport);
 viewMode.addEventListener("change", () =>
   phase1Solver?.setViewMode(viewMode.value as SinglePhaseViewMode),
 );
+scenarioSelect.addEventListener("change", () => {
+  const scenario = scenarioSelect.value as SinglePhaseScenario;
+  const parameters = new URLSearchParams(location.search);
+  parameters.set("solver", "phase1");
+  if (scenario === "thermal-convection") {
+    parameters.delete("case");
+  } else {
+    parameters.set("case", scenario);
+  }
+  location.search = parameters.toString();
+});
+resetSimulation.addEventListener("click", () => location.reload());
 
 const start = async (): Promise<void> => {
   if (!("gpu" in navigator)) {

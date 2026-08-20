@@ -19,6 +19,12 @@ const controlledBuoyancyEnabled =
 const wallBouncebackEnabled =
   phase1Enabled &&
   new URL(applicationUrl).searchParams.get("case") === "wall-bounceback";
+const switchScenario = process.env.LIQUID_MOTION_SWITCH_CASE ?? null;
+const expectedScenario =
+  switchScenario ??
+  new URL(applicationUrl).searchParams.get("case") ??
+  "thermal-convection";
+const testReset = process.env.LIQUID_MOTION_TEST_RESET === "true";
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -49,6 +55,18 @@ if (
   throw new Error(
     "Smoke duration and sample interval must be finite and positive.",
   );
+}
+if (
+  switchScenario !== null &&
+  ![
+    "thermal-convection",
+    "uniform-rest",
+    "thermal-diffusion",
+    "controlled-buoyancy",
+    "wall-bounceback",
+  ].includes(switchScenario)
+) {
+  throw new Error(`Unknown switch scenario: ${switchScenario}`);
 }
 
 const numericPrefix = (value) => {
@@ -127,6 +145,34 @@ try {
     },
     { timeout: 30_000 },
   );
+  if (phase1Enabled && testReset) {
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
+      page.locator("#reset-simulation").click(),
+    ]);
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#display-fps")?.textContent?.includes("FPS") &&
+        document
+          .querySelector("#non-finite-count")
+          ?.textContent?.includes("cells"),
+      { timeout: 30_000 },
+    );
+  }
+  if (phase1Enabled && switchScenario) {
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
+      page.locator("#scenario-select").selectOption(switchScenario),
+    ]);
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#display-fps")?.textContent?.includes("FPS") &&
+        document
+          .querySelector("#non-finite-count")
+          ?.textContent?.includes("cells"),
+      { timeout: 30_000 },
+    );
+  }
   const captureSample = () =>
     page.evaluate(() => {
       const text = (selector) =>
@@ -174,10 +220,12 @@ try {
       value: row.querySelector("dd")?.textContent?.trim() ?? "",
     }));
     const canvas = document.querySelector("#simulation-canvas");
+    const scenario = document.querySelector("#scenario-select");
     return {
       title: document.title,
       phase: text("#phase-label"),
       validation: text("#validation-result"),
+      scenario: scenario instanceof HTMLSelectElement ? scenario.value : null,
       webGpuExposed: "gpu" in navigator,
       status: text("#status"),
       unsupportedVisible:
@@ -255,6 +303,8 @@ try {
     velocityScreenshotPath: phase1Enabled ? velocityScreenshotPath : null,
     download: downloadResult,
     stability: stabilityResult,
+    resetTested: phase1Enabled && testReset,
+    switchTested: switchScenario,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 
@@ -269,6 +319,7 @@ try {
     (phase1Enabled && result.metrics.temperatureRange === "Unavailable") ||
     (phase1Enabled && result.metrics.averageDensity === "Unavailable") ||
     (phase1Enabled && result.metrics.totalMomentum === "Unavailable") ||
+    (phase1Enabled && result.scenario !== expectedScenario) ||
     (phase1Enabled && stabilitySamples.length === 0) ||
     (phase1Enabled &&
       stabilitySamples.some((sample) => sample.nonFiniteCellCount !== 0)) ||
@@ -277,6 +328,9 @@ try {
       controlledBuoyancyEnabled) &&
       !result.validation?.startsWith("Pass")) ||
     (wallBouncebackEnabled && !result.validation?.startsWith("Pass")) ||
+    (switchScenario !== null &&
+      switchScenario !== "thermal-convection" &&
+      !result.validation?.startsWith("Pass")) ||
     (!phase1Enabled &&
       (benchmark?.schemaVersion !== 1 ||
         !(benchmark?.measurements?.sampleCount > 0)))

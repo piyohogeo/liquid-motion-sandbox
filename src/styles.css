@@ -172,14 +172,16 @@ dd {
   white-space: nowrap;
 }
 
-.view-control label {
+.view-control label,
+.control-group label {
   display: grid;
   gap: 0.65rem;
   color: rgb(246 244 255 / 55%);
   font-size: 0.78rem;
 }
 
-.view-control select {
+.view-control select,
+.control-group select {
   width: 100%;
   padding: 0.7rem 0.8rem;
   border: 1px solid rgb(208 182 255 / 32%);
@@ -187,6 +189,22 @@ dd {
   color: #f6f4ff;
   background: #171225;
   font: inherit;
+}
+
+.control-group button {
+  width: 100%;
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 0.5rem;
+  color: rgb(246 244 255 / 82%);
+  background: rgb(255 255 255 / 6%);
+  font: inherit;
+  cursor: pointer;
+}
+
+.control-group button:hover {
+  background: rgb(255 255 255 / 11%);
 }
 
 .note {
