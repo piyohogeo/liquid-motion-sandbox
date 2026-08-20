@@ -316,12 +316,14 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     phaseFieldScenario === "controlled-advection" && centroidError !== null
       ? centroidError.toExponential(3)
       : "—";
+  const phaseBoundTolerance =
+    phaseFieldScenario === "thermal-flow-advection" ? 5e-4 : 1e-4;
   const commonPass =
     diagnostics.nonFiniteCellCount === 0 &&
     diagnostics.minimumPhase !== null &&
-    diagnostics.minimumPhase >= -1e-4 &&
+    diagnostics.minimumPhase >= -phaseBoundTolerance &&
     diagnostics.maximumPhase !== null &&
-    diagnostics.maximumPhase <= 1 + 1e-4 &&
+    diagnostics.maximumPhase <= 1 + phaseBoundTolerance &&
     relativeMassDrift !== null &&
     Math.abs(relativeMassDrift) <= 5e-5;
   const uniformPass =

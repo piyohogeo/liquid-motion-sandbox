@@ -1,3 +1,99 @@
+export const phaseDependentCollisionShader = /* wgsl */ `
+struct FlowUniforms {
+  grid: vec2<u32>,
+  timestep: f32,
+  thermalDiffusivity: f32,
+  relaxationTime: f32,
+  referenceTemperature: f32,
+  thermalExpansion: f32,
+  gravityY: f32,
+  bottomTemperature: f32,
+  topTemperature: f32,
+  time: f32,
+  scenario: u32,
+}
+
+struct MaterialUniforms {
+  carrierDensityRatio: f32,
+  dispersedDensityRatio: f32,
+  carrierRelaxationTime: f32,
+  dispersedRelaxationTime: f32,
+}
+
+@group(0) @binding(0) var<storage, read> distributionsSource: array<f32>;
+@group(0) @binding(1) var<storage, read_write> distributionsPostCollision: array<f32>;
+@group(0) @binding(2) var<storage, read> temperature: array<f32>;
+@group(0) @binding(3) var<uniform> flow: FlowUniforms;
+@group(0) @binding(4) var<storage, read> phase: array<f32>;
+@group(0) @binding(5) var<uniform> material: MaterialUniforms;
+
+const directions = array<vec2<f32>, 9>(
+  vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+  vec2<f32>(-1.0, 0.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, 1.0),
+  vec2<f32>(-1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
+);
+const weights = array<f32, 9>(
+  4.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0,
+  1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0,
+);
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= flow.grid.x || id.y >= flow.grid.y) {
+    return;
+  }
+  let cell = id.y * flow.grid.x + id.x;
+  let offset = cell * 9u;
+  var density = 0.0;
+  var rawMomentum = vec2<f32>(0.0);
+  for (var direction = 0u; direction < 9u; direction++) {
+    let distribution = distributionsSource[offset + direction];
+    density += distribution;
+    rawMomentum += distribution * directions[direction];
+  }
+  density = max(density, 1e-6);
+  let phaseValue = clamp(phase[cell], 0.0, 1.0);
+  let referenceDensityRatio = mix(
+    material.carrierDensityRatio,
+    material.dispersedDensityRatio,
+    phaseValue,
+  );
+  let modeledDensityRatio = referenceDensityRatio *
+    (1.0 - flow.thermalExpansion *
+      (temperature[cell] - flow.referenceTemperature));
+  let force = vec2<f32>(
+    0.0,
+    (modeledDensityRatio - 1.0) * flow.gravityY,
+  );
+  let relaxationTime = mix(
+    material.carrierRelaxationTime,
+    material.dispersedRelaxationTime,
+    phaseValue,
+  );
+  let inverseRelaxationTime = 1.0 / relaxationTime;
+  let velocity = (rawMomentum + 0.5 * force) / density;
+  let velocitySquared = dot(velocity, velocity);
+  let forcePrefactor = 1.0 - 0.5 * inverseRelaxationTime;
+
+  for (var direction = 0u; direction < 9u; direction++) {
+    let latticeVelocity = directions[direction];
+    let directionDotVelocity = dot(latticeVelocity, velocity);
+    let directionDotForce = dot(latticeVelocity, force);
+    let equilibrium = weights[direction] * density *
+      (1.0 + 3.0 * directionDotVelocity +
+        4.5 * directionDotVelocity * directionDotVelocity -
+        1.5 * velocitySquared);
+    let forcingTerm = weights[direction] *
+      (3.0 * dot(latticeVelocity - velocity, force) +
+        9.0 * directionDotVelocity * directionDotForce);
+    let distribution = distributionsSource[offset + direction];
+    distributionsPostCollision[offset + direction] = distribution -
+      inverseRelaxationTime * (distribution - equilibrium) +
+      forcePrefactor * forcingTerm;
+  }
+}
+`;
+
 export const phaseFieldUpdateShader = /* wgsl */ `
 struct PhaseUniforms {
   grid: vec2<u32>,

@@ -1,12 +1,12 @@
 import type { ProbeCallbacks, ProbeMetrics } from "../../gpu/webgpu-probe";
 import { FixedStepClock } from "../fixed-step-clock";
 import {
+  phaseDependentCollisionShader,
   phaseFieldDiagnosticsShader,
   phaseFieldRenderShader,
   phaseFieldUpdateShader,
 } from "./phase-field-shaders";
 import {
-  collisionShader,
   streamingShader,
   temperatureTransportShader,
 } from "./single-phase-shaders";
@@ -53,11 +53,15 @@ export class PhaseFieldSolver {
   private readonly distributionBuffers: [GPUBuffer, GPUBuffer];
   private readonly phaseUniformBuffer: GPUBuffer;
   private readonly flowUniformBuffer: GPUBuffer;
+  private readonly materialUniformBuffer: GPUBuffer;
   private readonly renderUniformBuffer: GPUBuffer;
   private readonly diagnosticBuffer: GPUBuffer;
   private readonly updateBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly temperatureBindGroups: [GPUBindGroup, GPUBindGroup];
-  private readonly collisionBindGroups: [GPUBindGroup, GPUBindGroup];
+  private readonly collisionBindGroups: [
+    [GPUBindGroup, GPUBindGroup],
+    [GPUBindGroup, GPUBindGroup],
+  ];
   private readonly streamingBindGroup: GPUBindGroup;
   private readonly diagnosticBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly renderBindGroups: [GPUBindGroup, GPUBindGroup];
@@ -126,6 +130,11 @@ export class PhaseFieldSolver {
       size: 48,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
+    this.materialUniformBuffer = device.createBuffer({
+      label: "Phase 2 material uniforms",
+      size: 16,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
     this.renderUniformBuffer = device.createBuffer({
       label: "Phase-field render uniforms",
       size: 16,
@@ -157,7 +166,11 @@ export class PhaseFieldSolver {
     this.collisionPipeline = device.createComputePipeline({
       label: "Phase 2 D2Q9 collision",
       layout: "auto",
-      compute: { module: device.createShaderModule({ code: collisionShader }) },
+      compute: {
+        module: device.createShaderModule({
+          code: phaseDependentCollisionShader,
+        }),
+      },
     });
     this.streamingPipeline = device.createComputePipeline({
       label: "Phase 2 D2Q9 streaming",
@@ -233,7 +246,7 @@ export class PhaseFieldSolver {
           { binding: 3, resource: { buffer: this.flowUniformBuffer } },
         ],
       });
-    const collisionGroup = (temperature: 0 | 1): GPUBindGroup =>
+    const collisionGroup = (temperature: 0 | 1, phase: 0 | 1): GPUBindGroup =>
       device.createBindGroup({
         layout: this.collisionPipeline.getBindGroupLayout(0),
         entries: [
@@ -244,10 +257,15 @@ export class PhaseFieldSolver {
             resource: { buffer: this.temperatureBuffers[temperature] },
           },
           { binding: 3, resource: { buffer: this.flowUniformBuffer } },
+          { binding: 4, resource: { buffer: this.phaseBuffers[phase] } },
+          { binding: 5, resource: { buffer: this.materialUniformBuffer } },
         ],
       });
     this.temperatureBindGroups = [temperatureGroup(0), temperatureGroup(1)];
-    this.collisionBindGroups = [collisionGroup(0), collisionGroup(1)];
+    this.collisionBindGroups = [
+      [collisionGroup(0, 0), collisionGroup(0, 1)],
+      [collisionGroup(1, 0), collisionGroup(1, 1)],
+    ];
     this.streamingBindGroup = device.createBindGroup({
       layout: this.streamingPipeline.getBindGroupLayout(0),
       entries: [
@@ -398,6 +416,11 @@ export class PhaseFieldSolver {
     );
     this.device.queue.writeBuffer(this.phaseUniformBuffer, 0, uniforms);
     this.writeFlowUniforms();
+    this.device.queue.writeBuffer(
+      this.materialUniformBuffer,
+      0,
+      new Float32Array([1, 1.02, 0.8, 1.1]),
+    );
 
     const info = this.adapter.info;
     this.callbacks.onReady({
@@ -465,7 +488,9 @@ export class PhaseFieldSolver {
         pass.setPipeline(this.collisionPipeline);
         pass.setBindGroup(
           0,
-          this.collisionBindGroups[this.temperatureSourceIndex],
+          this.collisionBindGroups[this.temperatureSourceIndex][
+            this.phaseSourceIndex
+          ],
         );
         pass.dispatchWorkgroups(
           PHASE_FIELD_WIDTH / PHASE_FIELD_WORKGROUP_SIZE,
@@ -733,6 +758,7 @@ export class PhaseFieldSolver {
       ...this.distributionBuffers,
       this.phaseUniformBuffer,
       this.flowUniformBuffer,
+      this.materialUniformBuffer,
       this.renderUniformBuffer,
       this.diagnosticBuffer,
       this.timestampResolveBuffer,

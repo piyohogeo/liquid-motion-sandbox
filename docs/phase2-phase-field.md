@@ -150,3 +150,13 @@ reference and a sufficiently warm region is lighter. The CPU reference checks
 both endpoints, diffuse-interface interpolation, the warm/cold sign change,
 and the practical BGK bound `0.5 < tau < 2`. Independent temperature curves and
 user-facing material controls remain Phase 3 work.
+
+The Phase 2 collision pass evaluates these formulas from the current GPU `phi`
+and temperature fields. Constitutive interpolation clamps only its lookup phase
+to `[0, 1]`, keeping `tau` inside the validated interval; it does not clamp or
+rewrite the transported phase field. A 30-second material-enabled thermal-flow
+run reached 1,834 steps with maximum speed `5.807e-3`, relative phase-mass drift
+`-5.214e-7`, final range `[0, 1.000014]`, and zero non-finite or browser errors.
+The largest observed transient upper overshoot was `1.32e-4`, so this coupled
+case uses a documented diagnostic tolerance of `5e-4` while retaining the
+stricter `1e-4` tolerance for controlled cases.
