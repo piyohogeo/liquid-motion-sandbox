@@ -38,6 +38,7 @@ const testPhase3Controls =
   process.env.LIQUID_MOTION_TEST_PHASE3_CONTROLS !== "false";
 const cycleThermalDiffusivity = process.env.LIQUID_MOTION_CYCLE_DIFFUSIVITY;
 const cycleBuoyancyStrength = process.env.LIQUID_MOTION_CYCLE_BUOYANCY;
+const cycleHeaterWidth = process.env.LIQUID_MOTION_CYCLE_HEATER_WIDTH;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -234,7 +235,12 @@ try {
     phase3CycleCandidate = {
       thermalDiffusivity: Number(cycleThermalDiffusivity),
       buoyancyStrength: Number(cycleBuoyancyStrength),
+      heaterWidth:
+        cycleHeaterWidth === undefined ? null : Number(cycleHeaterWidth),
     };
+    if (cycleHeaterWidth !== undefined) {
+      await page.locator("#heater-width").fill(cycleHeaterWidth);
+    }
   }
   if (phase3Enabled && testPhase3Controls) {
     await page.locator("#heater-position").fill("0.3");

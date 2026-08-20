@@ -166,3 +166,27 @@ untracked Playwright report. Candidate A now passes the first rise-cool-sink
 reversal criterion. `sustainedCycleAccepted` remains explicitly false until the
 cooled phase returns to the heater, reheats through the crossover, and begins a
 second measured rise.
+
+An extended 15-minute Candidate A run rejected it for sustained use. The
+centroid descended past the initial position to `+20.355` cells, but average
+wax-like temperature continued monotonically downward to `0.2406` with no
+reheating. The phase maximum first exceeded `1.0005` after about 554 seconds and
+reached `1.001782`; maximum speed reached `7.121e-2` and mass drift remained
+within `1.535e-4`. Fields stayed finite, but the documented bounded-phase
+criterion failed. Candidate B therefore reduces buoyancy to `3e-4` and widens
+the heater from 45% to 80% while retaining diffusivity `0.08`.
+
+Candidate B remained bounded for 12 minutes and 43,217 steps, but its original
+large, hot initial pool still cooled monotonically to `0.3413` without returning
+to the heater. Candidate C moved a smaller radius-55 pool to `y = 448`, touching
+the effective heater, and started uniformly at `0.45`. It warmed to only
+`0.5010` in five minutes and remained heavy.
+
+Candidate D keeps that smaller bottom pool but starts at `0.55`. It crossed
+upward through the density crossover after about 76 seconds, reached its lowest
+centroid at 81 seconds, then rose 4.524 cells by five minutes. It ended at
+temperature `0.6425`, maximum speed `3.267e-2`, worst mass drift `1.452e-5`, and
+maximum phase `1.000025`, with no non-finite or browser errors. Diffusivity
+`0.08`, buoyancy `3e-4`, and 80% heater width are promoted to the provisional
+default with this initial condition. This promotion advances the playable
+candidate; it is not yet a sustained-cycle exit claim.

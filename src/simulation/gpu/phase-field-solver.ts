@@ -499,7 +499,7 @@ export class PhaseFieldSolver {
           this.scenario === "controlled-fall"
             ? 300
             : this.scenario === "liquid-motion"
-              ? 390
+              ? 448
               : 256;
         const dx = x - centerX;
         const dy = y - centerY;
@@ -507,9 +507,9 @@ export class PhaseFieldSolver {
         const radius =
           this.scenario === "wall-no-flux"
             ? 42
-            : 76 *
+            : (this.scenario === "liquid-motion" ? 55 : 76) *
               (1 +
-                (this.scenario === "liquid-motion" ? 0.2 : 0.12) *
+                (this.scenario === "liquid-motion" ? 0.15 : 0.12) *
                   Math.cos(3 * angle));
         const baseRadius =
           this.scenario === "laplace-droplet" ||
@@ -561,19 +561,20 @@ export class PhaseFieldSolver {
             ? 0.5 + 0.25 * (phase[cell] ?? 0)
             : this.scenario === "controlled-fall"
               ? 0.5 - 0.1 * (phase[cell] ?? 0)
-              : this.scenario === "thermal-flow-advection" ||
-                  this.scenario === "liquid-motion"
-                ? Math.min(
-                    1,
-                    Math.max(
-                      0,
-                      vertical +
-                        0.06 *
-                          Math.sin((2 * Math.PI * x) / PHASE_FIELD_WIDTH) *
-                          Math.sin(Math.PI * vertical),
-                    ),
-                  )
-                : 0.5;
+              : this.scenario === "liquid-motion"
+                ? 0.55
+                : this.scenario === "thermal-flow-advection"
+                  ? Math.min(
+                      1,
+                      Math.max(
+                        0,
+                        vertical +
+                          0.06 *
+                            Math.sin((2 * Math.PI * x) / PHASE_FIELD_WIDTH) *
+                            Math.sin(Math.PI * vertical),
+                      ),
+                    )
+                  : 0.5;
       }
     }
     for (const buffer of this.temperatureBuffers) {

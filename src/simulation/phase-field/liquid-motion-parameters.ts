@@ -5,8 +5,8 @@ export interface LiquidMotionCycleParameters {
 
 export const DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS: LiquidMotionCycleParameters =
   {
-    thermalDiffusivity: 0.02,
-    buoyancyStrength: 0.0002,
+    thermalDiffusivity: 0.08,
+    buoyancyStrength: 0.0003,
   };
 
 export const validateLiquidMotionCycleParameters = (
