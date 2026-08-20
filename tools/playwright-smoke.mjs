@@ -7,8 +7,11 @@ const applicationUrl =
   process.env.LIQUID_MOTION_URL ?? "http://127.0.0.1:5173/";
 const phase1Enabled =
   new URL(applicationUrl).searchParams.get("solver") === "phase1";
+const phase3Enabled =
+  new URL(applicationUrl).searchParams.get("solver") === "phase3";
 const phase2Enabled =
-  new URL(applicationUrl).searchParams.get("solver") === "phase2";
+  new URL(applicationUrl).searchParams.get("solver") === "phase2" ||
+  phase3Enabled;
 const uniformRestEnabled =
   phase1Enabled &&
   new URL(applicationUrl).searchParams.get("case") === "uniform-rest";
@@ -25,7 +28,11 @@ const switchScenario = process.env.LIQUID_MOTION_SWITCH_CASE ?? null;
 const expectedScenario =
   switchScenario ??
   new URL(applicationUrl).searchParams.get("case") ??
-  (phase2Enabled ? "droplet-relaxation" : "thermal-convection");
+  (phase3Enabled
+    ? "liquid-motion"
+    : phase2Enabled
+      ? "droplet-relaxation"
+      : "thermal-convection");
 const testReset = process.env.LIQUID_MOTION_TEST_RESET === "true";
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
@@ -37,7 +44,9 @@ const outputDirectory = path.resolve("test-results", "playwright");
 const screenshotPath = path.join(
   outputDirectory,
   phase2Enabled
-    ? "phase2-phase-field.png"
+    ? phase3Enabled
+      ? "phase3-liquid-motion.png"
+      : "phase2-phase-field.png"
     : phase1Enabled
       ? "phase1-temperature.png"
       : "phase0-smoke.png",
@@ -49,7 +58,11 @@ const velocityScreenshotPath = path.join(
 const benchmarkPath = path.join(outputDirectory, "phase0-benchmark.json");
 const stabilityPath = path.join(
   outputDirectory,
-  phase2Enabled ? "phase2-stability.json" : "phase1-stability.json",
+  phase3Enabled
+    ? "phase3-stability.json"
+    : phase2Enabled
+      ? "phase2-stability.json"
+      : "phase1-stability.json",
 );
 const consoleErrors = [];
 const pageErrors = [];
@@ -82,6 +95,7 @@ if (
     "laplace-droplet",
     "controlled-rise",
     "controlled-fall",
+    "liquid-motion",
   ].includes(switchScenario)
 ) {
   throw new Error(`Unknown switch scenario: ${switchScenario}`);

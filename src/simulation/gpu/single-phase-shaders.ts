@@ -11,6 +11,10 @@ struct SimulationUniforms {
   topTemperature: f32,
   time: f32,
   scenario: u32,
+  heaterCenterX: f32,
+  heaterWidth: f32,
+  sideTemperature: f32,
+  padding: u32,
 }
 
 @group(0) @binding(0) var<storage, read> temperatureSource: array<f32>;
@@ -57,6 +61,26 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   if (params.scenario == 4u) {
     temperatureDestination[index] = temperatureSource[index];
     return;
+  }
+  if (params.scenario == 5u) {
+    if (id.y == 0u) {
+      temperatureDestination[index] = params.topTemperature;
+      return;
+    }
+    if (id.y + 1u == params.grid.y) {
+      let horizontal = f32(id.x) / f32(params.grid.x - 1u);
+      let onHeater = abs(horizontal - params.heaterCenterX) <= 0.5 * params.heaterWidth;
+      temperatureDestination[index] = select(
+        params.sideTemperature,
+        params.bottomTemperature,
+        onHeater,
+      );
+      return;
+    }
+    if (id.x == 0u || id.x + 1u == params.grid.x) {
+      temperatureDestination[index] = params.sideTemperature;
+      return;
+    }
   }
   if (params.scenario != 2u && params.scenario != 3u && id.y == 0u) {
     temperatureDestination[index] = params.topTemperature;

@@ -43,3 +43,28 @@ the focused GPU cases produced the expected directions after 933 steps:
 Both 15-second runs sustained 59.9 or more display FPS and simulation steps per
 second, reported a 0.13 ms four-pass GPU step, retained bounded phase fields,
 and produced zero non-finite, console, page, or failed-request errors.
+
+## Localized heating and wall cooling
+
+The first playable Phase 3 route is `?solver=phase3`. It starts a distorted
+wax-like pool above a localized bottom heater. The effective thermal boundary
+uses normalized heater center `0.5`, width `0.45`, heater temperature `1.0`, top
+temperature `0.0`, and side temperature `0.05`. Bottom cells outside the heater
+use the side-cooling temperature. These values are explicit boundary settings;
+they do not model a bulb, glass conduction, or spectral radiation.
+
+The temperature pass applies the boundary before advection and diffusion. It is
+followed by phase-dependent density/viscosity and force evaluation, D2Q9
+collision and streaming, and conservative Allen-Cahn transport. All four GPU
+passes remain in one fixed-timestep step and the large fields remain GPU
+resident.
+
+A CPU reference checks top and side cooling, localized bottom heating, heater
+position and width changes, interior cells, bounds, and invalid inputs. A
+30-second Playwright run reached 1,835 steps with 60.0 FPS and 60.0 steps/s,
+0.13 ms sampled GPU step time, maximum speed `8.350e-3`, phase-mass drift
+`-4.697e-7`, a bounded phase range, and zero non-finite or browser errors.
+
+This is an initial motion-producing recipe, not yet evidence of a sustained
+rise-cool-sink cycle. Longer trajectory diagnostics and parameter tuning remain
+required before the Phase 3 exit claim.

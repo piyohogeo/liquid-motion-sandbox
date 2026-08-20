@@ -60,10 +60,10 @@ const scenarioControl = requiredElement<HTMLElement>("scenario-control");
 const scenarioSelect = requiredElement<HTMLSelectElement>("scenario-select");
 const resetSimulation = requiredElement<HTMLButtonElement>("reset-simulation");
 const benchmarkRecorder = new BenchmarkRecorder();
-const phase1Enabled =
-  new URLSearchParams(location.search).get("solver") === "phase1";
-const phase2Enabled =
-  new URLSearchParams(location.search).get("solver") === "phase2";
+const requestedSolver = new URLSearchParams(location.search).get("solver");
+const phase1Enabled = requestedSolver === "phase1";
+const phase3Enabled = requestedSolver === "phase3";
+const phase2Enabled = requestedSolver === "phase2" || phase3Enabled;
 const requestedCase = new URLSearchParams(location.search).get("case");
 const singlePhaseScenario: SinglePhaseScenario =
   phase1Enabled && requestedCase === "uniform-rest"
@@ -75,8 +75,9 @@ const singlePhaseScenario: SinglePhaseScenario =
         : phase1Enabled && requestedCase === "wall-bounceback"
           ? "wall-bounceback"
           : "thermal-convection";
-const phaseFieldScenario: PhaseFieldScenario =
-  phase2Enabled && requestedCase === "uniform-rest"
+const phaseFieldScenario: PhaseFieldScenario = phase3Enabled
+  ? "liquid-motion"
+  : phase2Enabled && requestedCase === "uniform-rest"
     ? "uniform-rest"
     : phase2Enabled && requestedCase === "controlled-advection"
       ? "controlled-advection"
@@ -120,28 +121,35 @@ let phase1Solver: SinglePhaseThermalSolver | null = null;
 let phase2Solver: PhaseFieldSolver | null = null;
 
 if (phase2Enabled) {
-  document.title = "Phase 2 | Liquid Motion Sandbox";
+  document.title = `${phase3Enabled ? "Phase 3" : "Phase 2"} | Liquid Motion Sandbox`;
   requiredElement("stage").setAttribute(
     "aria-label",
     "Conservative Allen-Cahn phase field",
   );
-  requiredElement("stage-label").textContent =
-    "GPU-resident conservative phase field";
-  requiredElement("phase-label").textContent = "Phase 2 diagnostics";
-  requiredElement("panel-title").textContent = "Diffuse interface";
+  requiredElement("stage-label").textContent = phase3Enabled
+    ? "Emergent thermal liquid motion"
+    : "GPU-resident conservative phase field";
+  requiredElement("phase-label").textContent = phase3Enabled
+    ? "Phase 3 diagnostics"
+    : "Phase 2 diagnostics";
+  requiredElement("panel-title").textContent = phase3Enabled
+    ? "Liquid-motion cycle"
+    : "Diffuse interface";
   scenarioControl.hidden = false;
-  const phaseScenarios: Array<[PhaseFieldScenario, string]> = [
-    ["droplet-relaxation", "Droplet relaxation"],
-    ["uniform-rest", "Uniform rest comparison"],
-    ["controlled-advection", "D2Q9 advection comparison"],
-    ["wall-no-flux", "No-flux wall"],
-    ["thermal-flow-advection", "Thermal-flow advection"],
-    ["capillary-droplet", "Capillary droplet"],
-    ["coalescence", "Coalescence"],
-    ["laplace-droplet", "Laplace pressure"],
-    ["controlled-rise", "Controlled rise"],
-    ["controlled-fall", "Controlled fall"],
-  ];
+  const phaseScenarios: Array<[PhaseFieldScenario, string]> = phase3Enabled
+    ? [["liquid-motion", "Default liquid motion"]]
+    : [
+        ["droplet-relaxation", "Droplet relaxation"],
+        ["uniform-rest", "Uniform rest comparison"],
+        ["controlled-advection", "D2Q9 advection comparison"],
+        ["wall-no-flux", "No-flux wall"],
+        ["thermal-flow-advection", "Thermal-flow advection"],
+        ["capillary-droplet", "Capillary droplet"],
+        ["coalescence", "Coalescence"],
+        ["laplace-droplet", "Laplace pressure"],
+        ["controlled-rise", "Controlled rise"],
+        ["controlled-fall", "Controlled fall"],
+      ];
   scenarioSelect.replaceChildren(
     ...phaseScenarios.map(([value, label]) => {
       const option = document.createElement("option");
@@ -173,25 +181,27 @@ if (phase2Enabled) {
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
-    phaseFieldScenario === "coalescence"
-      ? "Two diffuse droplets touch at phi = 0.5. Conservative interface dynamics and capillary flow must grow a connected neck without blob objects."
-      : phaseFieldScenario === "laplace-droplet"
-        ? "A circular zero-gravity droplet measures the D2Q9 pressure difference between phi > 0.9 and phi < 0.1 regions for comparison with sigma / radius."
-        : phaseFieldScenario === "controlled-rise"
-          ? "A warm dispersed droplet is lighter than the carrier and must move upward under the phase-dependent buoyancy force."
-          : phaseFieldScenario === "controlled-fall"
-            ? "A cool dispersed droplet is heavier than the carrier and must move downward under the phase-dependent buoyancy force."
-            : phaseFieldScenario === "capillary-droplet"
-              ? "A diffuse droplet drives the D2Q9 momentum field through phase-field curvature force at zero gravity. Maximum speed exposes parasitic-current stability."
-              : phaseFieldScenario === "thermal-flow-advection"
-                ? "Temperature transport, D2Q9 collision and streaming run before the conservative Allen–Cahn pass. The phase field is advected by the resulting time-varying thermal-buoyancy flow."
-                : phaseFieldScenario === "controlled-advection"
-                  ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
-                  : phaseFieldScenario === "wall-no-flux"
-                    ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
-                    : phaseFieldScenario === "uniform-rest"
-                      ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
-                      : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
+    phaseFieldScenario === "liquid-motion"
+      ? "A localized bottom heater and cooled top and side walls drive the wax-like phase through its density crossover. Motion comes only from the coupled thermal, capillary, phase-field, and momentum equations."
+      : phaseFieldScenario === "coalescence"
+        ? "Two diffuse droplets touch at phi = 0.5. Conservative interface dynamics and capillary flow must grow a connected neck without blob objects."
+        : phaseFieldScenario === "laplace-droplet"
+          ? "A circular zero-gravity droplet measures the D2Q9 pressure difference between phi > 0.9 and phi < 0.1 regions for comparison with sigma / radius."
+          : phaseFieldScenario === "controlled-rise"
+            ? "A warm dispersed droplet is lighter than the carrier and must move upward under the phase-dependent buoyancy force."
+            : phaseFieldScenario === "controlled-fall"
+              ? "A cool dispersed droplet is heavier than the carrier and must move downward under the phase-dependent buoyancy force."
+              : phaseFieldScenario === "capillary-droplet"
+                ? "A diffuse droplet drives the D2Q9 momentum field through phase-field curvature force at zero gravity. Maximum speed exposes parasitic-current stability."
+                : phaseFieldScenario === "thermal-flow-advection"
+                  ? "Temperature transport, D2Q9 collision and streaming run before the conservative Allen–Cahn pass. The phase field is advected by the resulting time-varying thermal-buoyancy flow."
+                  : phaseFieldScenario === "controlled-advection"
+                    ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
+                    : phaseFieldScenario === "wall-no-flux"
+                      ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
+                      : phaseFieldScenario === "uniform-rest"
+                        ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
+                        : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
 }
 
 if (phase1Enabled) {
@@ -364,12 +374,16 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
             : "—";
   const phaseBoundTolerance =
     phaseFieldScenario === "thermal-flow-advection" ||
+    phaseFieldScenario === "liquid-motion" ||
     phaseFieldScenario === "controlled-rise" ||
     phaseFieldScenario === "controlled-fall"
       ? 5e-4
       : 1e-4;
   const phaseMassDriftTolerance =
-    phaseFieldScenario === "thermal-flow-advection" ? 2e-4 : 5e-5;
+    phaseFieldScenario === "thermal-flow-advection" ||
+    phaseFieldScenario === "liquid-motion"
+      ? 2e-4
+      : 5e-5;
   const commonPass =
     diagnostics.nonFiniteCellCount === 0 &&
     diagnostics.minimumPhase !== null &&
@@ -590,8 +604,9 @@ scenarioSelect.addEventListener("change", () => {
   const parameters = new URLSearchParams(location.search);
   if (phase2Enabled) {
     const scenario = scenarioSelect.value as PhaseFieldScenario;
-    parameters.set("solver", "phase2");
-    if (scenario === "droplet-relaxation") parameters.delete("case");
+    parameters.set("solver", phase3Enabled ? "phase3" : "phase2");
+    if (scenario === "droplet-relaxation" || scenario === "liquid-motion")
+      parameters.delete("case");
     else parameters.set("case", scenario);
   } else {
     const scenario = scenarioSelect.value as SinglePhaseScenario;

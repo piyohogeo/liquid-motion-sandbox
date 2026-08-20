@@ -1,5 +1,6 @@
 import type { ProbeCallbacks, ProbeMetrics } from "../../gpu/webgpu-probe";
 import { FixedStepClock } from "../fixed-step-clock";
+import { DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY } from "../thermal/liquid-motion-boundary";
 import {
   phaseDependentCollisionShader,
   phaseFieldDiagnosticsShader,
@@ -27,7 +28,8 @@ export type PhaseFieldScenario =
   | "coalescence"
   | "laplace-droplet"
   | "controlled-rise"
-  | "controlled-fall";
+  | "controlled-fall"
+  | "liquid-motion";
 
 export interface PhaseFieldDiagnostics {
   nonFiniteCellCount: number | null;
@@ -137,7 +139,7 @@ export class PhaseFieldSolver {
     });
     this.flowUniformBuffer = device.createBuffer({
       label: "Phase 2 flow uniforms",
-      size: 48,
+      size: 64,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.materialUniformBuffer = device.createBuffer({
@@ -360,14 +362,19 @@ export class PhaseFieldSolver {
           this.scenario === "controlled-rise" ||
           this.scenario === "controlled-fall"
             ? 300
-            : 256;
+            : this.scenario === "liquid-motion"
+              ? 390
+              : 256;
         const dx = x - centerX;
         const dy = y - centerY;
         const angle = Math.atan2(dy, dx);
         const radius =
           this.scenario === "wall-no-flux"
             ? 42
-            : 76 * (1 + 0.12 * Math.cos(3 * angle));
+            : 76 *
+              (1 +
+                (this.scenario === "liquid-motion" ? 0.2 : 0.12) *
+                  Math.cos(3 * angle));
         const baseRadius =
           this.scenario === "laplace-droplet" ||
           this.scenario === "controlled-rise" ||
@@ -418,7 +425,8 @@ export class PhaseFieldSolver {
             ? 0.5 + 0.25 * (phase[cell] ?? 0)
             : this.scenario === "controlled-fall"
               ? 0.5 - 0.1 * (phase[cell] ?? 0)
-              : this.scenario === "thermal-flow-advection"
+              : this.scenario === "thermal-flow-advection" ||
+                  this.scenario === "liquid-motion"
                 ? Math.min(
                     1,
                     Math.max(
@@ -447,6 +455,7 @@ export class PhaseFieldSolver {
       24,
       this.scenario === "wall-no-flux" ||
         this.scenario === "thermal-flow-advection" ||
+        this.scenario === "liquid-motion" ||
         this.scenario === "controlled-rise" ||
         this.scenario === "controlled-fall"
         ? 1
@@ -726,8 +735,12 @@ export class PhaseFieldSolver {
   }
 
   private writeFlowUniforms(): void {
-    const data = new ArrayBuffer(48);
+    const data = new ArrayBuffer(64);
     const view = new DataView(data);
+    const thermalFlow =
+      this.scenario === "thermal-flow-advection" ||
+      this.scenario === "liquid-motion";
+    const thermalBoundary = DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY;
     view.setUint32(0, PHASE_FIELD_WIDTH, true);
     view.setUint32(4, PHASE_FIELD_HEIGHT, true);
     view.setFloat32(8, 1, true);
@@ -735,19 +748,15 @@ export class PhaseFieldSolver {
     view.setFloat32(16, 0.8, true);
     view.setFloat32(20, 0.5, true);
     view.setFloat32(24, 0.18, true);
-    view.setFloat32(
-      28,
-      this.scenario === "thermal-flow-advection" ? 0.0002 : 0,
-      true,
-    );
+    view.setFloat32(28, thermalFlow ? 0.0002 : 0, true);
     view.setFloat32(
       32,
-      this.scenario === "thermal-flow-advection" ? 1 : 0.5,
+      thermalFlow ? thermalBoundary.heaterTemperature : 0.5,
       true,
     );
     view.setFloat32(
       36,
-      this.scenario === "thermal-flow-advection" ? 0 : 0.5,
+      thermalFlow ? thermalBoundary.topTemperature : 0.5,
       true,
     );
     view.setFloat32(40, 0, true);
@@ -761,7 +770,9 @@ export class PhaseFieldSolver {
           ? 3
           : this.scenario === "thermal-flow-advection"
             ? 0
-            : 2,
+            : this.scenario === "liquid-motion"
+              ? 5
+              : 2,
       true,
     );
     if (
@@ -770,6 +781,9 @@ export class PhaseFieldSolver {
     ) {
       view.setFloat32(28, 0.0002, true);
     }
+    view.setFloat32(48, thermalBoundary.heaterCenterX, true);
+    view.setFloat32(52, thermalBoundary.heaterWidth, true);
+    view.setFloat32(56, thermalBoundary.sideTemperature, true);
     this.device.queue.writeBuffer(this.flowUniformBuffer, 0, data);
   }
 
@@ -786,6 +800,7 @@ export class PhaseFieldSolver {
       24,
       this.scenario === "capillary-droplet" ||
         this.scenario === "thermal-flow-advection" ||
+        this.scenario === "liquid-motion" ||
         this.scenario === "coalescence" ||
         this.scenario === "laplace-droplet" ||
         this.scenario === "controlled-rise" ||
@@ -799,6 +814,7 @@ export class PhaseFieldSolver {
       32,
       this.scenario === "wall-no-flux" ||
         this.scenario === "thermal-flow-advection" ||
+        this.scenario === "liquid-motion" ||
         this.scenario === "controlled-rise" ||
         this.scenario === "controlled-fall"
         ? 1

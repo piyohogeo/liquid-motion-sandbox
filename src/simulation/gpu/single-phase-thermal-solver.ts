@@ -123,7 +123,7 @@ export class SinglePhaseThermalSolver {
     ];
     this.simulationUniformBuffer = device.createBuffer({
       label: "Single-phase simulation uniforms",
-      size: 48,
+      size: 64,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.renderUniformBuffer = device.createBuffer({
@@ -572,7 +572,7 @@ export class SinglePhaseThermalSolver {
   }
 
   private writeSimulationUniforms(now: number): void {
-    const data = new ArrayBuffer(48);
+    const data = new ArrayBuffer(64);
     const view = new DataView(data);
     view.setUint32(0, SINGLE_PHASE_WIDTH, true);
     view.setUint32(4, SINGLE_PHASE_HEIGHT, true);
