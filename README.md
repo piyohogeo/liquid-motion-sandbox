@@ -52,3 +52,9 @@ uniform rest state, collision and streaming conservation, non-finite input,
 and low-Mach shear-wave decay. BGK remains a comparison candidate rather than
 the selected production collision model; TRT/MRT, wall treatment, forcing, and
 GPU layout still require focused probes.
+
+A two-relaxation-time (TRT) comparison candidate now exercises the same
+conservation and shear-wave cases. Its even mode determines viscosity, while
+the odd relaxation time is derived from an explicit, configurable magic
+parameter (currently `3/16` for the candidate). Neither BGK nor TRT is selected
+for production until wall behavior and GPU cost are measured.
