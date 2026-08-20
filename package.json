@@ -5,15 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "smoke:browser": "node tools/playwright-smoke.mjs",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
-    "format": "prettier --write index.html package.json tsconfig*.json vite.config.ts src",
-    "format:check": "prettier --check index.html package.json tsconfig*.json vite.config.ts src"
+    "format": "prettier --write index.html package.json tsconfig*.json vite.config.ts src tools",
+    "format:check": "prettier --check index.html package.json tsconfig*.json vite.config.ts src tools"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
     "@webgpu/types": "^0.1.64",
+    "playwright": "^1.62.1",
     "prettier": "^3.6.2",
     "typescript": "^5.9.2",
     "vite": "^7.1.3",

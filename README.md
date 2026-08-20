@@ -23,6 +23,18 @@ adapter information, and GPU step time/capacity when timestamp queries are
 available. Download the JSON benchmark report after the probe has collected
 samples.
 
+With the dev server running, the headed Playwright smoke check uses the
+installed stable Chrome channel by default:
+
+```sh
+npm run smoke:browser
+```
+
+Set `PLAYWRIGHT_CHANNEL`, `PLAYWRIGHT_EXECUTABLE_PATH`, or
+`PLAYWRIGHT_HEADLESS=true` when a different local browser setup is required.
+Screenshots and downloaded benchmark reports are written below `test-results/`
+and are not committed.
+
 ## Verify
 
 ```sh
@@ -33,7 +45,8 @@ npm run build
 ```
 
 Phase 0 is complete only after the visible probe and measurements have been
-recorded on the target RTX 3080 Ti/3090-class hardware.
+recorded on the target RTX 3080 Ti/3090-class hardware. The first completed
+measurement is summarized in `docs/phase0-results.md`.
 
 Browser-independent reference checks for the next phase cover D2Q9 equilibrium
 mass/momentum recovery and the analytic decay of a periodic thermal-diffusion
