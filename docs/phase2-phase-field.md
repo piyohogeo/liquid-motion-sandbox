@@ -24,8 +24,8 @@ face fluxes are shared.
 
 - Cell-centered `phi` and velocity on a uniform rectangular grid.
 - Periodic boundaries in both directions for the isolated Phase 2 reference
-  cases. Wall wetting and no-flux behavior will be added as a separate boundary
-  treatment before the sandbox recipe uses the phase pass.
+  cases. The wall reference case uses zero flux at each domain face and clamped
+  ghost gradients; contact-angle wetting remains a later, separate treatment.
 - Forward Euler time integration into a separate ping-pong field.
 - First-order upwind advection at faces using the averaged face velocity.
 - Centered cell gradients for the interface normal, with a small magnitude
@@ -59,6 +59,8 @@ grid.
 - domain phase-mass conservation with advection and regularization;
 - 200-step diffuse-droplet relaxation without leaving `[0, 1]` at the selected
   reference parameters;
+- 200-step relaxation of a diffuse droplet intersecting a no-flux wall with
+  conserved phase mass;
 - explicit stability-limit reporting; and
 - rejection of in-place, mismatched, and non-finite input fields.
 

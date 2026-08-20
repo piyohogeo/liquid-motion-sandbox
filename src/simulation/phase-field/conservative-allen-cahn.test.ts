@@ -67,6 +67,22 @@ describe("conservative Allen-Cahn finite-volume candidate", () => {
     expect(Math.max(...phase)).toBeLessThanOrEqual(1 + 1e-6);
   });
 
+  it("preserves phase mass at no-flux walls", () => {
+    let phase = createDiffuseDroplet(4, grid.height / 2);
+    const initialMass = sum(phase);
+    const zero = new Float64Array(cellCount);
+    for (let iteration = 0; iteration < 200; iteration += 1) {
+      phase = advanceConservativeAllenCahn(phase, zero, zero, grid, {
+        ...step,
+        boundary: "no-flux",
+      });
+    }
+
+    expect(sum(phase)).toBeCloseTo(initialMass, 9);
+    expect(Math.min(...phase)).toBeGreaterThanOrEqual(-1e-6);
+    expect(Math.max(...phase)).toBeLessThanOrEqual(1 + 1e-6);
+  });
+
   it("reports the explicit advection and diffusion screening limits", () => {
     expect(evaluatePhaseFieldStability(grid, step, 0.1, 0.2)).toEqual({
       advectiveCourant: 0.015000000000000003,
@@ -92,10 +108,11 @@ describe("conservative Allen-Cahn finite-volume candidate", () => {
   });
 });
 
-const createDiffuseDroplet = (): Float64Array => {
+const createDiffuseDroplet = (
+  centerX = grid.width / 2,
+  centerY = grid.height / 2,
+): Float64Array => {
   const phase = new Float64Array(cellCount);
-  const centerX = grid.width / 2;
-  const centerY = grid.height / 2;
   const radius = 9;
   for (let y = 0; y < grid.height; y += 1) {
     for (let x = 0; x < grid.width; x += 1) {

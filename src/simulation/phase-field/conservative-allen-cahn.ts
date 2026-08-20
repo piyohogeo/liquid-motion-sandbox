@@ -10,6 +10,7 @@ export interface ConservativeAllenCahnStep {
   mobility: number;
   interfaceWidth: number;
   normalEpsilon?: number;
+  boundary?: "periodic" | "no-flux";
 }
 
 export interface PhaseFieldStability {
@@ -83,10 +84,10 @@ export const advanceConservativeAllenCahn = (
   for (let y = 0; y < grid.height; y += 1) {
     for (let x = 0; x < grid.width; x += 1) {
       const index = cellIndex(x, y, grid);
-      const west = finiteAt(source, cellIndex(x - 1, y, grid));
-      const east = finiteAt(source, cellIndex(x + 1, y, grid));
-      const north = finiteAt(source, cellIndex(x, y - 1, grid));
-      const south = finiteAt(source, cellIndex(x, y + 1, grid));
+      const west = finiteAt(source, cellIndex(x - 1, y, grid, step.boundary));
+      const east = finiteAt(source, cellIndex(x + 1, y, grid, step.boundary));
+      const north = finiteAt(source, cellIndex(x, y - 1, grid, step.boundary));
+      const south = finiteAt(source, cellIndex(x, y + 1, grid, step.boundary));
       const gradientX = (east - west) / (2 * grid.cellWidth);
       const gradientY = (south - north) / (2 * grid.cellHeight);
       const magnitude = Math.hypot(gradientX, gradientY);
@@ -100,8 +101,11 @@ export const advanceConservativeAllenCahn = (
   }
 
   const xFlux = (leftX: number, rightX: number, y: number): number => {
-    const left = cellIndex(leftX, y, grid);
-    const right = cellIndex(rightX, y, grid);
+    if (step.boundary === "no-flux" && (leftX < 0 || rightX >= grid.width)) {
+      return 0;
+    }
+    const left = cellIndex(leftX, y, grid, step.boundary);
+    const right = cellIndex(rightX, y, grid, step.boundary);
     const faceVelocity =
       0.5 * (finiteAt(velocityX, left) + finiteAt(velocityX, right));
     const upwindPhase = finiteAt(source, faceVelocity >= 0 ? left : right);
@@ -116,8 +120,11 @@ export const advanceConservativeAllenCahn = (
     );
   };
   const yFlux = (x: number, topY: number, bottomY: number): number => {
-    const top = cellIndex(x, topY, grid);
-    const bottom = cellIndex(x, bottomY, grid);
+    if (step.boundary === "no-flux" && (topY < 0 || bottomY >= grid.height)) {
+      return 0;
+    }
+    const top = cellIndex(x, topY, grid, step.boundary);
+    const bottom = cellIndex(x, bottomY, grid, step.boundary);
     const faceVelocity =
       0.5 * (finiteAt(velocityY, top) + finiteAt(velocityY, bottom));
     const upwindPhase = finiteAt(source, faceVelocity >= 0 ? top : bottom);
@@ -144,7 +151,17 @@ export const advanceConservativeAllenCahn = (
   return destination;
 };
 
-const cellIndex = (x: number, y: number, grid: PhaseFieldGrid): number => {
+const cellIndex = (
+  x: number,
+  y: number,
+  grid: PhaseFieldGrid,
+  boundary: ConservativeAllenCahnStep["boundary"] = "periodic",
+): number => {
+  if (boundary === "no-flux") {
+    const clampedX = Math.min(grid.width - 1, Math.max(0, x));
+    const clampedY = Math.min(grid.height - 1, Math.max(0, y));
+    return clampedY * grid.width + clampedX;
+  }
   const wrappedX = (x + grid.width) % grid.width;
   const wrappedY = (y + grid.height) % grid.height;
   return wrappedY * grid.width + wrappedX;
