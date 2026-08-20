@@ -64,3 +64,9 @@ maximum lattice speed and Mach number, non-finite distributions, and
 non-positive-density cells. If any distribution is non-finite, global totals
 are returned as unavailable instead of presenting a partial reduction as a
 valid measurement. A later GPU reduction must preserve this behavior.
+
+A link bounce-back streaming candidate handles the rectangular outer boundary
+and an internal solid mask. The validation contract keeps solid-cell
+distributions at zero, reflects populations on fluid-solid links, preserves a
+uniform rest state, and conserves total fluid population. Channel-flow and
+wall-location accuracy tests remain necessary before selecting this treatment.
