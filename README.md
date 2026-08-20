@@ -77,3 +77,10 @@ BGK for a zero force field, preserves mass, and changes total momentum by the
 applied lattice impulse. Temperature-dependent density and wall-bounded flow
 are not coupled yet, so this remains a candidate rather than a production force
 scheme.
+
+The Phase 1 single-phase thermal-buoyancy candidate uses a linear
+density-temperature relation and applies only the density difference from a
+reference state through the candidate Guo force. Reference-temperature fluid
+has zero effective buoyancy; hotter and colder cells accelerate in opposite
+directions under gravity. This is a Boussinesq-style validation model, not the
+independent two-phase density curves planned for later phases.
