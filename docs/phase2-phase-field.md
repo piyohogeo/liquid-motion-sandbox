@@ -160,3 +160,23 @@ run reached 1,834 steps with maximum speed `5.807e-3`, relative phase-mass drift
 The largest observed transient upper overshoot was `1.32e-4`, so this coupled
 case uses a documented diagnostic tolerance of `5e-4` while retaining the
 stricter `1e-4` tolerance for controlled cases.
+
+## Capillary-force candidate
+
+The initial continuum surface force uses the same resolved phase field as the
+Allen-Cahn pass:
+
+```text
+n     = grad(phi) / |grad(phi)|
+kappa = -div(n)
+F_s   = sigma kappa grad(phi)
+```
+
+With `phi = 1` inside a droplet, this sign convention produces inward force on
+a convex interface. `sigma` is a physical coupling coefficient in lattice
+units and is separate from Allen-Cahn mobility and interface width. The CPU
+reference validates zero force in a uniform field, inward force on a diffuse
+circular droplet, negligible total periodic force, linear scaling with `sigma`,
+and invalid-input rejection. The first GPU candidate uses `sigma = 5e-4`; it
+must pass static-droplet/spurious-current checks before being accepted for the
+thermal-flow recipe.
