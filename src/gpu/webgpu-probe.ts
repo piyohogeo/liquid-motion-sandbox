@@ -1,19 +1,22 @@
 import { computeShader, renderShader } from "./shaders";
+import { FixedStepClock } from "../simulation/fixed-step-clock";
 
 export const PROBE_WIDTH = 512;
 export const PROBE_HEIGHT = 1024;
 export const PASSES_PER_STEP = 8;
-const WORKGROUP_SIZE = 8;
-const FIXED_TIMESTEP_SECONDS = 1 / 60;
-const MAX_STEPS_PER_FRAME = 3;
+export const WORKGROUP_SIZE = 8;
+export const FIXED_TIMESTEP_SECONDS = 1 / 60;
+export const MAX_STEPS_PER_FRAME = 3;
+const MAX_FRAME_DELTA_SECONDS = 0.1;
 const METRICS_INTERVAL_MS = 500;
 const TIMESTAMP_SAMPLE_INTERVAL = 30;
 
 export interface ProbeMetrics {
   displayFps: number;
-  stepsPerSecond: number;
-  dispatchesPerSecond: number;
+  submittedStepsPerSecond: number;
+  submittedDispatchesPerSecond: number;
   gpuStepMilliseconds: number | null;
+  gpuCapacityStepsPerSecond: number | null;
 }
 
 export interface ProbeInfo {
@@ -42,13 +45,16 @@ export class WebGpuProbe {
   private readonly timestampResolveBuffer: GPUBuffer | null;
   private animationFrame = 0;
   private sourceIndex: 0 | 1 = 0;
-  private lastFrameTime = performance.now();
-  private accumulatorSeconds = 0;
   private metricsStartedAt = performance.now();
   private framesSinceMetrics = 0;
   private stepsSinceMetrics = 0;
   private gpuStepMilliseconds: number | null = null;
   private timestampReadPending = false;
+  private readonly stepClock = new FixedStepClock({
+    timestepSeconds: FIXED_TIMESTEP_SECONDS,
+    maxStepsPerFrame: MAX_STEPS_PER_FRAME,
+    maxFrameDeltaSeconds: MAX_FRAME_DELTA_SECONDS,
+  });
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -222,8 +228,8 @@ export class WebGpuProbe {
 
   start(): void {
     this.resizeCanvas();
-    this.lastFrameTime = performance.now();
-    this.metricsStartedAt = this.lastFrameTime;
+    this.metricsStartedAt = performance.now();
+    this.stepClock.reset(this.metricsStartedAt);
     this.animationFrame = requestAnimationFrame(this.frame);
   }
 
@@ -245,24 +251,7 @@ export class WebGpuProbe {
 
   private readonly frame = (now: number): void => {
     this.resizeCanvas();
-    const elapsedSeconds = Math.min((now - this.lastFrameTime) / 1000, 0.1);
-    this.lastFrameTime = now;
-    this.accumulatorSeconds += elapsedSeconds;
-
-    let stepCount = 0;
-    while (
-      this.accumulatorSeconds >= FIXED_TIMESTEP_SECONDS &&
-      stepCount < MAX_STEPS_PER_FRAME
-    ) {
-      this.accumulatorSeconds -= FIXED_TIMESTEP_SECONDS;
-      stepCount += 1;
-    }
-    if (stepCount === MAX_STEPS_PER_FRAME) {
-      this.accumulatorSeconds = Math.min(
-        this.accumulatorSeconds,
-        FIXED_TIMESTEP_SECONDS,
-      );
-    }
+    const stepCount = this.stepClock.advance(now);
 
     this.writeUniforms(now);
     this.encodeFrame(stepCount);
@@ -399,12 +388,16 @@ export class WebGpuProbe {
       return;
     }
     const scale = 1000 / elapsedMilliseconds;
-    const stepsPerSecond = this.stepsSinceMetrics * scale;
+    const submittedStepsPerSecond = this.stepsSinceMetrics * scale;
     this.callbacks.onMetrics({
       displayFps: this.framesSinceMetrics * scale,
-      stepsPerSecond,
-      dispatchesPerSecond: stepsPerSecond * PASSES_PER_STEP,
+      submittedStepsPerSecond,
+      submittedDispatchesPerSecond: submittedStepsPerSecond * PASSES_PER_STEP,
       gpuStepMilliseconds: this.gpuStepMilliseconds,
+      gpuCapacityStepsPerSecond:
+        this.gpuStepMilliseconds === null
+          ? null
+          : 1000 / this.gpuStepMilliseconds,
     });
     this.metricsStartedAt = now;
     this.framesSinceMetrics = 0;

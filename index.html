@@ -39,16 +39,20 @@
             <dd id="display-fps">—</dd>
           </div>
           <div>
-            <dt>Probe steps</dt>
+            <dt>Submitted steps</dt>
             <dd id="steps-per-second">—</dd>
           </div>
           <div>
-            <dt>Dispatches</dt>
+            <dt>Submitted dispatches</dt>
             <dd id="dispatches-per-second">—</dd>
           </div>
           <div>
             <dt>GPU step</dt>
             <dd id="gpu-step-time">—</dd>
+          </div>
+          <div>
+            <dt>GPU capacity</dt>
+            <dd id="gpu-capacity">—</dd>
           </div>
         </dl>
 
@@ -79,10 +83,17 @@
           <dl id="adapter-details"></dl>
         </section>
 
+        <section class="report-actions">
+          <button id="download-report" type="button" disabled>
+            Download benchmark report
+          </button>
+          <p id="report-status">Waiting for measurement samples.</p>
+        </section>
+
         <p class="note">
           This is a representative bandwidth and rendering probe, not yet a
-          fluid solver. Display FPS and fixed-timestep probe throughput are
-          measured separately.
+          fluid solver. Submitted fixed-timestep work is distinct from measured
+          GPU capacity; the JSON report records both.
         </p>
       </aside>
     </main>

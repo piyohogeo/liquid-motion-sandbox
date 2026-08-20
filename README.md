@@ -17,15 +17,18 @@ npm run dev
 ```
 
 Open the displayed local URL in a current desktop browser with WebGPU enabled.
-The diagnostics panel reports display FPS, probe steps per second, dispatches
-per second, adapter information, and GPU step time when timestamp queries are
-available.
+The diagnostics panel distinguishes submitted fixed-timestep work from measured
+GPU capacity. It reports display FPS, submitted probe steps and dispatches,
+adapter information, and GPU step time/capacity when timestamp queries are
+available. Download the JSON benchmark report after the probe has collected
+samples.
 
 ## Verify
 
 ```sh
 npm run format:check
 npm run typecheck
+npm test
 npm run build
 ```
 

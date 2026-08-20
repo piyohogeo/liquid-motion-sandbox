@@ -1,8 +1,10 @@
 import "./styles.css";
+import { BenchmarkRecorder } from "./diagnostics/benchmark-report";
 import {
   PASSES_PER_STEP,
   PROBE_HEIGHT,
   PROBE_WIDTH,
+  WORKGROUP_SIZE,
   WebGpuProbe,
   type ProbeInfo,
   type ProbeMetrics,
@@ -25,7 +27,12 @@ const dispatchesPerSecond = requiredElement<HTMLElement>(
   "dispatches-per-second",
 );
 const gpuStepTime = requiredElement<HTMLElement>("gpu-step-time");
+const gpuCapacity = requiredElement<HTMLElement>("gpu-capacity");
 const adapterDetails = requiredElement<HTMLElement>("adapter-details");
+const downloadReport = requiredElement<HTMLButtonElement>("download-report");
+const reportStatus = requiredElement<HTMLElement>("report-status");
+const benchmarkRecorder = new BenchmarkRecorder();
+let probeInfo: ProbeInfo | null = null;
 
 const formatBytes = (bytes: number): string =>
   `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
@@ -40,6 +47,7 @@ const showUnsupported = (message: string): void => {
 };
 
 const renderInfo = (info: ProbeInfo): void => {
+  probeInfo = info;
   requiredElement("grid-size").textContent = `${PROBE_WIDTH} × ${PROBE_HEIGHT}`;
   requiredElement("pass-count").textContent = String(PASSES_PER_STEP);
   requiredElement("field-memory").textContent = formatBytes(
@@ -64,14 +72,54 @@ const renderInfo = (info: ProbeInfo): void => {
 };
 
 const renderMetrics = (metrics: ProbeMetrics): void => {
+  benchmarkRecorder.record(metrics);
   displayFps.textContent = `${metrics.displayFps.toFixed(1)} FPS`;
-  stepsPerSecond.textContent = `${metrics.stepsPerSecond.toFixed(1)} / s`;
-  dispatchesPerSecond.textContent = `${metrics.dispatchesPerSecond.toFixed(0)} / s`;
+  stepsPerSecond.textContent = `${metrics.submittedStepsPerSecond.toFixed(1)} / s`;
+  dispatchesPerSecond.textContent = `${metrics.submittedDispatchesPerSecond.toFixed(0)} / s`;
   gpuStepTime.textContent =
     metrics.gpuStepMilliseconds === null
       ? "Unavailable"
       : `${metrics.gpuStepMilliseconds.toFixed(2)} ms`;
+  gpuCapacity.textContent =
+    metrics.gpuCapacityStepsPerSecond === null
+      ? "Unavailable"
+      : `${metrics.gpuCapacityStepsPerSecond.toFixed(1)} steps/s`;
+  downloadReport.disabled = false;
+  reportStatus.textContent = `${benchmarkRecorder.sampleCount} measurement samples retained.`;
 };
+
+const downloadBenchmarkReport = (): void => {
+  if (!probeInfo) {
+    return;
+  }
+  const report = benchmarkRecorder.createReport({
+    now: new Date(),
+    userAgent: navigator.userAgent,
+    info: probeInfo,
+    gridWidth: PROBE_WIDTH,
+    gridHeight: PROBE_HEIGHT,
+    passesPerStep: PASSES_PER_STEP,
+    workgroupSize: WORKGROUP_SIZE,
+    canvasWidth: canvas.width,
+    canvasHeight: canvas.height,
+  });
+  if (!report) {
+    return;
+  }
+
+  const blob = new Blob([`${JSON.stringify(report, null, 2)}\n`], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `liquid-motion-phase0-${report.generatedAt.replaceAll(":", "-")}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  reportStatus.textContent = `Saved ${report.measurements.sampleCount} samples.`;
+};
+
+downloadReport.addEventListener("click", downloadBenchmarkReport);
 
 const start = async (): Promise<void> => {
   if (!("gpu" in navigator)) {

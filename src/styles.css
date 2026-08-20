@@ -171,6 +171,39 @@ dd {
   line-height: 1.6;
 }
 
+.report-actions {
+  margin-top: 2rem;
+}
+
+.report-actions button {
+  width: 100%;
+  padding: 0.8rem 1rem;
+  border: 1px solid rgb(208 182 255 / 45%);
+  border-radius: 0.6rem;
+  color: #f6f4ff;
+  background: rgb(117 70 186 / 35%);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.report-actions button:hover:not(:disabled) {
+  background: rgb(117 70 186 / 55%);
+}
+
+.report-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.report-actions p {
+  margin: 0.65rem 0 0;
+  color: rgb(246 244 255 / 48%);
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+
 .unsupported {
   position: absolute;
   z-index: 3;
