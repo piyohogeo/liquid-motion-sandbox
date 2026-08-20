@@ -23,15 +23,16 @@ adapter information, and GPU step time/capacity when timestamp queries are
 available. Download the JSON benchmark report after the probe has collected
 samples.
 
-With the dev server running, the headed Playwright smoke check uses the
+With the dev server running, the headless Playwright smoke check uses the
 installed stable Chrome channel by default:
 
 ```sh
 npm run smoke:browser
 ```
 
-Set `PLAYWRIGHT_CHANNEL`, `PLAYWRIGHT_EXECUTABLE_PATH`, or
-`PLAYWRIGHT_HEADLESS=true` when a different local browser setup is required.
+Set `PLAYWRIGHT_CHANNEL` or `PLAYWRIGHT_EXECUTABLE_PATH` when a different local
+browser setup is required. Set `PLAYWRIGHT_HEADLESS=false` for an interactive,
+visible browser run.
 Screenshots and downloaded benchmark reports are written below `test-results/`
 and are not committed.
 

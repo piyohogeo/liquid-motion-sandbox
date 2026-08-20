@@ -28,7 +28,7 @@ await mkdir(outputDirectory, { recursive: true });
 
 const browser = await chromium.launch({
   ...(executablePath ? { executablePath } : { channel: browserChannel }),
-  headless: process.env.PLAYWRIGHT_HEADLESS === "true",
+  headless: process.env.PLAYWRIGHT_HEADLESS !== "false",
   args: [
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
