@@ -61,9 +61,15 @@ try {
   await page.waitForFunction(
     () => {
       const displayMetric = document.querySelector("#display-fps");
+      const phaseLabel = document.querySelector("#phase-label");
+      const nonFiniteCount = document.querySelector("#non-finite-count");
       const unsupported = document.querySelector("#unsupported");
+      const phase1 = phaseLabel?.textContent?.includes("Phase 1") ?? false;
+      const metricsReady = displayMetric?.textContent?.includes("FPS") ?? false;
+      const diagnosticsReady =
+        !phase1 || (nonFiniteCount?.textContent?.includes("cells") ?? false);
       return (
-        (displayMetric?.textContent?.includes("FPS") ?? false) ||
+        (metricsReady && diagnosticsReady) ||
         (unsupported instanceof HTMLElement && !unsupported.hidden)
       );
     },
@@ -102,6 +108,8 @@ try {
         submittedDispatches: text("#dispatches-per-second"),
         gpuStep: text("#gpu-step-time"),
         gpuCapacity: text("#gpu-capacity"),
+        maximumSpeed: text("#maximum-speed"),
+        nonFiniteCells: text("#non-finite-count"),
       },
       adapter: Object.fromEntries(
         adapterRows.map(({ label, value }) => [label, value]),
@@ -146,6 +154,8 @@ try {
     consoleErrors.length > 0 ||
     pageErrors.length > 0 ||
     failedRequests.length > 0 ||
+    (phase1Enabled && result.metrics.nonFiniteCells !== "0 cells") ||
+    (phase1Enabled && !result.metrics.maximumSpeed?.includes("lu/step")) ||
     (!phase1Enabled &&
       (benchmark?.schemaVersion !== 1 ||
         !(benchmark?.measurements?.sampleCount > 0)))

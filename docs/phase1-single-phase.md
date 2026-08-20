@@ -56,6 +56,13 @@ density in the fragment shader and maps lattice speed with a fixed `128x`
 diagnostic scale. Timestamp queries, where supported, measure the
 three-dispatch compute pass separately from presentation.
 
+Every 30 rendered frames, a separate GPU reduction scans temperature and all
+nine D2Q9 populations. It atomically counts cells containing non-finite values
+or near-zero density and records the maximum lattice speed. Only the compact
+two-value result is read back; full simulation fields remain GPU-resident. This
+diagnostic dispatch is periodic and is therefore not included in the reported
+three passes per simulation step.
+
 This is deliberately a single-phase checkpoint. It does not yet implement the
 conserved phase field, chemical potential, surface tension, or multiphase
 coupling required for the final Phase 1 solver.
@@ -63,10 +70,11 @@ coupling required for the final Phase 1 solver.
 ## Browser verification
 
 On 2026-08-20, headed Playwright with Chrome 151 ran this workload on an NVIDIA
-Ampere adapter at a 1040 × 1300 presentation surface. A 10-second smoke run
-submitted 59.9 simulation steps/s and 180 dispatches/s, with 55.9 display FPS
-in the final sample. Timestamp samples varied between 0.07 and 0.13 ms per
-three-dispatch step. Both diagnostic views remained visible, and Playwright
-reported no console errors, page errors, failed requests, or WebGPU validation
-errors. These are checkpoint measurements, not yet the sustained Normal-tier
-Phase 1 benchmark.
+Ampere adapter at a 1040 × 1400 presentation surface. A 20-second smoke run
+submitted 60.0 simulation steps/s and 180 dispatches/s, with 56.0 display FPS
+in the final sample. The maximum lattice speed was `3.073e-3` and the GPU
+reduction found zero non-finite cells. Timestamp samples varied between 0.07
+and 0.13 ms per three-dispatch step. Both diagnostic views remained visible,
+and Playwright reported no console errors, page errors, failed requests, or
+WebGPU validation errors. These are checkpoint measurements, not yet the
+sustained Normal-tier Phase 1 benchmark.

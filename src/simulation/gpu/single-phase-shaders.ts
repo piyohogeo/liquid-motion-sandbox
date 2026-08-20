@@ -206,6 +206,70 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
+export const singlePhaseDiagnosticsShader = /* wgsl */ `
+struct SimulationUniforms {
+  grid: vec2<u32>,
+  timestep: f32,
+  thermalDiffusivity: f32,
+  relaxationTime: f32,
+  referenceTemperature: f32,
+  thermalExpansion: f32,
+  gravityY: f32,
+  bottomTemperature: f32,
+  topTemperature: f32,
+  time: f32,
+  padding: f32,
+}
+
+struct DiagnosticOutput {
+  nonFiniteCellCount: atomic<u32>,
+  maximumSpeedBits: atomic<u32>,
+}
+
+@group(0) @binding(0) var<storage, read> temperature: array<f32>;
+@group(0) @binding(1) var<storage, read> distributions: array<f32>;
+@group(0) @binding(2) var<storage, read_write> output: DiagnosticOutput;
+@group(0) @binding(3) var<uniform> params: SimulationUniforms;
+
+fn isNonFinite(value: f32) -> bool {
+  return !(value >= -3.0e38 && value <= 3.0e38);
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= params.grid.x || id.y >= params.grid.y) {
+    return;
+  }
+  let cell = id.y * params.grid.x + id.x;
+  let offset = cell * 9u;
+  var density = 0.0;
+  var momentum = vec2<f32>(0.0);
+  var invalid = isNonFinite(temperature[cell]);
+  let directions = array<vec2<f32>, 9>(
+    vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+    vec2<f32>(-1.0, 0.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, 1.0),
+    vec2<f32>(-1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
+  );
+  for (var direction = 0u; direction < 9u; direction++) {
+    let distribution = distributions[offset + direction];
+    invalid = invalid || isNonFinite(distribution);
+    density += distribution;
+    momentum += distribution * directions[direction];
+  }
+  invalid = invalid || isNonFinite(density) || abs(density) < 1e-6;
+  if (invalid) {
+    atomicAdd(&output.nonFiniteCellCount, 1u);
+    return;
+  }
+  let speed = length(momentum / density);
+  if (isNonFinite(speed)) {
+    atomicAdd(&output.nonFiniteCellCount, 1u);
+    return;
+  }
+  atomicMax(&output.maximumSpeedBits, bitcast<u32>(speed));
+}
+`;
+
 export const singlePhaseRenderShader = /* wgsl */ `
 struct RenderUniforms {
   grid: vec2<u32>,

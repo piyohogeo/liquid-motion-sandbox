@@ -15,6 +15,7 @@ import {
   SINGLE_PHASE_WIDTH,
   SINGLE_PHASE_WORKGROUP_SIZE,
   SinglePhaseThermalSolver,
+  type SinglePhaseDiagnostics,
   type SinglePhaseViewMode,
 } from "./simulation/gpu/single-phase-thermal-solver";
 
@@ -34,6 +35,8 @@ const dispatchesPerSecond = requiredElement<HTMLElement>(
 );
 const gpuStepTime = requiredElement<HTMLElement>("gpu-step-time");
 const gpuCapacity = requiredElement<HTMLElement>("gpu-capacity");
+const maximumSpeed = requiredElement<HTMLElement>("maximum-speed");
+const nonFiniteCount = requiredElement<HTMLElement>("non-finite-count");
 const adapterDetails = requiredElement<HTMLElement>("adapter-details");
 const downloadReport = requiredElement<HTMLButtonElement>("download-report");
 const reportStatus = requiredElement<HTMLElement>("report-status");
@@ -69,6 +72,8 @@ if (phase1Enabled) {
   requiredElement("phase-label").textContent = "Phase 1 diagnostics";
   requiredElement("panel-title").textContent = "Thermal flow";
   viewControl.hidden = false;
+  requiredElement("maximum-speed-row").hidden = false;
+  requiredElement("non-finite-row").hidden = false;
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
@@ -132,6 +137,19 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
   }
 };
 
+const renderDiagnostics = (diagnostics: SinglePhaseDiagnostics): void => {
+  maximumSpeed.textContent =
+    diagnostics.maximumSpeed === null
+      ? "Unavailable"
+      : `${diagnostics.maximumSpeed.toExponential(3)} lu/step`;
+  nonFiniteCount.textContent =
+    diagnostics.nonFiniteCellCount === null
+      ? "Unavailable"
+      : `${diagnostics.nonFiniteCellCount.toLocaleString()} cells`;
+  nonFiniteCount.dataset.state =
+    diagnostics.nonFiniteCellCount === 0 ? "healthy" : "error";
+};
+
 const downloadBenchmarkReport = (): void => {
   if (!probeInfo || phase1Enabled) return;
   const report = benchmarkRecorder.createReport({
@@ -173,6 +191,7 @@ const start = async (): Promise<void> => {
   const callbacks = {
     onReady: renderInfo,
     onMetrics: renderMetrics,
+    onDiagnostics: renderDiagnostics,
     onDeviceLost: (message: string) =>
       showUnsupported(
         `The GPU device was lost. Reload to restart the simulation. ${message}`,

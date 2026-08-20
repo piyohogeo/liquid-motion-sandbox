@@ -6,6 +6,7 @@ import type {
 import { FixedStepClock } from "../fixed-step-clock";
 import {
   collisionShader,
+  singlePhaseDiagnosticsShader,
   singlePhaseRenderShader,
   streamingShader,
   temperatureTransportShader,
@@ -19,8 +20,18 @@ const FIXED_TIMESTEP_SECONDS = 1 / 60;
 const MAX_STEPS_PER_FRAME = 3;
 const METRICS_INTERVAL_MS = 500;
 const TIMESTAMP_SAMPLE_INTERVAL = 30;
+const DIAGNOSTIC_SAMPLE_INTERVAL = 30;
 
 export type SinglePhaseViewMode = "temperature" | "velocity";
+
+export interface SinglePhaseDiagnostics {
+  maximumSpeed: number | null;
+  nonFiniteCellCount: number | null;
+}
+
+export interface SinglePhaseCallbacks extends ProbeCallbacks {
+  onDiagnostics(diagnostics: SinglePhaseDiagnostics): void;
+}
 
 export class SinglePhaseThermalSolver {
   private readonly context: GPUCanvasContext;
@@ -28,6 +39,7 @@ export class SinglePhaseThermalSolver {
   private readonly temperaturePipeline: GPUComputePipeline;
   private readonly collisionPipeline: GPUComputePipeline;
   private readonly streamingPipeline: GPUComputePipeline;
+  private readonly diagnosticsPipeline: GPUComputePipeline;
   private readonly renderPipeline: GPURenderPipeline;
   private readonly temperatureBuffers: [GPUBuffer, GPUBuffer];
   private readonly distributionBuffers: [GPUBuffer, GPUBuffer];
@@ -36,6 +48,8 @@ export class SinglePhaseThermalSolver {
   private readonly temperatureBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly collisionBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly streamingBindGroup: GPUBindGroup;
+  private readonly diagnosticsBuffer: GPUBuffer;
+  private readonly diagnosticsBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly renderBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly timestampQuerySet: GPUQuerySet | null;
   private readonly timestampResolveBuffer: GPUBuffer | null;
@@ -52,12 +66,13 @@ export class SinglePhaseThermalSolver {
   private stepsSinceMetrics = 0;
   private gpuStepMilliseconds: number | null = null;
   private timestampReadPending = false;
+  private diagnosticReadPending = false;
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly adapter: GPUAdapter,
     private readonly device: GPUDevice,
-    private readonly callbacks: ProbeCallbacks,
+    private readonly callbacks: SinglePhaseCallbacks,
   ) {
     const context = canvas.getContext("webgpu");
     if (!context) {
@@ -99,6 +114,14 @@ export class SinglePhaseThermalSolver {
       size: 32,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
+    this.diagnosticsBuffer = device.createBuffer({
+      label: "Single-phase compact diagnostics",
+      size: 8,
+      usage:
+        GPUBufferUsage.STORAGE |
+        GPUBufferUsage.COPY_SRC |
+        GPUBufferUsage.COPY_DST,
+    });
 
     this.temperaturePipeline = device.createComputePipeline({
       label: "Temperature advection-diffusion",
@@ -116,6 +139,15 @@ export class SinglePhaseThermalSolver {
       label: "D2Q9 link bounce-back streaming",
       layout: "auto",
       compute: { module: device.createShaderModule({ code: streamingShader }) },
+    });
+    this.diagnosticsPipeline = device.createComputePipeline({
+      label: "Single-phase diagnostics reduction",
+      layout: "auto",
+      compute: {
+        module: device.createShaderModule({
+          code: singlePhaseDiagnosticsShader,
+        }),
+      },
     });
     this.renderPipeline = device.createRenderPipeline({
       label: "Single-phase diagnostic renderer",
@@ -179,6 +211,25 @@ export class SinglePhaseThermalSolver {
         { binding: 2, resource: { buffer: this.simulationUniformBuffer } },
       ],
     });
+    const createDiagnosticsBindGroup = (
+      temperatureIndex: 0 | 1,
+    ): GPUBindGroup =>
+      device.createBindGroup({
+        layout: this.diagnosticsPipeline.getBindGroupLayout(0),
+        entries: [
+          {
+            binding: 0,
+            resource: { buffer: this.temperatureBuffers[temperatureIndex] },
+          },
+          { binding: 1, resource: { buffer: this.distributionBuffers[0] } },
+          { binding: 2, resource: { buffer: this.diagnosticsBuffer } },
+          { binding: 3, resource: { buffer: this.simulationUniformBuffer } },
+        ],
+      });
+    this.diagnosticsBindGroups = [
+      createDiagnosticsBindGroup(0),
+      createDiagnosticsBindGroup(1),
+    ];
     const createRenderBindGroup = (temperatureIndex: 0 | 1): GPUBindGroup =>
       device.createBindGroup({
         layout: this.renderPipeline.getBindGroupLayout(0),
@@ -213,7 +264,7 @@ export class SinglePhaseThermalSolver {
 
   static async create(
     canvas: HTMLCanvasElement,
-    callbacks: ProbeCallbacks,
+    callbacks: SinglePhaseCallbacks,
   ): Promise<SinglePhaseThermalSolver> {
     const adapter = await navigator.gpu.requestAdapter({
       powerPreference: "high-performance",
@@ -346,7 +397,14 @@ export class SinglePhaseThermalSolver {
       !this.timestampReadPending &&
       this.framesSinceMetrics % TIMESTAMP_SAMPLE_INTERVAL === 0 &&
       stepCount > 0;
+    const sampleDiagnostics =
+      !this.diagnosticReadPending &&
+      this.framesSinceMetrics % DIAGNOSTIC_SAMPLE_INTERVAL === 0 &&
+      stepCount > 0;
     const encoder = this.device.createCommandEncoder();
+    if (sampleDiagnostics) {
+      encoder.clearBuffer(this.diagnosticsBuffer);
+    }
     if (stepCount > 0) {
       const pass = encoder.beginComputePass(
         sampleTimestamp && this.timestampQuerySet
@@ -387,6 +445,20 @@ export class SinglePhaseThermalSolver {
         );
       }
       pass.end();
+    }
+
+    if (sampleDiagnostics) {
+      const diagnosticPass = encoder.beginComputePass();
+      diagnosticPass.setPipeline(this.diagnosticsPipeline);
+      diagnosticPass.setBindGroup(
+        0,
+        this.diagnosticsBindGroups[this.temperatureSourceIndex],
+      );
+      diagnosticPass.dispatchWorkgroups(
+        Math.ceil(SINGLE_PHASE_WIDTH / SINGLE_PHASE_WORKGROUP_SIZE),
+        Math.ceil(SINGLE_PHASE_HEIGHT / SINGLE_PHASE_WORKGROUP_SIZE),
+      );
+      diagnosticPass.end();
     }
 
     this.writeRenderUniforms();
@@ -434,9 +506,28 @@ export class SinglePhaseThermalSolver {
       );
       this.timestampReadPending = true;
     }
+    let diagnosticReadBuffer: GPUBuffer | null = null;
+    if (sampleDiagnostics) {
+      diagnosticReadBuffer = this.device.createBuffer({
+        label: "Single-phase diagnostic readback",
+        size: 8,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+      encoder.copyBufferToBuffer(
+        this.diagnosticsBuffer,
+        0,
+        diagnosticReadBuffer,
+        0,
+        8,
+      );
+      this.diagnosticReadPending = true;
+    }
     this.device.queue.submit([encoder.finish()]);
     if (readBuffer) {
       void this.readTimestamp(readBuffer, stepCount);
+    }
+    if (diagnosticReadBuffer) {
+      void this.readDiagnostics(diagnosticReadBuffer);
     }
   }
 
@@ -492,6 +583,31 @@ export class SinglePhaseThermalSolver {
     }
   }
 
+  private async readDiagnostics(buffer: GPUBuffer): Promise<void> {
+    try {
+      await buffer.mapAsync(GPUMapMode.READ);
+      const values = new Uint32Array(buffer.getMappedRange());
+      const nonFiniteCellCount = values[0] ?? 0;
+      const maximumSpeedBits = values[1] ?? 0;
+      const maximumSpeed = new Float32Array(
+        new Uint32Array([maximumSpeedBits]).buffer,
+      )[0];
+      this.callbacks.onDiagnostics({
+        maximumSpeed: maximumSpeed ?? 0,
+        nonFiniteCellCount,
+      });
+      buffer.unmap();
+    } catch {
+      this.callbacks.onDiagnostics({
+        maximumSpeed: null,
+        nonFiniteCellCount: null,
+      });
+    } finally {
+      buffer.destroy();
+      this.diagnosticReadPending = false;
+    }
+  }
+
   private reportMetrics(now: number): void {
     const elapsedMilliseconds = now - this.metricsStartedAt;
     if (elapsedMilliseconds < METRICS_INTERVAL_MS) {
@@ -536,6 +652,7 @@ export class SinglePhaseThermalSolver {
       ...this.distributionBuffers,
       this.simulationUniformBuffer,
       this.renderUniformBuffer,
+      this.diagnosticsBuffer,
       this.timestampResolveBuffer,
     ]) {
       buffer?.destroy();
