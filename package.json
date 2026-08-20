@@ -1,0 +1,20 @@
+{
+  "name": "liquid-motion-sandbox",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b --pretty false",
+    "format": "prettier --write index.html package.json tsconfig*.json vite.config.ts src",
+    "format:check": "prettier --check index.html package.json tsconfig*.json vite.config.ts src"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.0",
+    "@webgpu/types": "^0.1.64",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.3"
+  }
+}

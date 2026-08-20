@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="A real-time WebGPU thermal multiphase-fluid sandbox."
+    />
+    <title>Liquid Motion Sandbox</title>
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="stage" aria-label="WebGPU feasibility probe">
+        <canvas id="simulation-canvas"></canvas>
+        <div class="stage-copy">
+          <p class="eyebrow">WebGPU feasibility probe</p>
+          <h1>Liquid Motion Sandbox</h1>
+          <p id="status" class="status" role="status">Requesting a GPU…</p>
+        </div>
+        <div id="unsupported" class="unsupported" hidden>
+          <h2>WebGPU is unavailable</h2>
+          <p>
+            This sandbox needs a browser and GPU with WebGPU enabled. Try a
+            current desktop version of Chrome or Edge.
+          </p>
+        </div>
+      </section>
+
+      <aside class="panel" aria-label="Probe diagnostics">
+        <header>
+          <p class="eyebrow">Phase 0 diagnostics</p>
+          <h2>Live workload</h2>
+        </header>
+
+        <dl class="metrics">
+          <div>
+            <dt>Display</dt>
+            <dd id="display-fps">—</dd>
+          </div>
+          <div>
+            <dt>Probe steps</dt>
+            <dd id="steps-per-second">—</dd>
+          </div>
+          <div>
+            <dt>Dispatches</dt>
+            <dd id="dispatches-per-second">—</dd>
+          </div>
+          <div>
+            <dt>GPU step</dt>
+            <dd id="gpu-step-time">—</dd>
+          </div>
+        </dl>
+
+        <section class="details">
+          <h3>Workload</h3>
+          <dl>
+            <div>
+              <dt>Grid</dt>
+              <dd id="grid-size">—</dd>
+            </div>
+            <div>
+              <dt>Passes / step</dt>
+              <dd id="pass-count">—</dd>
+            </div>
+            <div>
+              <dt>Field memory</dt>
+              <dd id="field-memory">—</dd>
+            </div>
+            <div>
+              <dt>Timestamp queries</dt>
+              <dd id="timestamp-support">—</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="details">
+          <h3>Adapter</h3>
+          <dl id="adapter-details"></dl>
+        </section>
+
+        <p class="note">
+          This is a representative bandwidth and rendering probe, not yet a
+          fluid solver. Display FPS and fixed-timestep probe throughput are
+          measured separately.
+        </p>
+      </aside>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
