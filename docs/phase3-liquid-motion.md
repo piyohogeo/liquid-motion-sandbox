@@ -132,3 +132,23 @@ the large pool does not reach the cooled region within five minutes. The next
 tuning work must shorten the thermal/travel timescale while preserving bounded
 speed and phase mass; this run is recorded as a rejected cycle candidate rather
 than a Phase 3 acceptance result.
+
+## Thermal-timescale exploration
+
+Thermal diffusivity and buoyancy strength are now bounded numerical/physical
+controls backed by solver-side validation. The initial UI ranges are
+`[0.005, 0.2]` for lattice thermal diffusivity and `[0, 0.001]` for buoyancy
+strength. Updating either writes the flow uniform without resetting the live
+fields.
+
+Candidate A keeps the default initial state and boundary temperatures while
+using diffusivity `0.08` and buoyancy `4e-4`. In five minutes it reached 18,021
+steps. Wax-like average temperature crossed below `0.597561` after about 179
+seconds and ended at `0.4686`. Maximum speed was `5.939e-2`, worst phase-mass
+drift `1.881e-5`, maximum phase `1.000409`, and all fields stayed finite.
+
+Despite cooling below the density crossover, the centroid continued upward to
+`-12.772` cells with 273 upward and zero downward sample intervals. Candidate A
+therefore shortens the thermal timescale successfully but has not yet shown
+momentum reversal within five minutes. It remains an exploration candidate,
+not the accepted default.

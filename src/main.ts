@@ -66,6 +66,10 @@ const heaterWidth = requiredElement<HTMLInputElement>("heater-width");
 const heaterTemperature =
   requiredElement<HTMLInputElement>("heater-temperature");
 const sideTemperature = requiredElement<HTMLInputElement>("side-temperature");
+const thermalDiffusivity = requiredElement<HTMLInputElement>(
+  "thermal-diffusivity",
+);
+const buoyancyStrength = requiredElement<HTMLInputElement>("buoyancy-strength");
 const pauseSimulation = requiredElement<HTMLButtonElement>("pause-simulation");
 const stepSimulation = requiredElement<HTMLButtonElement>("step-simulation");
 const pointerTool = requiredElement<HTMLSelectElement>("pointer-tool");
@@ -660,6 +664,16 @@ const updatePhase3ThermalBoundary = (): void => {
     heaterTemperature: heaterTemperatureValue,
     sideTemperature: sideTemperatureValue,
   });
+  const thermalDiffusivityValue = Number(thermalDiffusivity.value);
+  const buoyancyStrengthValue = Number(buoyancyStrength.value);
+  requiredElement<HTMLOutputElement>("thermal-diffusivity-value").value =
+    thermalDiffusivityValue.toFixed(3);
+  requiredElement<HTMLOutputElement>("buoyancy-strength-value").value =
+    buoyancyStrengthValue.toExponential(2);
+  phase2Solver?.setCycleParameters({
+    thermalDiffusivity: thermalDiffusivityValue,
+    buoyancyStrength: buoyancyStrengthValue,
+  });
 };
 
 for (const control of [
@@ -667,6 +681,8 @@ for (const control of [
   heaterWidth,
   heaterTemperature,
   sideTemperature,
+  thermalDiffusivity,
+  buoyancyStrength,
 ]) {
   control.addEventListener("input", updatePhase3ThermalBoundary);
 }

@@ -1,6 +1,11 @@
 import type { ProbeCallbacks, ProbeMetrics } from "../../gpu/webgpu-probe";
 import { FixedStepClock } from "../fixed-step-clock";
 import {
+  DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
+  validateLiquidMotionCycleParameters,
+  type LiquidMotionCycleParameters,
+} from "../phase-field/liquid-motion-parameters";
+import {
   DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
   validateLiquidMotionThermalBoundary,
   type LiquidMotionThermalBoundary,
@@ -116,6 +121,9 @@ export class PhaseFieldSolver {
   };
   private paused = false;
   private pendingSingleStep = false;
+  private cycleParameters: LiquidMotionCycleParameters = {
+    ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
+  };
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -415,6 +423,13 @@ export class PhaseFieldSolver {
     const next = { ...this.thermalBoundary, ...update };
     validateLiquidMotionThermalBoundary(next);
     this.thermalBoundary = next;
+    this.writeFlowUniforms();
+  }
+
+  setCycleParameters(update: Partial<LiquidMotionCycleParameters>): void {
+    const next = { ...this.cycleParameters, ...update };
+    validateLiquidMotionCycleParameters(next);
+    this.cycleParameters = next;
     this.writeFlowUniforms();
   }
 
@@ -883,11 +898,25 @@ export class PhaseFieldSolver {
     view.setUint32(0, PHASE_FIELD_WIDTH, true);
     view.setUint32(4, PHASE_FIELD_HEIGHT, true);
     view.setFloat32(8, 1, true);
-    view.setFloat32(12, 0.02, true);
+    view.setFloat32(
+      12,
+      this.scenario === "liquid-motion"
+        ? this.cycleParameters.thermalDiffusivity
+        : 0.02,
+      true,
+    );
     view.setFloat32(16, 0.8, true);
     view.setFloat32(20, 0.5, true);
     view.setFloat32(24, 0.18, true);
-    view.setFloat32(28, thermalFlow ? 0.0002 : 0, true);
+    view.setFloat32(
+      28,
+      thermalFlow
+        ? this.scenario === "liquid-motion"
+          ? this.cycleParameters.buoyancyStrength
+          : 0.0002
+        : 0,
+      true,
+    );
     view.setFloat32(
       32,
       thermalFlow ? thermalBoundary.heaterTemperature : 0.5,

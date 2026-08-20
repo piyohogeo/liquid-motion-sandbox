@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
+  validateLiquidMotionCycleParameters,
+} from "./liquid-motion-parameters";
+
+describe("liquid-motion cycle parameters", () => {
+  it("accepts the default and bounded exploration candidates", () => {
+    expect(() =>
+      validateLiquidMotionCycleParameters(
+        DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateLiquidMotionCycleParameters({
+        thermalDiffusivity: 0.2,
+        buoyancyStrength: 0.001,
+      }),
+    ).not.toThrow();
+  });
+
+  it("rejects unstable diffusion and buoyancy values", () => {
+    expect(() =>
+      validateLiquidMotionCycleParameters({
+        ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
+        thermalDiffusivity: 0.201,
+      }),
+    ).toThrow("stability bounds");
+    expect(() =>
+      validateLiquidMotionCycleParameters({
+        ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
+        buoyancyStrength: -1e-4,
+      }),
+    ).toThrow("stability bounds");
+  });
+});

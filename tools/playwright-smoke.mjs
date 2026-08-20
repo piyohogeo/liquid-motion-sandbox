@@ -36,6 +36,8 @@ const expectedScenario =
 const testReset = process.env.LIQUID_MOTION_TEST_RESET === "true";
 const testPhase3Controls =
   process.env.LIQUID_MOTION_TEST_PHASE3_CONTROLS !== "false";
+const cycleThermalDiffusivity = process.env.LIQUID_MOTION_CYCLE_DIFFUSIVITY;
+const cycleBuoyancyStrength = process.env.LIQUID_MOTION_CYCLE_BUOYANCY;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -221,11 +223,26 @@ try {
   let phase3ControlsTested = null;
   let phase3PauseStepTested = null;
   let phase3PointerToolsTested = null;
+  let phase3CycleCandidate = null;
+  if (
+    phase3Enabled &&
+    cycleThermalDiffusivity !== undefined &&
+    cycleBuoyancyStrength !== undefined
+  ) {
+    await page.locator("#thermal-diffusivity").fill(cycleThermalDiffusivity);
+    await page.locator("#buoyancy-strength").fill(cycleBuoyancyStrength);
+    phase3CycleCandidate = {
+      thermalDiffusivity: Number(cycleThermalDiffusivity),
+      buoyancyStrength: Number(cycleBuoyancyStrength),
+    };
+  }
   if (phase3Enabled && testPhase3Controls) {
     await page.locator("#heater-position").fill("0.3");
     await page.locator("#heater-width").fill("0.25");
     await page.locator("#heater-temperature").fill("0.9");
     await page.locator("#side-temperature").fill("0.1");
+    await page.locator("#thermal-diffusivity").fill("0.04");
+    await page.locator("#buoyancy-strength").fill("0.0003");
     phase3ControlsTested = await page.evaluate(() => ({
       heaterPosition: document.querySelector("#heater-position-value")
         ?.textContent,
@@ -233,6 +250,10 @@ try {
       heaterTemperature: document.querySelector("#heater-temperature-value")
         ?.textContent,
       sideTemperature: document.querySelector("#side-temperature-value")
+        ?.textContent,
+      thermalDiffusivity: document.querySelector("#thermal-diffusivity-value")
+        ?.textContent,
+      buoyancyStrength: document.querySelector("#buoyancy-strength-value")
         ?.textContent,
     }));
     const readValidationStep = async () => {
@@ -427,6 +448,7 @@ try {
     phase3ControlsTested,
     phase3PauseStepTested,
     phase3PointerToolsTested,
+    phase3CycleCandidate,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 
