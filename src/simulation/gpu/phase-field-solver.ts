@@ -10,6 +10,7 @@ import {
   phaseFieldDiagnosticsShader,
   phaseFieldRenderShader,
   phaseFieldUpdateShader,
+  temperatureInteractionShader,
 } from "./phase-field-shaders";
 import {
   streamingShader,
@@ -62,6 +63,7 @@ export class PhaseFieldSolver {
   private readonly collisionPipeline: GPUComputePipeline;
   private readonly streamingPipeline: GPUComputePipeline;
   private readonly diagnosticsPipeline: GPUComputePipeline;
+  private readonly temperatureInteractionPipeline: GPUComputePipeline;
   private readonly renderPipeline: GPURenderPipeline;
   private readonly phaseBuffers: [GPUBuffer, GPUBuffer];
   private readonly temperatureBuffers: [GPUBuffer, GPUBuffer];
@@ -71,6 +73,7 @@ export class PhaseFieldSolver {
   private readonly materialUniformBuffer: GPUBuffer;
   private readonly renderUniformBuffer: GPUBuffer;
   private readonly diagnosticBuffer: GPUBuffer;
+  private readonly temperatureInteractionUniformBuffer: GPUBuffer;
   private readonly updateBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly temperatureBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly collisionBindGroups: [
@@ -80,6 +83,10 @@ export class PhaseFieldSolver {
   private readonly streamingBindGroup: GPUBindGroup;
   private readonly diagnosticBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly renderBindGroups: [GPUBindGroup, GPUBindGroup];
+  private readonly temperatureInteractionBindGroups: [
+    GPUBindGroup,
+    GPUBindGroup,
+  ];
   private readonly timestampQuerySet: GPUQuerySet | null;
   private readonly timestampResolveBuffer: GPUBuffer | null;
   private readonly clock = new FixedStepClock({
@@ -169,6 +176,11 @@ export class PhaseFieldSolver {
         GPUBufferUsage.COPY_SRC |
         GPUBufferUsage.COPY_DST,
     });
+    this.temperatureInteractionUniformBuffer = device.createBuffer({
+      label: "Temperature interaction uniforms",
+      size: 32,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
 
     this.updatePipeline = device.createComputePipeline({
       label: "Conservative Allen-Cahn update",
@@ -204,6 +216,15 @@ export class PhaseFieldSolver {
       compute: {
         module: device.createShaderModule({
           code: phaseFieldDiagnosticsShader,
+        }),
+      },
+    });
+    this.temperatureInteractionPipeline = device.createComputePipeline({
+      label: "Temperature pointer interaction",
+      layout: "auto",
+      compute: {
+        module: device.createShaderModule({
+          code: temperatureInteractionShader,
         }),
       },
     });
@@ -297,6 +318,19 @@ export class PhaseFieldSolver {
     });
     this.diagnosticBindGroups = [diagnosticGroup(0), diagnosticGroup(1)];
     this.renderBindGroups = [renderGroup(0), renderGroup(1)];
+    this.temperatureInteractionBindGroups = this.temperatureBuffers.map(
+      (buffer) =>
+        device.createBindGroup({
+          layout: this.temperatureInteractionPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer } },
+            {
+              binding: 1,
+              resource: { buffer: this.temperatureInteractionUniformBuffer },
+            },
+          ],
+        }),
+    ) as [GPUBindGroup, GPUBindGroup];
 
     if (device.features.has("timestamp-query")) {
       this.timestampQuerySet = device.createQuerySet({
@@ -375,6 +409,50 @@ export class PhaseFieldSolver {
 
   stepOnce(): void {
     if (this.paused) this.pendingSingleStep = true;
+  }
+
+  applyTemperatureTool(
+    normalizedX: number,
+    normalizedY: number,
+    tool: "heat" | "cool",
+  ): void {
+    if (
+      !Number.isFinite(normalizedX) ||
+      normalizedX < 0 ||
+      normalizedX > 1 ||
+      !Number.isFinite(normalizedY) ||
+      normalizedY < 0 ||
+      normalizedY > 1
+    ) {
+      throw new Error("Temperature tool position must be normalized.");
+    }
+    const data = new ArrayBuffer(32);
+    const view = new DataView(data);
+    view.setUint32(0, PHASE_FIELD_WIDTH, true);
+    view.setUint32(4, PHASE_FIELD_HEIGHT, true);
+    view.setFloat32(8, normalizedX, true);
+    view.setFloat32(12, normalizedY, true);
+    view.setFloat32(16, 0.06, true);
+    view.setFloat32(20, tool === "heat" ? 1 : 0, true);
+    this.device.queue.writeBuffer(
+      this.temperatureInteractionUniformBuffer,
+      0,
+      data,
+    );
+    const encoder = this.device.createCommandEncoder({
+      label: `Pointer ${tool} interaction`,
+    });
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.temperatureInteractionPipeline);
+    for (const bindGroup of this.temperatureInteractionBindGroups) {
+      pass.setBindGroup(0, bindGroup);
+      pass.dispatchWorkgroups(
+        Math.ceil(PHASE_FIELD_WIDTH / PHASE_FIELD_WORKGROUP_SIZE),
+        Math.ceil(PHASE_FIELD_HEIGHT / PHASE_FIELD_WORKGROUP_SIZE),
+      );
+    }
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
   }
 
   private initialize(): void {
@@ -907,6 +985,7 @@ export class PhaseFieldSolver {
       this.materialUniformBuffer,
       this.renderUniformBuffer,
       this.diagnosticBuffer,
+      this.temperatureInteractionUniformBuffer,
       this.timestampResolveBuffer,
     ])
       buffer?.destroy();

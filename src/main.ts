@@ -67,6 +67,8 @@ const heaterTemperature =
 const sideTemperature = requiredElement<HTMLInputElement>("side-temperature");
 const pauseSimulation = requiredElement<HTMLButtonElement>("pause-simulation");
 const stepSimulation = requiredElement<HTMLButtonElement>("step-simulation");
+const pointerTool = requiredElement<HTMLSelectElement>("pointer-tool");
+const pointerToolStatus = requiredElement<HTMLElement>("pointer-tool-status");
 const benchmarkRecorder = new BenchmarkRecorder();
 const requestedSolver = new URLSearchParams(location.search).get("solver");
 const phase1Enabled = requestedSolver === "phase1";
@@ -671,6 +673,28 @@ pauseSimulation.addEventListener("click", () => {
 
 stepSimulation.addEventListener("click", () => {
   if (phase3Paused) phase2Solver?.stepOnce();
+});
+
+const applyPointerTemperatureTool = (event: PointerEvent): void => {
+  if (!phase3Enabled || pointerTool.value === "none" || !phase2Solver) return;
+  const bounds = canvas.getBoundingClientRect();
+  const normalizedX = (event.clientX - bounds.left) / bounds.width;
+  const normalizedY = (event.clientY - bounds.top) / bounds.height;
+  const tool = pointerTool.value === "heat" ? "heat" : "cool";
+  phase2Solver.applyTemperatureTool(normalizedX, normalizedY, tool);
+  pointerToolStatus.textContent = `${tool === "heat" ? "Heated" : "Cooled"} locally at ${Math.round(normalizedX * 100)}%, ${Math.round(normalizedY * 100)}%.`;
+};
+
+canvas.addEventListener("pointerdown", (event) => {
+  if (pointerTool.value === "none") return;
+  canvas.setPointerCapture(event.pointerId);
+  applyPointerTemperatureTool(event);
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (event.buttons !== 0) applyPointerTemperatureTool(event);
+});
+pointerTool.addEventListener("change", () => {
+  canvas.style.cursor = pointerTool.value === "none" ? "default" : "crosshair";
 });
 
 const start = async (): Promise<void> => {

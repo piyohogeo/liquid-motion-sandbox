@@ -95,3 +95,19 @@ The browser check held at step 37 across two paused observations, advanced to
 step 38 after one single-step action, then resumed normal 60 steps/s operation.
 The test also confirmed that controls remain responsive and no WebGPU or browser
 errors were produced.
+
+## Direct local heating and cooling
+
+The first pointer tools heat or cool a circular region of the temperature field
+without reading the field back to the CPU. Each pointer sample sends only a
+normalized center, radius, and target temperature to a dedicated compute pass.
+The dispatch applies the same smooth radial update to both temperature
+ping-pong buffers, so the interaction survives the next transport swap.
+
+This interaction is queued between animation frames and does not add a hidden
+per-step pass, change the fixed timestep, edit `phi`, or inject momentum
+directly. Resulting motion still comes from temperature-dependent density and
+the documented buoyancy coupling. Playwright selected both tools and applied
+them at 40%, 60% and 60%, 60% canvas positions. The GPU workload continued at
+about 60 steps/s with bounded fields and zero WebGPU, console, page, or request
+errors.

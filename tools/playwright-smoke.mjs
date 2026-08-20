@@ -214,6 +214,7 @@ try {
   }
   let phase3ControlsTested = null;
   let phase3PauseStepTested = null;
+  let phase3PointerToolsTested = null;
   if (phase3Enabled) {
     await page.locator("#heater-position").fill("0.3");
     await page.locator("#heater-width").fill("0.25");
@@ -259,6 +260,26 @@ try {
       advancedExactlyOnce: pausedAfter !== null && stepped === pausedAfter + 1,
     };
     await page.locator("#pause-simulation").click();
+    const canvasBounds = await page.locator("#simulation-canvas").boundingBox();
+    if (!canvasBounds) throw new Error("Simulation canvas has no bounds.");
+    await page.locator("#pointer-tool").selectOption("heat");
+    await page.mouse.click(
+      canvasBounds.x + canvasBounds.width * 0.4,
+      canvasBounds.y + canvasBounds.height * 0.6,
+    );
+    const heatStatus = await page.locator("#pointer-tool-status").textContent();
+    await page.locator("#pointer-tool").selectOption("cool");
+    await page.mouse.click(
+      canvasBounds.x + canvasBounds.width * 0.6,
+      canvasBounds.y + canvasBounds.height * 0.6,
+    );
+    const coolStatus = await page.locator("#pointer-tool-status").textContent();
+    phase3PointerToolsTested = {
+      heatStatus,
+      coolStatus,
+      heatApplied: heatStatus?.startsWith("Heated locally") ?? false,
+      coolApplied: coolStatus?.startsWith("Cooled locally") ?? false,
+    };
   }
   const captureSample = () =>
     page.evaluate(() => {
@@ -397,6 +418,7 @@ try {
     switchTested: switchScenario,
     phase3ControlsTested,
     phase3PauseStepTested,
+    phase3PointerToolsTested,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 
@@ -424,6 +446,9 @@ try {
     (phase3Enabled &&
       (!phase3PauseStepTested?.held ||
         !phase3PauseStepTested?.advancedExactlyOnce)) ||
+    (phase3Enabled &&
+      (!phase3PointerToolsTested?.heatApplied ||
+        !phase3PointerToolsTested?.coolApplied)) ||
     ((uniformRestEnabled ||
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&

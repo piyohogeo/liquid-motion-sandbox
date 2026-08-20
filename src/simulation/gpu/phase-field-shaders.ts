@@ -431,3 +431,35 @@ fn fragmentMain(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
   return vec4<f32>(color, 1.0);
 }
 `;
+
+export const temperatureInteractionShader = /* wgsl */ `
+struct InteractionUniforms {
+  grid: vec2<u32>,
+  center: vec2<f32>,
+  radius: f32,
+  targetTemperature: f32,
+  padding: vec2<u32>,
+}
+
+@group(0) @binding(0) var<storage, read_write> temperature: array<f32>;
+@group(0) @binding(1) var<uniform> params: InteractionUniforms;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= params.grid.x || id.y >= params.grid.y) {
+    return;
+  }
+  let uv = vec2<f32>(id.xy) / vec2<f32>(params.grid - 1u);
+  let distance = length(uv - params.center);
+  if (distance >= params.radius) {
+    return;
+  }
+  let influence = 1.0 - smoothstep(0.0, params.radius, distance);
+  let cell = id.y * params.grid.x + id.x;
+  temperature[cell] = mix(
+    temperature[cell],
+    params.targetTemperature,
+    0.35 * influence,
+  );
+}
+`;

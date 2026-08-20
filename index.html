@@ -152,6 +152,17 @@
             />
             <output id="side-temperature-value">0.05</output>
           </label>
+          <label>
+            Pointer tool
+            <select id="pointer-tool">
+              <option value="none">Inspect only</option>
+              <option value="heat">Heat locally</option>
+              <option value="cool">Cool locally</option>
+            </select>
+          </label>
+          <p id="pointer-tool-status" class="control-status">
+            Select Heat or Cool, then drag on the liquid.
+          </p>
           <div class="simulation-buttons">
             <button id="pause-simulation" type="button">Pause</button>
             <button id="step-simulation" type="button" disabled>

@@ -194,6 +194,13 @@ dd {
   text-align: right;
 }
 
+.control-status {
+  margin: 0.75rem 0 0;
+  color: rgb(246 244 255 / 55%);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
 .view-control select,
 .control-group select {
   width: 100%;
