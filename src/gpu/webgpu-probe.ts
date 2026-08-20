@@ -169,7 +169,14 @@ export class WebGpuProbe {
     const device = await adapter.requestDevice({
       requiredFeatures: optionalFeatures,
     });
+
+    device.pushErrorScope("validation");
     const probe = new WebGpuProbe(canvas, adapter, device, callbacks);
+    const validationError = await device.popErrorScope();
+    if (validationError) {
+      probe.destroy();
+      throw new Error(`WebGPU validation failed: ${validationError.message}`);
+    }
 
     device.lost.then((info) => {
       probe.stop();
@@ -222,6 +229,18 @@ export class WebGpuProbe {
 
   stop(): void {
     cancelAnimationFrame(this.animationFrame);
+  }
+
+  private destroy(): void {
+    this.stop();
+    for (const field of this.fieldBuffers) {
+      field.destroy();
+    }
+    this.computeUniformBuffer.destroy();
+    this.renderUniformBuffer.destroy();
+    this.timestampQuerySet?.destroy();
+    this.timestampResolveBuffer?.destroy();
+    this.device.destroy();
   }
 
   private readonly frame = (now: number): void => {
