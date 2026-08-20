@@ -86,7 +86,15 @@ const phaseFieldScenario: PhaseFieldScenario =
           ? "thermal-flow-advection"
           : phase2Enabled && requestedCase === "capillary-droplet"
             ? "capillary-droplet"
-            : "droplet-relaxation";
+            : phase2Enabled && requestedCase === "coalescence"
+              ? "coalescence"
+              : phase2Enabled && requestedCase === "laplace-droplet"
+                ? "laplace-droplet"
+                : phase2Enabled && requestedCase === "controlled-rise"
+                  ? "controlled-rise"
+                  : phase2Enabled && requestedCase === "controlled-fall"
+                    ? "controlled-fall"
+                    : "droplet-relaxation";
 const runtime = phase2Enabled
   ? {
       width: PHASE_FIELD_WIDTH,
@@ -129,6 +137,10 @@ if (phase2Enabled) {
     ["wall-no-flux", "No-flux wall"],
     ["thermal-flow-advection", "Thermal-flow advection"],
     ["capillary-droplet", "Capillary droplet"],
+    ["coalescence", "Coalescence"],
+    ["laplace-droplet", "Laplace pressure"],
+    ["controlled-rise", "Controlled rise"],
+    ["controlled-fall", "Controlled fall"],
   ];
   scenarioSelect.replaceChildren(
     ...phaseScenarios.map(([value, label]) => {
@@ -149,22 +161,37 @@ if (phase2Enabled) {
     "Phase mass drift";
   requiredElement("total-momentum-row").hidden = false;
   requiredElement("total-momentum-row").querySelector("dt")!.textContent =
-    "Centroid error";
+    phaseFieldScenario === "coalescence"
+      ? "Neck phase"
+      : phaseFieldScenario === "laplace-droplet"
+        ? "Pressure jump"
+        : phaseFieldScenario === "controlled-rise" ||
+            phaseFieldScenario === "controlled-fall"
+          ? "Vertical shift"
+          : "Centroid error";
   requiredElement("validation-result-row").hidden = false;
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
-    phaseFieldScenario === "capillary-droplet"
-      ? "A diffuse droplet drives the D2Q9 momentum field through phase-field curvature force at zero gravity. Maximum speed exposes parasitic-current stability."
-      : phaseFieldScenario === "thermal-flow-advection"
-        ? "Temperature transport, D2Q9 collision and streaming run before the conservative Allen–Cahn pass. The phase field is advected by the resulting time-varying thermal-buoyancy flow."
-        : phaseFieldScenario === "controlled-advection"
-          ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
-          : phaseFieldScenario === "wall-no-flux"
-            ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
-            : phaseFieldScenario === "uniform-rest"
-              ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
-              : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
+    phaseFieldScenario === "coalescence"
+      ? "Two diffuse droplets touch at phi = 0.5. Conservative interface dynamics and capillary flow must grow a connected neck without blob objects."
+      : phaseFieldScenario === "laplace-droplet"
+        ? "A circular zero-gravity droplet measures the D2Q9 pressure difference between phi > 0.9 and phi < 0.1 regions for comparison with sigma / radius."
+        : phaseFieldScenario === "controlled-rise"
+          ? "A warm dispersed droplet is lighter than the carrier and must move upward under the phase-dependent buoyancy force."
+          : phaseFieldScenario === "controlled-fall"
+            ? "A cool dispersed droplet is heavier than the carrier and must move downward under the phase-dependent buoyancy force."
+            : phaseFieldScenario === "capillary-droplet"
+              ? "A diffuse droplet drives the D2Q9 momentum field through phase-field curvature force at zero gravity. Maximum speed exposes parasitic-current stability."
+              : phaseFieldScenario === "thermal-flow-advection"
+                ? "Temperature transport, D2Q9 collision and streaming run before the conservative Allen–Cahn pass. The phase field is advected by the resulting time-varying thermal-buoyancy flow."
+                : phaseFieldScenario === "controlled-advection"
+                  ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
+                  : phaseFieldScenario === "wall-no-flux"
+                    ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
+                    : phaseFieldScenario === "uniform-rest"
+                      ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
+                      : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
 }
 
 if (phase1Enabled) {
@@ -317,12 +344,30 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     diagnostics.phaseCenterX === null
       ? null
       : diagnostics.phaseCenterX - expectedCenterX;
+  const verticalShift =
+    diagnostics.phaseCenterY === null
+      ? null
+      : diagnostics.phaseCenterY - diagnostics.initialPhaseCenterY;
   totalMomentum.textContent =
-    phaseFieldScenario === "controlled-advection" && centroidError !== null
-      ? centroidError.toExponential(3)
-      : "—";
+    phaseFieldScenario === "coalescence" && diagnostics.midpointPhase !== null
+      ? diagnostics.midpointPhase.toFixed(6)
+      : phaseFieldScenario === "laplace-droplet" &&
+          diagnostics.pressureJump !== null
+        ? diagnostics.pressureJump.toExponential(3)
+        : (phaseFieldScenario === "controlled-rise" ||
+              phaseFieldScenario === "controlled-fall") &&
+            verticalShift !== null
+          ? `${verticalShift.toExponential(3)} cells`
+          : phaseFieldScenario === "controlled-advection" &&
+              centroidError !== null
+            ? centroidError.toExponential(3)
+            : "—";
   const phaseBoundTolerance =
-    phaseFieldScenario === "thermal-flow-advection" ? 5e-4 : 1e-4;
+    phaseFieldScenario === "thermal-flow-advection" ||
+    phaseFieldScenario === "controlled-rise" ||
+    phaseFieldScenario === "controlled-fall"
+      ? 5e-4
+      : 1e-4;
   const commonPass =
     diagnostics.nonFiniteCellCount === 0 &&
     diagnostics.minimumPhase !== null &&
@@ -343,7 +388,26 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
   const capillaryPass =
     phaseFieldScenario !== "capillary-droplet" ||
     (diagnostics.maximumSpeed !== null && diagnostics.maximumSpeed <= 5e-3);
-  const passed = commonPass && uniformPass && advectionPass && capillaryPass;
+  const coalescencePass =
+    phaseFieldScenario !== "coalescence" ||
+    (diagnostics.midpointPhase !== null && diagnostics.midpointPhase > 0.5);
+  const laplacePass =
+    phaseFieldScenario !== "laplace-droplet" ||
+    (diagnostics.pressureJump !== null &&
+      Math.abs(diagnostics.pressureJump - 0.0005 / 60) / (0.0005 / 60) <= 0.3);
+  const riseFallPass =
+    (phaseFieldScenario !== "controlled-rise" ||
+      (verticalShift !== null && verticalShift < -1e-4)) &&
+    (phaseFieldScenario !== "controlled-fall" ||
+      (verticalShift !== null && verticalShift > 1e-4));
+  const passed =
+    commonPass &&
+    uniformPass &&
+    advectionPass &&
+    capillaryPass &&
+    coalescencePass &&
+    laplacePass &&
+    riseFallPass;
   validationResult.textContent = `${passed ? "Pass" : "Fail"} · step ${diagnostics.simulationStep.toLocaleString()}`;
   validationResult.dataset.state = passed ? "healthy" : "error";
 };

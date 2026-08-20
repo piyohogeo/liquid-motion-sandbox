@@ -15,7 +15,7 @@ export const PHASE_FIELD_WIDTH = 256;
 export const PHASE_FIELD_HEIGHT = 512;
 export const PHASE_FIELD_PASSES_PER_STEP = 4;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
-const DIAGNOSTIC_BYTES = 24;
+const DIAGNOSTIC_BYTES = 48;
 
 export type PhaseFieldScenario =
   | "droplet-relaxation"
@@ -23,7 +23,11 @@ export type PhaseFieldScenario =
   | "controlled-advection"
   | "wall-no-flux"
   | "thermal-flow-advection"
-  | "capillary-droplet";
+  | "capillary-droplet"
+  | "coalescence"
+  | "laplace-droplet"
+  | "controlled-rise"
+  | "controlled-fall";
 
 export interface PhaseFieldDiagnostics {
   nonFiniteCellCount: number | null;
@@ -34,6 +38,10 @@ export interface PhaseFieldDiagnostics {
   phaseCenterX: number | null;
   initialPhaseCenterX: number;
   maximumSpeed: number | null;
+  phaseCenterY: number | null;
+  initialPhaseCenterY: number;
+  pressureJump: number | null;
+  midpointPhase: number | null;
   simulationStep: number;
 }
 
@@ -85,6 +93,7 @@ export class PhaseFieldSolver {
   private diagnosticReadPending = false;
   private initialPhaseMass = 0;
   private initialPhaseCenterX = 0;
+  private initialPhaseCenterY = 0;
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -343,27 +352,49 @@ export class PhaseFieldSolver {
   private initialize(): void {
     const phase = new Float32Array(PHASE_FIELD_WIDTH * PHASE_FIELD_HEIGHT);
     let phaseMomentX = 0;
+    let phaseMomentY = 0;
     for (let y = 0; y < PHASE_FIELD_HEIGHT; y += 1) {
       for (let x = 0; x < PHASE_FIELD_WIDTH; x += 1) {
         const centerX = this.scenario === "wall-no-flux" ? 26 : 128;
+        const centerY =
+          this.scenario === "controlled-rise" ||
+          this.scenario === "controlled-fall"
+            ? 300
+            : 256;
         const dx = x - centerX;
-        const dy = y - PHASE_FIELD_HEIGHT * 0.5;
+        const dy = y - centerY;
         const angle = Math.atan2(dy, dx);
         const radius =
           this.scenario === "wall-no-flux"
             ? 42
             : 76 * (1 + 0.12 * Math.cos(3 * angle));
-        const signedDistance = radius - Math.hypot(dx, dy);
-        const value =
+        const baseRadius =
+          this.scenario === "laplace-droplet" ||
+          this.scenario === "controlled-rise" ||
+          this.scenario === "controlled-fall"
+            ? 60
+            : radius;
+        const signedDistance = baseRadius - Math.hypot(dx, dy);
+        let value =
           this.scenario === "uniform-rest"
             ? 0.37
             : 0.5 * (1 + Math.tanh((2 * signedDistance) / 6));
+        if (this.scenario === "coalescence") {
+          const leftDistance = 46 - Math.hypot(x - 82, y - 256);
+          const rightDistance = 46 - Math.hypot(x - 174, y - 256);
+          value = Math.max(
+            0.5 * (1 + Math.tanh((2 * leftDistance) / 6)),
+            0.5 * (1 + Math.tanh((2 * rightDistance) / 6)),
+          );
+        }
         phase[y * PHASE_FIELD_WIDTH + x] = value;
         this.initialPhaseMass += value;
         phaseMomentX += value * x;
+        phaseMomentY += value * y;
       }
     }
     this.initialPhaseCenterX = phaseMomentX / this.initialPhaseMass;
+    this.initialPhaseCenterY = phaseMomentY / this.initialPhaseMass;
     for (const buffer of this.phaseBuffers)
       this.device.queue.writeBuffer(buffer, 0, phase);
 
@@ -381,19 +412,24 @@ export class PhaseFieldSolver {
     for (let y = 0; y < PHASE_FIELD_HEIGHT; y += 1) {
       const vertical = y / (PHASE_FIELD_HEIGHT - 1);
       for (let x = 0; x < PHASE_FIELD_WIDTH; x += 1) {
-        temperature[y * PHASE_FIELD_WIDTH + x] =
-          this.scenario === "thermal-flow-advection"
-            ? Math.min(
-                1,
-                Math.max(
-                  0,
-                  vertical +
-                    0.06 *
-                      Math.sin((2 * Math.PI * x) / PHASE_FIELD_WIDTH) *
-                      Math.sin(Math.PI * vertical),
-                ),
-              )
-            : 0.5;
+        const cell = y * PHASE_FIELD_WIDTH + x;
+        temperature[cell] =
+          this.scenario === "controlled-rise"
+            ? 0.5 + 0.25 * (phase[cell] ?? 0)
+            : this.scenario === "controlled-fall"
+              ? 0.5 - 0.1 * (phase[cell] ?? 0)
+              : this.scenario === "thermal-flow-advection"
+                ? Math.min(
+                    1,
+                    Math.max(
+                      0,
+                      vertical +
+                        0.06 *
+                          Math.sin((2 * Math.PI * x) / PHASE_FIELD_WIDTH) *
+                          Math.sin(Math.PI * vertical),
+                    ),
+                  )
+                : 0.5;
       }
     }
     for (const buffer of this.temperatureBuffers) {
@@ -410,7 +446,9 @@ export class PhaseFieldSolver {
     view.setUint32(
       24,
       this.scenario === "wall-no-flux" ||
-        this.scenario === "thermal-flow-advection"
+        this.scenario === "thermal-flow-advection" ||
+        this.scenario === "controlled-rise" ||
+        this.scenario === "controlled-fall"
         ? 1
         : 0,
       true,
@@ -628,6 +666,11 @@ export class PhaseFieldSolver {
         phaseCenterX: phaseMass === 0 ? null : phaseMomentX / phaseMass,
         initialPhaseCenterX: this.initialPhaseCenterX,
         maximumSpeed: this.bitsToFloat(values[5] ?? 0),
+        phaseCenterY:
+          phaseMass === 0 ? null : this.bitsToFloat(values[6] ?? 0) / phaseMass,
+        initialPhaseCenterY: this.initialPhaseCenterY,
+        pressureJump: this.pressureJump(values),
+        midpointPhase: this.bitsToFloat(values[11] ?? 0),
         simulationStep,
       });
       buffer.unmap();
@@ -641,6 +684,10 @@ export class PhaseFieldSolver {
         phaseCenterX: null,
         initialPhaseCenterX: this.initialPhaseCenterX,
         maximumSpeed: null,
+        phaseCenterY: null,
+        initialPhaseCenterY: this.initialPhaseCenterY,
+        pressureJump: null,
+        midpointPhase: null,
         simulationStep,
       });
     } finally {
@@ -650,7 +697,7 @@ export class PhaseFieldSolver {
   }
 
   private resetDiagnostics(): void {
-    const reset = new Uint32Array(6);
+    const reset = new Uint32Array(12);
     reset[1] = this.orderedFloatBits(3e38);
     reset[2] = this.orderedFloatBits(-3e38);
     this.device.queue.writeBuffer(this.diagnosticBuffer, 0, reset);
@@ -706,8 +753,10 @@ export class PhaseFieldSolver {
     view.setFloat32(40, 0, true);
     view.setUint32(
       44,
-      this.scenario === "wall-no-flux"
-        ? 1
+      this.scenario === "wall-no-flux" ||
+        this.scenario === "controlled-rise" ||
+        this.scenario === "controlled-fall"
+        ? 4
         : this.scenario === "controlled-advection"
           ? 3
           : this.scenario === "thermal-flow-advection"
@@ -715,6 +764,12 @@ export class PhaseFieldSolver {
             : 2,
       true,
     );
+    if (
+      this.scenario === "controlled-rise" ||
+      this.scenario === "controlled-fall"
+    ) {
+      view.setFloat32(28, 0.0002, true);
+    }
     this.device.queue.writeBuffer(this.flowUniformBuffer, 0, data);
   }
 
@@ -728,7 +783,11 @@ export class PhaseFieldSolver {
     view.setFloat32(
       16,
       this.scenario === "capillary-droplet" ||
-        this.scenario === "thermal-flow-advection"
+        this.scenario === "thermal-flow-advection" ||
+        this.scenario === "coalescence" ||
+        this.scenario === "laplace-droplet" ||
+        this.scenario === "controlled-rise" ||
+        this.scenario === "controlled-fall"
         ? 0.0005
         : 0,
       true,
@@ -737,12 +796,23 @@ export class PhaseFieldSolver {
     view.setUint32(
       24,
       this.scenario === "wall-no-flux" ||
-        this.scenario === "thermal-flow-advection"
+        this.scenario === "thermal-flow-advection" ||
+        this.scenario === "controlled-rise" ||
+        this.scenario === "controlled-fall"
         ? 1
         : 0,
       true,
     );
     this.device.queue.writeBuffer(this.materialUniformBuffer, 0, data);
+  }
+
+  private pressureJump(values: Uint32Array): number | null {
+    const insideCount = values[9] ?? 0;
+    const outsideCount = values[10] ?? 0;
+    if (insideCount === 0 || outsideCount === 0) return null;
+    const insideDensity = this.bitsToFloat(values[7] ?? 0) / insideCount;
+    const outsideDensity = this.bitsToFloat(values[8] ?? 0) / outsideCount;
+    return (insideDensity - outsideDensity) / 3;
   }
 
   private resizeCanvas(): void {

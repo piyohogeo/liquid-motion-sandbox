@@ -253,6 +253,12 @@ struct DiagnosticOutput {
   phaseMassBits: atomic<u32>,
   phaseMomentXBits: atomic<u32>,
   maximumSpeedBits: atomic<u32>,
+  phaseMomentYBits: atomic<u32>,
+  insideDensitySumBits: atomic<u32>,
+  outsideDensitySumBits: atomic<u32>,
+  insideCellCount: atomic<u32>,
+  outsideCellCount: atomic<u32>,
+  midpointPhaseBits: atomic<u32>,
 }
 
 @group(0) @binding(0) var<storage, read> phase: array<f32>;
@@ -289,6 +295,11 @@ var<workgroup> maximumPhase: array<f32, 64>;
 var<workgroup> phaseMass: array<f32, 64>;
 var<workgroup> phaseMomentX: array<f32, 64>;
 var<workgroup> maximumSpeed: array<f32, 64>;
+var<workgroup> phaseMomentY: array<f32, 64>;
+var<workgroup> insideDensity: array<f32, 64>;
+var<workgroup> outsideDensity: array<f32, 64>;
+var<workgroup> insideCount: array<u32, 64>;
+var<workgroup> outsideCount: array<u32, 64>;
 var<workgroup> invalidCount: array<u32, 64>;
 
 @compute @workgroup_size(8, 8)
@@ -321,6 +332,13 @@ fn main(
   phaseMass[localIndex] = select(0.0, value, inside && !invalid);
   phaseMomentX[localIndex] = select(0.0, value * f32(id.x), inside && !invalid);
   maximumSpeed[localIndex] = select(0.0, speed, inside && !invalid);
+  phaseMomentY[localIndex] = select(0.0, value * f32(id.y), inside && !invalid);
+  let isInsidePhase = inside && !invalid && value > 0.9;
+  let isOutsidePhase = inside && !invalid && value < 0.1;
+  insideDensity[localIndex] = select(0.0, density, isInsidePhase);
+  outsideDensity[localIndex] = select(0.0, density, isOutsidePhase);
+  insideCount[localIndex] = select(0u, 1u, isInsidePhase);
+  outsideCount[localIndex] = select(0u, 1u, isOutsidePhase);
   invalidCount[localIndex] = select(0u, 1u, invalid);
   workgroupBarrier();
 
@@ -332,6 +350,11 @@ fn main(
       phaseMass[localIndex] += phaseMass[other];
       phaseMomentX[localIndex] += phaseMomentX[other];
       maximumSpeed[localIndex] = max(maximumSpeed[localIndex], maximumSpeed[other]);
+      phaseMomentY[localIndex] += phaseMomentY[other];
+      insideDensity[localIndex] += insideDensity[other];
+      outsideDensity[localIndex] += outsideDensity[other];
+      insideCount[localIndex] += insideCount[other];
+      outsideCount[localIndex] += outsideCount[other];
       invalidCount[localIndex] += invalidCount[other];
     }
     workgroupBarrier();
@@ -344,6 +367,14 @@ fn main(
     atomicAddFloat(&output.phaseMassBits, phaseMass[0]);
     atomicAddFloat(&output.phaseMomentXBits, phaseMomentX[0]);
     atomicMax(&output.maximumSpeedBits, bitcast<u32>(maximumSpeed[0]));
+    atomicAddFloat(&output.phaseMomentYBits, phaseMomentY[0]);
+    atomicAddFloat(&output.insideDensitySumBits, insideDensity[0]);
+    atomicAddFloat(&output.outsideDensitySumBits, outsideDensity[0]);
+    atomicAdd(&output.insideCellCount, insideCount[0]);
+    atomicAdd(&output.outsideCellCount, outsideCount[0]);
+  }
+  if (inside && id.x == params.grid.x / 2u && id.y == params.grid.y / 2u) {
+    atomicStore(&output.midpointPhaseBits, bitcast<u32>(value));
   }
 }
 `;

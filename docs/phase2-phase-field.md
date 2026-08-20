@@ -200,3 +200,24 @@ adapter.
 This completes the first two-way coupling path, but not Phase 2 acceptance.
 Coalescence, isolated-droplet pressure/relaxation measurement, controlled
 buoyant rise/fall, and the required 30-minute sustained run remain pending.
+
+## Phase 2 focused GPU cases
+
+Four focused cases now expose compact GPU measurements without full-field CPU
+readback:
+
+- `coalescence` starts two tangent diffuse droplets with midpoint `phi = 0.5`;
+  after 633 steps the neck reached `0.676763`, demonstrating topology change
+  through the field equations rather than blob identity or scripted merging;
+- `laplace-droplet` measures D2Q9 pressure as `rho / 3` in `phi > 0.9` and
+  `phi < 0.1` regions. At 632 steps the jump was `9.982e-6`, 19.8% above the
+  planar-circle reference `sigma / R = 8.333e-6`, inside the initial 30%
+  discretization tolerance;
+- `controlled-rise` freezes a warm dispersed-phase temperature profile and
+  moved the phase centroid upward by `2.414e-2` cell after 633 steps;
+- `controlled-fall` freezes a cool profile and moved the centroid downward by
+  `3.565e-2` cell after 633 steps.
+
+All cases preserved the expected direction/sign, phase mass, bounded range, and
+finite fields, with no WebGPU or browser errors. Longer focused runs and the
+30-minute fully coupled stability run are still required before Phase 2 exit.
