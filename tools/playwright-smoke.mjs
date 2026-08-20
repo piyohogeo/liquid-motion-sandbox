@@ -16,6 +16,9 @@ const thermalDiffusionEnabled =
 const controlledBuoyancyEnabled =
   phase1Enabled &&
   new URL(applicationUrl).searchParams.get("case") === "controlled-buoyancy";
+const wallBouncebackEnabled =
+  phase1Enabled &&
+  new URL(applicationUrl).searchParams.get("case") === "wall-bounceback";
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -177,6 +180,7 @@ try {
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&
       !result.validation?.startsWith("Pass")) ||
+    (wallBouncebackEnabled && !result.validation?.startsWith("Pass")) ||
     (!phase1Enabled &&
       (benchmark?.schemaVersion !== 1 ||
         !(benchmark?.measurements?.sampleCount > 0)))

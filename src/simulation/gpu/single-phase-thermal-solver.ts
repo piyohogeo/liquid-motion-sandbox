@@ -21,14 +21,15 @@ const MAX_STEPS_PER_FRAME = 3;
 const METRICS_INTERVAL_MS = 500;
 const TIMESTAMP_SAMPLE_INTERVAL = 30;
 const DIAGNOSTIC_SAMPLE_INTERVAL = 30;
-const DIAGNOSTIC_BYTE_LENGTH = 32;
+const DIAGNOSTIC_BYTE_LENGTH = 48;
 
 export type SinglePhaseViewMode = "temperature" | "velocity";
 export type SinglePhaseScenario =
   | "thermal-convection"
   | "uniform-rest"
   | "thermal-diffusion"
-  | "controlled-buoyancy";
+  | "controlled-buoyancy"
+  | "wall-bounceback";
 
 export interface SinglePhaseDiagnostics {
   maximumSpeed: number | null;
@@ -38,6 +39,8 @@ export interface SinglePhaseDiagnostics {
   averageDensity: number | null;
   totalMomentumX: number | null;
   totalMomentumY: number | null;
+  wallReflectedPopulation: number | null;
+  wallIncomingPopulation: number | null;
   simulationStep: number;
 }
 
@@ -342,6 +345,8 @@ export class SinglePhaseThermalSolver {
             0.4 + 0.25 * Math.sin((2 * Math.PI * x) / SINGLE_PHASE_WIDTH);
         } else if (this.scenario === "controlled-buoyancy") {
           temperature[y * SINGLE_PHASE_WIDTH + x] = 0.75;
+        } else if (this.scenario === "wall-bounceback") {
+          temperature[y * SINGLE_PHASE_WIDTH + x] = 0.5;
         } else {
           const perturbation =
             0.06 *
@@ -375,6 +380,10 @@ export class SinglePhaseThermalSolver {
         distributions[cell * 9 + direction] = weights[direction] ?? 0;
       }
     }
+    if (this.scenario === "wall-bounceback") {
+      const wallCell = Math.floor(SINGLE_PHASE_HEIGHT / 2) * SINGLE_PHASE_WIDTH;
+      distributions[wallCell * 9 + 3] = 1 / 9 + 0.01;
+    }
     this.device.queue.writeBuffer(
       this.distributionBuffers[0],
       0,
@@ -407,7 +416,11 @@ export class SinglePhaseThermalSolver {
 
   private readonly frame = (now: number): void => {
     this.resizeCanvas();
-    const stepCount = this.stepClock.advance(now);
+    const requestedSteps = this.stepClock.advance(now);
+    const stepCount =
+      this.scenario === "wall-bounceback"
+        ? Math.min(requestedSteps, Math.max(0, 1 - this.simulationStep))
+        : requestedSteps;
     this.simulationStep += stepCount;
     this.writeSimulationUniforms(now);
     this.encodeFrame(stepCount);
@@ -426,7 +439,8 @@ export class SinglePhaseThermalSolver {
     const sampleDiagnostics =
       !this.diagnosticReadPending &&
       this.framesSinceMetrics % DIAGNOSTIC_SAMPLE_INTERVAL === 0 &&
-      stepCount > 0;
+      (stepCount > 0 ||
+        (this.scenario === "wall-bounceback" && this.simulationStep === 1));
     const encoder = this.device.createCommandEncoder();
     if (sampleDiagnostics) {
       this.resetDiagnostics();
@@ -578,9 +592,11 @@ export class SinglePhaseThermalSolver {
     const boundaryTemperature =
       this.scenario === "uniform-rest"
         ? 0.5
-        : this.scenario === "controlled-buoyancy"
-          ? 0.75
-          : 0.4;
+        : this.scenario === "wall-bounceback"
+          ? 0.5
+          : this.scenario === "controlled-buoyancy"
+            ? 0.75
+            : 0.4;
     view.setFloat32(
       32,
       this.scenario === "thermal-convection" ? 1 : boundaryTemperature,
@@ -598,9 +614,11 @@ export class SinglePhaseThermalSolver {
         ? 2
         : this.scenario === "controlled-buoyancy"
           ? 3
-          : this.scenario === "uniform-rest"
-            ? 1
-            : 0,
+          : this.scenario === "wall-bounceback"
+            ? 4
+            : this.scenario === "uniform-rest"
+              ? 1
+              : 0,
       true,
     );
     this.device.queue.writeBuffer(this.simulationUniformBuffer, 0, data);
@@ -662,6 +680,8 @@ export class SinglePhaseThermalSolver {
           validCellCount === 0 ? null : densitySum / validCellCount,
         totalMomentumX: this.bitsToFloat(values[5] ?? 0),
         totalMomentumY: this.bitsToFloat(values[6] ?? 0),
+        wallReflectedPopulation: this.bitsToFloat(values[8] ?? 0),
+        wallIncomingPopulation: this.bitsToFloat(values[9] ?? 0),
         simulationStep,
       });
       buffer.unmap();
@@ -674,6 +694,8 @@ export class SinglePhaseThermalSolver {
         averageDensity: null,
         totalMomentumX: null,
         totalMomentumY: null,
+        wallReflectedPopulation: null,
+        wallIncomingPopulation: null,
         simulationStep,
       });
     } finally {

@@ -58,7 +58,9 @@ const singlePhaseScenario: SinglePhaseScenario =
       ? "thermal-diffusion"
       : phase1Enabled && requestedCase === "controlled-buoyancy"
         ? "controlled-buoyancy"
-        : "thermal-convection";
+        : phase1Enabled && requestedCase === "wall-bounceback"
+          ? "wall-bounceback"
+          : "thermal-convection";
 const runtime = phase1Enabled
   ? {
       width: SINGLE_PHASE_WIDTH,
@@ -114,6 +116,12 @@ if (phase1Enabled) {
     requiredElement("panel-title").textContent = "Controlled buoyancy";
     requiredElement("runtime-note").textContent =
       "Uniform warm fluid in a periodic domain should accumulate the analytically expected upward momentum from the configured Guo body force.";
+  } else if (singlePhaseScenario === "wall-bounceback") {
+    requiredElement("stage-label").textContent =
+      "Link bounce-back GPU validation";
+    requiredElement("panel-title").textContent = "Wall reflection";
+    requiredElement("runtime-note").textContent =
+      "A known west-moving D2Q9 population packet is streamed once into the left wall and must reappear in the opposite east-moving population.";
   }
 }
 
@@ -156,9 +164,11 @@ const renderInfo = (info: ProbeInfo): void => {
       ? "Running periodic thermal diffusion against its analytic decay rate."
       : singlePhaseScenario === "controlled-buoyancy"
         ? "Running uniform thermal buoyancy against its expected momentum rate."
-        : singlePhaseScenario === "uniform-rest"
-          ? "Running the uniform-rest collision, streaming, and wall test."
-          : "Running fixed-timestep thermal advection, buoyancy, collision, and streaming.";
+        : singlePhaseScenario === "wall-bounceback"
+          ? "Checking one-step D2Q9 link reflection at the left wall."
+          : singlePhaseScenario === "uniform-rest"
+            ? "Running the uniform-rest collision, streaming, and wall test."
+            : "Running fixed-timestep thermal advection, buoyancy, collision, and streaming.";
 };
 
 const renderMetrics = (metrics: ProbeMetrics): void => {
@@ -293,6 +303,31 @@ const renderDiagnostics = (diagnostics: SinglePhaseDiagnostics): void => {
       relativeSpeedError === null || relativeMomentumError === null
         ? "Unavailable"
         : `${passed ? "Pass" : "Fail"} · speed ${relativeSpeedError.toExponential(2)}, momentum ${relativeMomentumError.toExponential(2)}`;
+    validationResult.dataset.state = passed ? "healthy" : "error";
+  } else if (singlePhaseScenario === "wall-bounceback") {
+    const expectedReflected = 1 / 9 + 0.01;
+    const expectedIncoming = 1 / 9;
+    const reflectedError =
+      diagnostics.wallReflectedPopulation === null
+        ? null
+        : Math.abs(diagnostics.wallReflectedPopulation - expectedReflected);
+    const incomingError =
+      diagnostics.wallIncomingPopulation === null
+        ? null
+        : Math.abs(diagnostics.wallIncomingPopulation - expectedIncoming);
+    const maximumError =
+      reflectedError === null || incomingError === null
+        ? null
+        : Math.max(reflectedError, incomingError);
+    const passed =
+      diagnostics.simulationStep === 1 &&
+      diagnostics.nonFiniteCellCount === 0 &&
+      maximumError !== null &&
+      maximumError <= 1e-7;
+    validationResult.textContent =
+      maximumError === null
+        ? "Unavailable"
+        : `${passed ? "Pass" : "Fail"} · step ${diagnostics.simulationStep}, population error ${maximumError.toExponential(2)}`;
     validationResult.dataset.state = passed ? "healthy" : "error";
   }
 };

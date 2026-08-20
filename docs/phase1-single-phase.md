@@ -59,7 +59,7 @@ three-dispatch compute pass separately from presentation.
 Every 30 rendered frames, a separate GPU reduction scans temperature and all
 nine D2Q9 populations. A workgroup reduction followed by compact atomics
 records non-finite or near-zero-density cell count, maximum speed, temperature
-range, average density, and total momentum. Only the 32-byte aggregate is read
+range, average density, and total momentum. Only the compact aggregate is read
 back; full simulation fields remain GPU-resident. This diagnostic dispatch is
 periodic and is therefore not included in the reported three passes per
 simulation step.
@@ -91,6 +91,15 @@ Relative errors must be at most `5e-3`; the case also requires zero transverse
 momentum within `1e-4`, unit average density within `1e-4`, unchanged
 temperature within `1e-6`, and no non-finite cells. Periodic hydrodynamic
 streaming is used only to isolate the force discretization in this case.
+
+The `?solver=phase1&case=wall-bounceback` case places an additional `0.01` in
+the west-moving D2Q9 population of the cell adjacent to the left wall. Thermal
+transport and collision are bypassed for this case, exactly one streaming step
+is submitted, and subsequent frames only render and reduce diagnostics. Link
+bounce-back must place `1/9 + 0.01` in the opposite east-moving population,
+while the incoming west-moving population must return to its `1/9` baseline.
+The maximum absolute population error must be at most `1e-7` and no non-finite
+cells may occur.
 
 This is deliberately a single-phase checkpoint. It does not yet implement the
 conserved phase field, chemical potential, surface tension, or multiphase
@@ -125,3 +134,8 @@ total momentum `-4.27e2`. Relative errors were `7.00e-5` for speed and
 `7.41e-5` for total momentum. Temperature remained exactly `0.75`, average
 density remained `1.000000`, no non-finite cells occurred, and the case
 reported `Pass`.
+
+The wall-bounceback case submitted one isolated streaming step. The reflected
+and baseline populations matched their expected values with maximum absolute
+error `1.26e-9`; temperature remained exactly `0.5`, no non-finite cells
+occurred, and the case reported `Pass`.

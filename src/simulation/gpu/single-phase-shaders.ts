@@ -54,6 +54,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let index = cellIndex(id.xy);
+  if (params.scenario == 4u) {
+    temperatureDestination[index] = temperatureSource[index];
+    return;
+  }
   if (params.scenario != 2u && params.scenario != 3u && id.y == 0u) {
     temperatureDestination[index] = params.topTemperature;
     return;
@@ -126,6 +130,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let cell = id.y * params.grid.x + id.x;
   let offset = cell * 9u;
+  if (params.scenario == 4u) {
+    for (var direction = 0u; direction < 9u; direction++) {
+      distributionsPostCollision[offset + direction] =
+        distributionsSource[offset + direction];
+    }
+    return;
+  }
   var density = 0.0;
   var rawMomentum = vec2<f32>(0.0);
   for (var direction = 0u; direction < 9u; direction++) {
@@ -239,6 +250,8 @@ struct DiagnosticOutput {
   momentumXSumBits: atomic<u32>,
   momentumYSumBits: atomic<u32>,
   validCellCount: atomic<u32>,
+  wallReflectedPopulationBits: atomic<u32>,
+  wallIncomingPopulationBits: atomic<u32>,
 }
 
 @group(0) @binding(0) var<storage, read> temperature: array<f32>;
@@ -349,6 +362,16 @@ fn main(
     atomicAddFloat(&output.momentumXSumBits, reducedMomentumX[0]);
     atomicAddFloat(&output.momentumYSumBits, reducedMomentumY[0]);
     atomicAdd(&output.validCellCount, reducedValidCount[0]);
+  }
+  if (params.scenario == 4u && id.x == 0u && id.y == params.grid.y / 2u) {
+    atomicStore(
+      &output.wallReflectedPopulationBits,
+      bitcast<u32>(distributions[offset + 1u]),
+    );
+    atomicStore(
+      &output.wallIncomingPopulationBits,
+      bitcast<u32>(distributions[offset + 3u]),
+    );
   }
 }
 `;
