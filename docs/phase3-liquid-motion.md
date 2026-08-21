@@ -318,6 +318,18 @@ heating crossover. Candidate K is the best side-layout reversal so far, but
 side temperature `0.15` leaves the heater-side thermal equilibrium too cold
 for a sustained cycle; it is not promoted to the default.
 
+Raising side temperature alone does not close that gap. At five minutes, the
+same side-far configuration ended at `0.6585` with side temperature `0.30` and
+`0.6869` at the UI maximum of `0.40`; neither had begun cooling through the
+density crossover. By comparison, `0.15` crossed downward at about five
+minutes but reheated to only `0.4170` after 30 minutes. All bracketing runs
+remained finite with phase-mass drift below `1.0e-6` at five minutes. The
+effective side temperature therefore cannot independently provide both timely
+cooling aloft and heater-side equilibrium above the crossover. The next
+candidate should separate carrier and wax-like thermal diffusivity, a physical
+material distinction already anticipated by the design, rather than adding a
+scripted thermal cycle.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
