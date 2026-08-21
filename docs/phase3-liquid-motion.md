@@ -423,6 +423,22 @@ non-finite cells, and no browser errors. Response time `100` is too weakly
 cooled; the next bracket is between Candidate P's equivalent `19.5` and `100`
 before another long acceptance run.
 
+Candidate R selected cooling response time `40` inside that bracket. Its
+five-minute screen heated through after 85.6 seconds, peaked at `0.6444`, and
+cooled to `0.6167`, clearly descending but still above the crossover. The
+independent 15-minute run cooled through after 323.1 seconds, reached its
+highest centroid at `-6.258` cells after 599.8 seconds, and recovered 4.823
+cells downward by the end. It completed 54,028 steps with final temperature
+`0.4236`, maximum speed `2.272e-2`, worst mass drift `1.300e-6`, zero
+non-finite cells, 59.9 submitted steps/s, 0.13 ms reported GPU step time, and
+no browser errors.
+
+Candidate R passes the first heat-rise-cool-sink reversal. Its 15-minute final
+temperature is `0.0093` above Candidate P and `0.0204` above Candidate K, but
+the minimum still occurs at the final sample and no second heating crossover
+is present. It is the best temperature-retaining first-reversal candidate so
+far, but it is not yet a sustained-cycle result.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
