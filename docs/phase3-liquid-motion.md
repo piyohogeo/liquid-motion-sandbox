@@ -660,6 +660,91 @@ grid so both tiers represent the same normalized geometry. The current
 horizontal-layer initialization additionally scales Allen–Cahn interface width
 as a domain-height fraction, as documented above.
 
+## Fixed-step time scale
+
+Phase 3 exposes a Numerical/Sandbox Time scale with choices `0.25x`, `0.5x`,
+`1x`, `2x`, `4x`, and `8x`; `1x` is the default. It is an execution-rate
+parameter suitable for a future numerical recipe section, but no standalone
+storage format is introduced before the recipe codec exists.
+
+The lattice solver timestep remains exactly `1 / 60` for every choice. WGSL
+uniforms, pass order, thermal diffusivity, buoyancy, relaxation times, surface
+tension, and Allen–Cahn parameters are unchanged. The clock computes:
+
+```text
+scaledElapsed = min(max(wallElapsed, 0), 0.1 seconds) * timeScale
+accumulator += scaledElapsed
+availableSteps = floor(accumulator / (1 / 60 second))
+stepCount = min(availableSteps, 16)
+```
+
+All selected steps are encoded into the existing compute pass and submitted in
+the same command buffer when practical. If the 16-step cap is reached, backlog
+is reduced to at most one fixed step so a suspended tab cannot accumulate
+unbounded catch-up work. `8x` normally needs about 8 steps per 60 Hz frame or
+16 per 30 Hz frame.
+
+Changing time scale resets the wall-clock accumulator without resetting phase,
+temperature, momentum, or simulation-step count. Pause returns zero automatic
+steps at every scale and keeps rendering/diagnostics active. Single-step while
+paused is exactly one fixed step. Resume resets accumulated stopped time, and a
+pending single step is a boolean request rather than a scale-dependent count.
+Reset reloads the default `1x` setting.
+
+Diagnostics separately display presentation FPS, submitted physical steps/s,
+selected time scale, target physical steps/s (`60 * scale`), GPU time per fixed
+step, and timestamp-derived GPU capacity steps/s. Timestamp measurement covers
+only the multi-step compute pass and divides its duration by the actual nonzero
+step count; diagnostic reduction and render passes are outside that interval.
+Three consecutive half-second samples below 90% of target trigger:
+
+```text
+Requested simulation speed cannot be sustained. Physical timestep and
+parameters remain unchanged.
+```
+
+Pause suppresses this warning. A GPU shortfall never changes timestep,
+parameters, recipe, quality, or recording behavior silently. Stability and
+trajectory comparisons across scales must use equal simulation step/time, not
+equal wall-clock duration.
+
+### Time-scale browser measurements
+
+Five-second headless Chrome runs on the development NVIDIA Ampere adapter
+produced the following final half-second samples. Every case reported `On
+target`, zero non-finite cells, and no console, page, request, or WebGPU
+validation errors.
+
+| Tier | Scale | Display FPS | Submitted steps/s | Target steps/s | GPU ms/step | GPU capacity steps/s |
+| ---- | ----: | ----------: | ----------------: | -------------: | ----------: | -------------------: |
+| Low | 1x | 59.9 | 59.9 | 60 | 0.13 | 7629.4 |
+| Low | 2x | 59.9 | 119.9 | 120 | 0.13 | 7629.4 |
+| Low | 4x | 60.0 | 239.8 | 240 | 0.31 | 3212.4 |
+| Low | 8x | 59.9 | 479.5 | 480 | 0.35 | 2886.8 |
+| Normal | 1x | 59.9 | 59.9 | 60 | 0.33 | 3051.8 |
+| Normal | 2x | 59.9 | 119.9 | 120 | 0.82 | 1220.7 |
+| Normal | 4x | 59.9 | 241.7 | 240 | 0.70 | 1419.4 |
+| Normal | 8x | 59.9 | 481.5 | 480 | 0.39 | 2543.1 |
+
+Timestamp-derived per-step values vary with dispatch batch size, GPU clock
+state, and short sampling duration, but remain far above every requested rate;
+the reported interval excludes diagnostics and rendering and is divided by the
+actual step count. Low worst observed absolute phase-mass drift across the four
+runs was `7.223e-7`; Normal worst drift across 1x–4x was `3.749e-6`. All phase
+ranges remained within the existing `[-0.0005, 1.0005]` tolerance.
+
+At Normal 8x, the run reached step 2671 in the measured wall-clock interval,
+with maximum lattice speed `8.394e-3`, phase range `[0, 1.000297]`, mass drift
+`3.488e-7`, and zero non-finite cells. These wall-clock runs cover different
+amounts of simulated time and therefore are performance/stability smoke tests,
+not trajectory-equivalence comparisons.
+
+The interaction check selected 8x, paused at step 48, remained at step 48 over
+two observations, and advanced to exactly step 49 after one single-step action.
+Resume, pointer heat/cool, and subsequent return to 1x worked without errors.
+A paused reset check changed to 2x before reload and returned to the deterministic
+step-zero field at the default 1x.
+
 A 30-second headless Playwright run on the development NVIDIA Ampere adapter
 confirmed the Normal grid, four passes per physical step, and 44 MiB of primary
 GPU-resident fields. It sustained 59.9 display FPS and 59.9 submitted steps/s;

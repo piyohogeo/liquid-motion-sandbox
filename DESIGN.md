@@ -2,7 +2,7 @@
 
 Status: implementation-ready design draft
 
-Last updated: 2026-08-20
+Last updated: 2026-08-21
 
 Target: modern desktop browsers with WebGPU
 
@@ -280,6 +280,8 @@ Runtime metrics:
 
 - Display FPS
 - Physical steps per second
+- Selected time scale and target physical steps per second
+- Whether the requested physical-step rate is being sustained
 - GPU time per step where timestamp queries exist
 - Maximum lattice velocity/Mach indicator
 - Temperature extrema
@@ -376,6 +378,28 @@ Avoid designing a generic engine before the feasibility probe establishes the ac
 - Read back compact reductions, not complete fields per frame.
 - Handle WebGPU device loss with a visible recovery/restart path.
 - Consider a worker only after measuring a main-thread responsiveness problem.
+
+Phase 3 time scale is a Numerical/Sandbox execution control, defaulting to
+`1x`, that changes the wall-clock rate of fixed solver steps without changing
+the solver timestep or any recipe physics. The clock applies
+`boundedElapsed * timeScale` to its accumulator, derives available fixed steps,
+and caps work per presentation frame. Initial choices are `0.25x`, `0.5x`,
+`1x`, `2x`, `4x`, and `8x`.
+
+Phase 3 uses `maxStepsPerFrame = 16` and `maxFrameDeltaSeconds = 0.1`; other
+phases retain their existing catch-up policy. Reaching the cap discards an
+unbounded backlog rather than accumulating unlimited work after suspension.
+Changing time scale, pausing, or resuming resets accumulated wall time. Pause
+runs no automatic steps, while single-step always advances exactly one fixed
+solver step regardless of time scale. Rendering and diagnostics continue while
+paused.
+
+Display FPS, submitted physical steps/s, target physical steps/s, GPU time per
+fixed step, and GPU capacity steps/s are distinct metrics. A sustained-rate
+warning requires repeated shortfalls rather than one sample. If the requested
+rate cannot be maintained, the application reports the limitation and does not
+silently increase timestep, modify coefficients, change quality, or alter the
+recipe. The same rule applies during recording.
 
 ### 9.4 Candidate quality tiers
 
