@@ -179,7 +179,7 @@ export class PhaseFieldSolver {
     });
     this.flowUniformBuffer = device.createBuffer({
       label: "Phase 2 flow uniforms",
-      size: 64,
+      size: 80,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.materialUniformBuffer = device.createBuffer({
@@ -943,7 +943,7 @@ export class PhaseFieldSolver {
   }
 
   private writeFlowUniforms(): void {
-    const data = new ArrayBuffer(64);
+    const data = new ArrayBuffer(80);
     const view = new DataView(data);
     const thermalFlow =
       this.scenario === "thermal-flow-advection" ||
@@ -1006,6 +1006,8 @@ export class PhaseFieldSolver {
     view.setFloat32(48, thermalBoundary.heaterCenterX, true);
     view.setFloat32(52, thermalBoundary.heaterWidth, true);
     view.setFloat32(56, thermalBoundary.sideTemperature, true);
+    view.setFloat32(60, thermalBoundary.heaterCoupling, true);
+    view.setFloat32(64, thermalBoundary.coolingCoupling, true);
     this.device.queue.writeBuffer(this.flowUniformBuffer, 0, data);
   }
 

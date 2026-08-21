@@ -67,7 +67,9 @@ const heaterPosition = requiredElement<HTMLInputElement>("heater-position");
 const heaterWidth = requiredElement<HTMLInputElement>("heater-width");
 const heaterTemperature =
   requiredElement<HTMLInputElement>("heater-temperature");
+const heaterCoupling = requiredElement<HTMLInputElement>("heater-coupling");
 const sideTemperature = requiredElement<HTMLInputElement>("side-temperature");
+const coolingCoupling = requiredElement<HTMLInputElement>("cooling-coupling");
 const thermalDiffusivity = requiredElement<HTMLInputElement>(
   "thermal-diffusivity",
 );
@@ -682,20 +684,28 @@ const updatePhase3ThermalBoundary = (): void => {
   const heaterCenterX = Number(heaterPosition.value);
   const heaterWidthValue = Number(heaterWidth.value);
   const heaterTemperatureValue = Number(heaterTemperature.value);
+  const heaterCouplingValue = Number(heaterCoupling.value);
   const sideTemperatureValue = Number(sideTemperature.value);
+  const coolingCouplingValue = Number(coolingCoupling.value);
   requiredElement<HTMLOutputElement>("heater-position-value").value =
     `${Math.round(heaterCenterX * 100)}%`;
   requiredElement<HTMLOutputElement>("heater-width-value").value =
     `${Math.round(heaterWidthValue * 100)}%`;
   requiredElement<HTMLOutputElement>("heater-temperature-value").value =
     heaterTemperatureValue.toFixed(2);
+  requiredElement<HTMLOutputElement>("heater-coupling-value").value =
+    heaterCouplingValue.toFixed(2);
   requiredElement<HTMLOutputElement>("side-temperature-value").value =
     sideTemperatureValue.toFixed(2);
+  requiredElement<HTMLOutputElement>("cooling-coupling-value").value =
+    coolingCouplingValue.toFixed(2);
   phase2Solver?.setThermalBoundary({
     heaterCenterX,
     heaterWidth: heaterWidthValue,
     heaterTemperature: heaterTemperatureValue,
+    heaterCoupling: heaterCouplingValue,
     sideTemperature: sideTemperatureValue,
+    coolingCoupling: coolingCouplingValue,
   });
   const thermalDiffusivityValue = Number(thermalDiffusivity.value);
   const waxThermalDiffusivityValue = Number(waxThermalDiffusivity.value);
@@ -721,7 +731,9 @@ for (const control of [
   heaterPosition,
   heaterWidth,
   heaterTemperature,
+  heaterCoupling,
   sideTemperature,
+  coolingCoupling,
   thermalDiffusivity,
   waxThermalDiffusivity,
   buoyancyStrength,

@@ -2,8 +2,10 @@ export interface LiquidMotionThermalBoundary {
   heaterCenterX: number;
   heaterWidth: number;
   heaterTemperature: number;
+  heaterCoupling: number;
   topTemperature: number;
   sideTemperature: number;
+  coolingCoupling: number;
 }
 
 export const DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY: LiquidMotionThermalBoundary =
@@ -11,8 +13,10 @@ export const DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY: LiquidMotionThermalBoundary
     heaterCenterX: 0.5,
     heaterWidth: 0.8,
     heaterTemperature: 1,
+    heaterCoupling: 1,
     topTemperature: 0,
     sideTemperature: 0.05,
+    coolingCoupling: 1,
   };
 
 export const boundaryTemperatureAt = (
@@ -42,6 +46,26 @@ export const boundaryTemperatureAt = (
   return null;
 };
 
+export const coupleBoundaryTemperature = (
+  transportedTemperature: number,
+  targetTemperature: number,
+  coupling: number,
+): number => {
+  if (
+    !Number.isFinite(transportedTemperature) ||
+    !Number.isFinite(targetTemperature) ||
+    !Number.isFinite(coupling) ||
+    coupling < 0 ||
+    coupling > 1
+  ) {
+    throw new Error("Boundary coupling values must be finite and bounded.");
+  }
+  return (
+    transportedTemperature +
+    coupling * (targetTemperature - transportedTemperature)
+  );
+};
+
 export const validateLiquidMotionThermalBoundary = (
   boundary: LiquidMotionThermalBoundary,
 ): void => {
@@ -53,8 +77,14 @@ export const validateLiquidMotionThermalBoundary = (
     boundary.heaterWidth <= 0 ||
     boundary.heaterWidth > 1 ||
     !Number.isFinite(boundary.heaterTemperature) ||
+    !Number.isFinite(boundary.heaterCoupling) ||
+    boundary.heaterCoupling < 0 ||
+    boundary.heaterCoupling > 1 ||
     !Number.isFinite(boundary.topTemperature) ||
-    !Number.isFinite(boundary.sideTemperature)
+    !Number.isFinite(boundary.sideTemperature) ||
+    !Number.isFinite(boundary.coolingCoupling) ||
+    boundary.coolingCoupling < 0 ||
+    boundary.coolingCoupling > 1
   ) {
     throw new Error("Thermal boundary values must be finite and bounded.");
   }

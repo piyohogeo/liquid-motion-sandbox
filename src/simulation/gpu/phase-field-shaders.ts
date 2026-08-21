@@ -14,7 +14,11 @@ struct FlowUniforms {
   heaterCenterX: f32,
   heaterWidth: f32,
   sideTemperature: f32,
-  padding: u32,
+  heaterCoupling: f32,
+  coolingCoupling: f32,
+  padding0: u32,
+  padding1: u32,
+  padding2: u32,
 }
 
 struct MaterialUniforms {
@@ -88,24 +92,28 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     temperatureDestination[index] = temperatureSource[index];
     return;
   }
+  var boundaryTarget = temperatureSource[index];
+  var boundaryCoupling = 0.0;
   if (flow.scenario == 5u) {
     if (id.y == 0u) {
-      temperatureDestination[index] = flow.topTemperature;
-      return;
-    }
-    if (id.y + 1u == flow.grid.y) {
+      boundaryTarget = flow.topTemperature;
+      boundaryCoupling = flow.coolingCoupling;
+    } else if (id.y + 1u == flow.grid.y) {
       let horizontal = f32(id.x) / f32(flow.grid.x - 1u);
       let onHeater = abs(horizontal - flow.heaterCenterX) <= 0.5 * flow.heaterWidth;
-      temperatureDestination[index] = select(
+      boundaryTarget = select(
         flow.sideTemperature,
         flow.bottomTemperature,
         onHeater,
       );
-      return;
-    }
-    if (id.x == 0u || id.x + 1u == flow.grid.x) {
-      temperatureDestination[index] = flow.sideTemperature;
-      return;
+      boundaryCoupling = select(
+        flow.coolingCoupling,
+        flow.heaterCoupling,
+        onHeater,
+      );
+    } else if (id.x == 0u || id.x + 1u == flow.grid.x) {
+      boundaryTarget = flow.sideTemperature;
+      boundaryCoupling = flow.coolingCoupling;
     }
   }
   if (flow.scenario != 2u && flow.scenario != 3u && id.y == 0u) {
@@ -143,7 +151,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     0.5 * (centerDiffusivity + diffusivityAt(eastPosition)) * (east - center) +
     0.5 * (centerDiffusivity + diffusivityAt(northPosition)) * (north - center) +
     0.5 * (centerDiffusivity + diffusivityAt(southPosition)) * (south - center);
-  temperatureDestination[index] = center + flow.timestep * (advection + diffusion);
+  let transported = center + flow.timestep * (advection + diffusion);
+  temperatureDestination[index] = mix(
+    transported,
+    boundaryTarget,
+    boundaryCoupling,
+  );
 }
 `;
 

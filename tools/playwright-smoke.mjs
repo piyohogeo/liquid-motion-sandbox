@@ -42,7 +42,9 @@ const cycleWaxThermalDiffusivity =
   process.env.LIQUID_MOTION_CYCLE_WAX_DIFFUSIVITY;
 const cycleBuoyancyStrength = process.env.LIQUID_MOTION_CYCLE_BUOYANCY;
 const cycleHeaterWidth = process.env.LIQUID_MOTION_CYCLE_HEATER_WIDTH;
+const cycleHeaterCoupling = process.env.LIQUID_MOTION_CYCLE_HEATER_COUPLING;
 const cycleSideTemperature = process.env.LIQUID_MOTION_CYCLE_SIDE_TEMPERATURE;
+const cycleCoolingCoupling = process.env.LIQUID_MOTION_CYCLE_COOLING_COUPLING;
 const cycleWaxRelaxationTime =
   process.env.LIQUID_MOTION_CYCLE_WAX_RELAXATION_TIME;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
@@ -251,16 +253,27 @@ try {
       buoyancyStrength: Number(cycleBuoyancyStrength),
       heaterWidth:
         cycleHeaterWidth === undefined ? null : Number(cycleHeaterWidth),
+      heaterCoupling:
+        cycleHeaterCoupling === undefined ? null : Number(cycleHeaterCoupling),
       layout: cycleLayout,
       sideTemperature:
         cycleSideTemperature === undefined
           ? null
           : Number(cycleSideTemperature),
+      coolingCoupling:
+        cycleCoolingCoupling === undefined
+          ? null
+          : Number(cycleCoolingCoupling),
     };
     if (cycleHeaterWidth !== undefined) {
       await page
         .locator("#heater-width")
         .fill(String(Number(cycleHeaterWidth)));
+    }
+    if (cycleHeaterCoupling !== undefined) {
+      await page
+        .locator("#heater-coupling")
+        .fill(String(Number(cycleHeaterCoupling)));
     }
     if (cycleWaxThermalDiffusivity !== undefined) {
       await page
@@ -277,6 +290,11 @@ try {
         .locator("#side-temperature")
         .fill(String(Number(cycleSideTemperature)));
     }
+    if (cycleCoolingCoupling !== undefined) {
+      await page
+        .locator("#cooling-coupling")
+        .fill(String(Number(cycleCoolingCoupling)));
+    }
     phase3CycleCandidate.waxRelaxationTime =
       cycleWaxRelaxationTime === undefined
         ? null
@@ -286,7 +304,9 @@ try {
     await page.locator("#heater-position").fill("0.3");
     await page.locator("#heater-width").fill("0.25");
     await page.locator("#heater-temperature").fill("0.9");
+    await page.locator("#heater-coupling").fill("0.8");
     await page.locator("#side-temperature").fill("0.1");
+    await page.locator("#cooling-coupling").fill("0.6");
     await page.locator("#thermal-diffusivity").fill("0.04");
     await page.locator("#wax-thermal-diffusivity").fill("0.12");
     await page.locator("#buoyancy-strength").fill("0.0003");
@@ -297,7 +317,11 @@ try {
       heaterWidth: document.querySelector("#heater-width-value")?.textContent,
       heaterTemperature: document.querySelector("#heater-temperature-value")
         ?.textContent,
+      heaterCoupling: document.querySelector("#heater-coupling-value")
+        ?.textContent,
       sideTemperature: document.querySelector("#side-temperature-value")
+        ?.textContent,
+      coolingCoupling: document.querySelector("#cooling-coupling-value")
         ?.textContent,
       thermalDiffusivity: document.querySelector("#thermal-diffusivity-value")
         ?.textContent,
