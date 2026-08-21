@@ -10,6 +10,8 @@ const phase1Enabled =
 const phase3Enabled =
   new URL(applicationUrl).searchParams.get("solver") === "phase3";
 const cycleLayout = new URL(applicationUrl).searchParams.get("layout");
+const initialFrameEnabled =
+  phase3Enabled && new URL(applicationUrl).searchParams.get("paused") === "1";
 const phase2Enabled =
   new URL(applicationUrl).searchParams.get("solver") === "phase2" ||
   phase3Enabled;
@@ -60,7 +62,9 @@ const screenshotPath = path.join(
   outputDirectory,
   phase2Enabled
     ? phase3Enabled
-      ? "phase3-liquid-motion.png"
+      ? initialFrameEnabled
+        ? "phase3-initial-horizontal-layer.png"
+        : "phase3-liquid-motion.png"
       : "phase2-phase-field.png"
     : phase1Enabled
       ? "phase1-temperature.png"
@@ -121,6 +125,11 @@ const numericPrefix = (value) => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
+const numericPercent = (value) => {
+  const parsed = numericPrefix(value);
+  return parsed === null ? null : parsed / 100;
+};
+
 const normalizeSample = (elapsedMilliseconds, raw) => {
   const temperature = raw.temperatureRange?.split("…") ?? [];
   const momentum = raw.totalMomentum?.split(",") ?? [];
@@ -144,6 +153,12 @@ const normalizeSample = (elapsedMilliseconds, raw) => {
     phaseAverageTemperature: phase3Enabled
       ? numericPrefix(raw.phaseTemperature)
       : null,
+    maximumInterfaceHeight: phase3Enabled
+      ? numericPercent(raw.interfaceHeight)
+      : null,
+    neckWidthFraction: phase3Enabled ? numericPercent(raw.neckWidth) : null,
+    separationRowY: phase3Enabled ? numericPercent(raw.separation) : null,
+    detachedWaxMass: phase3Enabled ? numericPrefix(raw.detachedMass) : null,
   };
 };
 
@@ -203,7 +218,22 @@ try {
     },
     { timeout: 30_000 },
   );
+  const captureResetState = () =>
+    page.evaluate(() => {
+      const text = (selector) =>
+        document.querySelector(selector)?.textContent?.trim() ?? null;
+      return {
+        phaseRange: text("#temperature-range"),
+        initialPhaseMass: text("#initial-phase-mass"),
+        interfaceHeight: text("#interface-height"),
+        neckWidth: text("#neck-width"),
+        separation: text("#separation"),
+        detachedMass: text("#detached-mass"),
+      };
+    });
+  let resetState = null;
   if ((phase1Enabled || phase2Enabled) && testReset) {
+    const before = phase3Enabled ? await captureResetState() : null;
     await Promise.all([
       page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
       page.locator("#reset-simulation").click(),
@@ -216,6 +246,14 @@ try {
           ?.textContent?.includes("cells"),
       { timeout: 30_000 },
     );
+    if (phase3Enabled) {
+      const after = await captureResetState();
+      resetState = {
+        before,
+        after,
+        identical: JSON.stringify(before) === JSON.stringify(after),
+      };
+    }
   }
   if ((phase1Enabled || phase2Enabled) && switchScenario) {
     await Promise.all([
@@ -405,6 +443,10 @@ try {
         averageDensity: text("#average-density"),
         totalMomentum: text("#total-momentum"),
         phaseTemperature: text("#phase-temperature"),
+        interfaceHeight: text("#interface-height"),
+        neckWidth: text("#neck-width"),
+        separation: text("#separation"),
+        detachedMass: text("#detached-mass"),
         validation: text("#validation-result"),
       };
     });
@@ -466,6 +508,10 @@ try {
         averageDensity: text("#average-density"),
         totalMomentum: text("#total-momentum"),
         phaseTemperature: text("#phase-temperature"),
+        interfaceHeight: text("#interface-height"),
+        neckWidth: text("#neck-width"),
+        separation: text("#separation"),
+        detachedMass: text("#detached-mass"),
       },
       adapter: Object.fromEntries(
         adapterRows.map(({ label, value }) => [label, value]),
@@ -532,6 +578,7 @@ try {
     download: downloadResult,
     stability: stabilityResult,
     resetTested: (phase1Enabled || phase2Enabled) && testReset,
+    resetState,
     switchTested: switchScenario,
     phase3ControlsTested,
     phase3PauseStepTested,
@@ -569,6 +616,7 @@ try {
       testPhase3Controls &&
       (!phase3PointerToolsTested?.heatApplied ||
         !phase3PointerToolsTested?.coolApplied)) ||
+    (phase3Enabled && testReset && !resetState?.identical) ||
     ((uniformRestEnabled ||
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&

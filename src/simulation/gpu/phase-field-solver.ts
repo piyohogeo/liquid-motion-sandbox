@@ -6,6 +6,13 @@ import {
   type LiquidMotionCycleParameters,
 } from "../phase-field/liquid-motion-parameters";
 import {
+  createHorizontalWaxLayer,
+  DEFAULT_HORIZONTAL_WAX_LAYER,
+  validateHorizontalWaxLayerParameters,
+  type HorizontalWaxLayerParameters,
+} from "../phase-field/horizontal-layer";
+import { analyzeCompactInterfaceRows } from "../phase-field/interface-diagnostics";
+import {
   DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
   validateLiquidMotionThermalBoundary,
   type LiquidMotionThermalBoundary,
@@ -27,6 +34,7 @@ export const PHASE_FIELD_NORMAL_HEIGHT = 1024;
 export const PHASE_FIELD_PASSES_PER_STEP = 4;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
 const DIAGNOSTIC_BYTES = 52;
+const ROW_DIAGNOSTIC_BYTES = 8;
 
 export type PhaseFieldScenario =
   | "droplet-relaxation"
@@ -55,6 +63,10 @@ export interface PhaseFieldDiagnostics {
   pressureJump: number | null;
   midpointPhase: number | null;
   phaseAverageTemperature: number | null;
+  maximumInterfaceHeight: number | null;
+  neckWidthFraction: number | null;
+  separationRowY: number | null;
+  detachedWaxMass: number | null;
   simulationStep: number;
 }
 
@@ -85,6 +97,7 @@ export class PhaseFieldSolver {
   private readonly materialUniformBuffer: GPUBuffer;
   private readonly renderUniformBuffer: GPUBuffer;
   private readonly diagnosticBuffer: GPUBuffer;
+  private readonly rowDiagnosticBuffer: GPUBuffer;
   private readonly temperatureInteractionUniformBuffer: GPUBuffer;
   private readonly updateBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly temperatureBindGroups: [
@@ -141,7 +154,7 @@ export class PhaseFieldSolver {
     private readonly callbacks: PhaseFieldCallbacks,
     private readonly scenario: PhaseFieldScenario,
     private readonly grid: PhaseFieldGridSize,
-    private readonly liquidMotionPoolCenterX: number,
+    private readonly liquidMotionInitialization: HorizontalWaxLayerParameters,
   ) {
     const context = canvas.getContext("webgpu");
     if (!context) throw new Error("Could not create a WebGPU canvas context.");
@@ -195,6 +208,14 @@ export class PhaseFieldSolver {
     this.diagnosticBuffer = device.createBuffer({
       label: "Phase-field compact diagnostics",
       size: DIAGNOSTIC_BYTES,
+      usage:
+        GPUBufferUsage.STORAGE |
+        GPUBufferUsage.COPY_SRC |
+        GPUBufferUsage.COPY_DST,
+    });
+    this.rowDiagnosticBuffer = device.createBuffer({
+      label: "Phase-field compact row diagnostics",
+      size: grid.height * ROW_DIAGNOSTIC_BYTES,
       usage:
         GPUBufferUsage.STORAGE |
         GPUBufferUsage.COPY_SRC |
@@ -301,6 +322,7 @@ export class PhaseFieldSolver {
             binding: 4,
             resource: { buffer: this.temperatureBuffers[temperatureSource] },
           },
+          { binding: 5, resource: { buffer: this.rowDiagnosticBuffer } },
         ],
       });
     const renderGroup = (source: 0 | 1): GPUBindGroup =>
@@ -400,16 +422,10 @@ export class PhaseFieldSolver {
       width: PHASE_FIELD_WIDTH,
       height: PHASE_FIELD_HEIGHT,
     },
-    liquidMotionPoolCenterX = 0.5,
+    liquidMotionInitialization: HorizontalWaxLayerParameters = DEFAULT_HORIZONTAL_WAX_LAYER,
   ): Promise<PhaseFieldSolver> {
     validateGridSize(grid);
-    if (
-      !Number.isFinite(liquidMotionPoolCenterX) ||
-      liquidMotionPoolCenterX < 0 ||
-      liquidMotionPoolCenterX > 1
-    ) {
-      throw new Error("Liquid-motion pool center must be normalized.");
-    }
+    validateHorizontalWaxLayerParameters(liquidMotionInitialization);
     const adapter = await navigator.gpu.requestAdapter({
       powerPreference: "high-performance",
     });
@@ -428,7 +444,7 @@ export class PhaseFieldSolver {
       callbacks,
       scenario,
       grid,
-      liquidMotionPoolCenterX,
+      liquidMotionInitialization,
     );
     const error = await device.popErrorScope();
     if (error) {
@@ -524,7 +540,14 @@ export class PhaseFieldSolver {
   }
 
   private initialize(): void {
-    const phase = new Float32Array(this.grid.width * this.grid.height);
+    const phase =
+      this.scenario === "liquid-motion"
+        ? createHorizontalWaxLayer(
+            this.grid.width,
+            this.grid.height,
+            this.liquidMotionInitialization,
+          ).phase
+        : new Float32Array(this.grid.width * this.grid.height);
     const scaleX = this.grid.width / PHASE_FIELD_WIDTH;
     const scaleY = this.grid.height / PHASE_FIELD_HEIGHT;
     const radiusScale = Math.min(scaleX, scaleY);
@@ -532,28 +555,26 @@ export class PhaseFieldSolver {
     let phaseMomentY = 0;
     for (let y = 0; y < this.grid.height; y += 1) {
       for (let x = 0; x < this.grid.width; x += 1) {
-        const centerX =
-          this.scenario === "liquid-motion"
-            ? this.liquidMotionPoolCenterX * this.grid.width
-            : (this.scenario === "wall-no-flux" ? 26 : 128) * scaleX;
+        if (this.scenario === "liquid-motion") {
+          const value = phase[y * this.grid.width + x] ?? 0;
+          this.initialPhaseMass += value;
+          phaseMomentX += value * x;
+          phaseMomentY += value * y;
+          continue;
+        }
+        const centerX = (this.scenario === "wall-no-flux" ? 26 : 128) * scaleX;
         const centerY =
           this.scenario === "controlled-rise" ||
           this.scenario === "controlled-fall"
             ? 300 * scaleY
-            : this.scenario === "liquid-motion"
-              ? 448 * scaleY
-              : 256 * scaleY;
+            : 256 * scaleY;
         const dx = x - centerX;
         const dy = y - centerY;
         const angle = Math.atan2(dy, dx);
         const radius =
           this.scenario === "wall-no-flux"
             ? 42 * radiusScale
-            : (this.scenario === "liquid-motion" ? 55 : 76) *
-              radiusScale *
-              (1 +
-                (this.scenario === "liquid-motion" ? 0.15 : 0.12) *
-                  Math.cos(3 * angle));
+            : 76 * radiusScale * (1 + 0.12 * Math.cos(3 * angle));
         const baseRadius =
           this.scenario === "laplace-droplet" ||
           this.scenario === "controlled-rise" ||
@@ -612,7 +633,7 @@ export class PhaseFieldSolver {
             : this.scenario === "controlled-fall"
               ? 0.5 - 0.1 * (phase[cell] ?? 0)
               : this.scenario === "liquid-motion"
-                ? 0.55
+                ? this.liquidMotionInitialization.initialTemperature
                 : this.scenario === "thermal-flow-advection"
                   ? Math.min(
                       1,
@@ -636,7 +657,14 @@ export class PhaseFieldSolver {
     view.setUint32(4, this.grid.height, true);
     view.setFloat32(8, 0.05, true);
     view.setFloat32(12, 0.1, true);
-    view.setFloat32(16, 6, true);
+    view.setFloat32(
+      16,
+      this.scenario === "liquid-motion"
+        ? this.liquidMotionInitialization.diffuseInterfaceWidthFraction *
+            this.grid.height
+        : 6,
+      true,
+    );
     view.setFloat32(20, 1e-6, true);
     view.setUint32(
       24,
@@ -669,7 +697,8 @@ export class PhaseFieldSolver {
         phase.byteLength * 2 +
         phase.byteLength +
         temperature.byteLength * 2 +
-        distributions.byteLength * 2,
+        distributions.byteLength * 2 +
+        this.grid.height * ROW_DIAGNOSTIC_BYTES,
     });
   }
 
@@ -820,8 +849,10 @@ export class PhaseFieldSolver {
     }
     let diagnosticRead: GPUBuffer | null = null;
     if (sampleDiagnostics) {
+      const readBytes =
+        DIAGNOSTIC_BYTES + this.grid.height * ROW_DIAGNOSTIC_BYTES;
       diagnosticRead = this.device.createBuffer({
-        size: DIAGNOSTIC_BYTES,
+        size: readBytes,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       });
       encoder.copyBufferToBuffer(
@@ -830,6 +861,13 @@ export class PhaseFieldSolver {
         diagnosticRead,
         0,
         DIAGNOSTIC_BYTES,
+      );
+      encoder.copyBufferToBuffer(
+        this.rowDiagnosticBuffer,
+        0,
+        diagnosticRead,
+        DIAGNOSTIC_BYTES,
+        this.grid.height * ROW_DIAGNOSTIC_BYTES,
       );
       this.diagnosticReadPending = true;
     }
@@ -869,6 +907,12 @@ export class PhaseFieldSolver {
       const values = new Uint32Array(buffer.getMappedRange());
       const phaseMass = this.bitsToFloat(values[3] ?? 0);
       const phaseMomentX = this.bitsToFloat(values[4] ?? 0);
+      const rowDiagnostics = values.subarray(DIAGNOSTIC_BYTES / 4);
+      const interfaceDiagnostics = analyzeCompactInterfaceRows(
+        rowDiagnostics,
+        this.grid.width,
+        this.grid.height,
+      );
       this.callbacks.onPhaseDiagnostics({
         nonFiniteCellCount: values[0] ?? 0,
         minimumPhase: this.orderedBitsToFloat(values[1] ?? 0),
@@ -887,6 +931,7 @@ export class PhaseFieldSolver {
           phaseMass === 0
             ? null
             : this.bitsToFloat(values[12] ?? 0) / phaseMass,
+        ...interfaceDiagnostics,
         simulationStep,
       });
       buffer.unmap();
@@ -905,6 +950,10 @@ export class PhaseFieldSolver {
         pressureJump: null,
         midpointPhase: null,
         phaseAverageTemperature: null,
+        maximumInterfaceHeight: null,
+        neckWidthFraction: null,
+        separationRowY: null,
+        detachedWaxMass: null,
         simulationStep,
       });
     } finally {
@@ -918,6 +967,11 @@ export class PhaseFieldSolver {
     reset[1] = this.orderedFloatBits(3e38);
     reset[2] = this.orderedFloatBits(-3e38);
     this.device.queue.writeBuffer(this.diagnosticBuffer, 0, reset);
+    this.device.queue.writeBuffer(
+      this.rowDiagnosticBuffer,
+      0,
+      new Uint32Array(this.grid.height * (ROW_DIAGNOSTIC_BYTES / 4)),
+    );
   }
 
   private reportMetrics(now: number): void {
@@ -1105,6 +1159,7 @@ export class PhaseFieldSolver {
       this.materialUniformBuffer,
       this.renderUniformBuffer,
       this.diagnosticBuffer,
+      this.rowDiagnosticBuffer,
       this.temperatureInteractionUniformBuffer,
       this.timestampResolveBuffer,
     ])

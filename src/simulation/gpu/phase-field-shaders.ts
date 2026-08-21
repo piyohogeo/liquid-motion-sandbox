@@ -454,11 +454,17 @@ struct DiagnosticOutput {
   phaseTemperatureSumBits: atomic<u32>,
 }
 
+struct RowDiagnostic {
+  waxDominantCellCount: atomic<u32>,
+  phaseMassFixed: atomic<u32>,
+}
+
 @group(0) @binding(0) var<storage, read> phase: array<f32>;
 @group(0) @binding(1) var<storage, read_write> output: DiagnosticOutput;
 @group(0) @binding(2) var<uniform> params: PhaseUniforms;
 @group(0) @binding(3) var<storage, read> distributions: array<f32>;
 @group(0) @binding(4) var<storage, read> temperature: array<f32>;
+@group(0) @binding(5) var<storage, read_write> rows: array<RowDiagnostic>;
 
 fn isNonFinite(value: f32) -> bool {
   return !(value >= -3.0e38 && value <= 3.0e38);
@@ -541,6 +547,15 @@ fn main(
     value * temperatureValue,
     inside && !invalid,
   );
+  if (inside && !invalid) {
+    if (value >= 0.5) {
+      atomicAdd(&rows[id.y].waxDominantCellCount, 1u);
+    }
+    atomicAdd(
+      &rows[id.y].phaseMassFixed,
+      u32(round(clamp(value, 0.0, 1.0) * 65535.0)),
+    );
+  }
   workgroupBarrier();
 
   for (var stride = 32u; stride > 0u; stride >>= 1u) {

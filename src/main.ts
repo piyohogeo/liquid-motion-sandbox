@@ -12,6 +12,10 @@ import {
   type PhaseFieldScenario,
 } from "./simulation/gpu/phase-field-solver";
 import {
+  DEFAULT_HORIZONTAL_WAX_LAYER,
+  horizontalWaxLayerParametersFromSearch,
+} from "./simulation/phase-field/horizontal-layer";
+import {
   PASSES_PER_STEP,
   PROBE_HEIGHT,
   PROBE_WIDTH,
@@ -89,9 +93,10 @@ const stepSimulation = requiredElement<HTMLButtonElement>("step-simulation");
 const pointerTool = requiredElement<HTMLSelectElement>("pointer-tool");
 const pointerToolStatus = requiredElement<HTMLElement>("pointer-tool-status");
 const benchmarkRecorder = new BenchmarkRecorder();
-const requestedSolver = new URLSearchParams(location.search).get("solver");
-const requestedQuality = new URLSearchParams(location.search).get("quality");
-const requestedLayout = new URLSearchParams(location.search).get("layout");
+const searchParameters = new URLSearchParams(location.search);
+const requestedSolver = searchParameters.get("solver");
+const requestedQuality = searchParameters.get("quality");
+const requestedLayout = searchParameters.get("layout");
 const phase1Enabled = requestedSolver === "phase1";
 const phase3Enabled = requestedSolver === "phase3";
 const phase2Enabled = requestedSolver === "phase2" || phase3Enabled;
@@ -100,7 +105,7 @@ const sideLayoutEnabled =
   (requestedLayout === "side" ||
     requestedLayout === "side-near" ||
     requestedLayout === "side-far");
-const initialPoolCenterX =
+const initialHeaterCenterX =
   requestedLayout === "side-near"
     ? 0.3125
     : requestedLayout === "side-far"
@@ -112,7 +117,10 @@ const phaseFieldGrid =
   requestedQuality === "normal"
     ? { width: PHASE_FIELD_NORMAL_WIDTH, height: PHASE_FIELD_NORMAL_HEIGHT }
     : { width: PHASE_FIELD_WIDTH, height: PHASE_FIELD_HEIGHT };
-const requestedCase = new URLSearchParams(location.search).get("case");
+const requestedCase = searchParameters.get("case");
+const liquidMotionInitialization = phase3Enabled
+  ? horizontalWaxLayerParametersFromSearch(searchParameters)
+  : DEFAULT_HORIZONTAL_WAX_LAYER;
 const singlePhaseScenario: SinglePhaseScenario =
   phase1Enabled && requestedCase === "uniform-rest"
     ? "uniform-rest"
@@ -171,9 +179,17 @@ let phase3Paused = false;
 
 if (phase2Enabled) {
   if (sideLayoutEnabled) {
-    heaterPosition.value = String(initialPoolCenterX);
+    heaterPosition.value = String(initialHeaterCenterX);
     heaterWidth.value = "0.45";
   }
+  requiredElement("wax-layer-height").textContent =
+    `${(liquidMotionInitialization.waxLayerHeightFraction * 100).toFixed(1)}% of domain height`;
+  requiredElement("initial-layer-temperature").textContent =
+    liquidMotionInitialization.initialTemperature.toFixed(3);
+  requiredElement("initial-interface-center").textContent =
+    `${((1 - liquidMotionInitialization.waxLayerHeightFraction) * 100).toFixed(1)}% from top`;
+  requiredElement("initial-interface-width").textContent =
+    `${(liquidMotionInitialization.diffuseInterfaceWidthFraction * 100).toFixed(3)}% (${(liquidMotionInitialization.diffuseInterfaceWidthFraction * phaseFieldGrid.height).toFixed(1)} cells)`;
   document.title = `${phase3Enabled ? "Phase 3" : "Phase 2"} | Liquid Motion Sandbox`;
   requiredElement("stage").setAttribute(
     "aria-label",
@@ -223,6 +239,10 @@ if (phase2Enabled) {
     "Phase mass drift";
   requiredElement("total-momentum-row").hidden = false;
   requiredElement("phase-temperature-row").hidden = !phase3Enabled;
+  requiredElement("interface-height-row").hidden = !phase3Enabled;
+  requiredElement("neck-width-row").hidden = !phase3Enabled;
+  requiredElement("separation-row").hidden = !phase3Enabled;
+  requiredElement("detached-mass-row").hidden = !phase3Enabled;
   requiredElement("total-momentum-row").querySelector("dt")!.textContent =
     phaseFieldScenario === "liquid-motion"
       ? "Vertical shift"
@@ -381,6 +401,10 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
 };
 
 const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
+  if (phase3Enabled) {
+    requiredElement("initial-phase-mass").textContent =
+      `${diagnostics.initialPhaseMass.toFixed(2)} (${((diagnostics.initialPhaseMass / (phaseFieldGrid.width * phaseFieldGrid.height)) * 100).toFixed(3)}%)`;
+  }
   maximumSpeed.textContent =
     diagnostics.maximumSpeed === null
       ? "Unavailable"
@@ -438,6 +462,24 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     diagnostics.phaseAverageTemperature === null
       ? "Unavailable"
       : diagnostics.phaseAverageTemperature.toFixed(4);
+  if (phase3Enabled) {
+    requiredElement("interface-height").textContent =
+      diagnostics.maximumInterfaceHeight === null
+        ? "Unavailable"
+        : `${(diagnostics.maximumInterfaceHeight * 100).toFixed(2)}%`;
+    requiredElement("neck-width").textContent =
+      diagnostics.neckWidthFraction === null
+        ? "Unavailable"
+        : `${(diagnostics.neckWidthFraction * 100).toFixed(2)}%`;
+    requiredElement("separation").textContent =
+      diagnostics.separationRowY === null
+        ? "None"
+        : `${(diagnostics.separationRowY * 100).toFixed(2)}% from top`;
+    requiredElement("detached-mass").textContent =
+      diagnostics.detachedWaxMass === null
+        ? "Unavailable"
+        : diagnostics.detachedWaxMass.toFixed(2);
+  }
   const phaseBoundTolerance =
     phaseFieldScenario === "thermal-flow-advection" ||
     phaseFieldScenario === "liquid-motion" ||
@@ -811,9 +853,18 @@ const start = async (): Promise<void> => {
         callbacks,
         phaseFieldScenario,
         phaseFieldGrid,
-        initialPoolCenterX,
+        liquidMotionInitialization,
       );
       if (phase3Enabled) updatePhase3ThermalBoundary();
+      if (phase3Enabled && searchParameters.get("paused") === "1") {
+        phase3Paused = true;
+        phase2Solver.setPaused(true);
+        pauseSimulation.textContent = "Resume";
+        pauseSimulation.setAttribute("aria-pressed", "true");
+        stepSimulation.disabled = false;
+        status.textContent =
+          "Simulation paused at the initial state. Rendering and diagnostics remain active.";
+      }
       phase2Solver.start();
     } else if (phase1Enabled) {
       phase1Solver = await SinglePhaseThermalSolver.create(

@@ -59,6 +59,8 @@ let longestDownwardRun = 0;
 let currentDownwardRun = 0;
 let longestSecondRiseRun = 0;
 let currentSecondRiseRun = 0;
+let longestDetachedRun = 0;
+let currentDetachedRun = 0;
 for (let index = 1; index < samples.length; index += 1) {
   const change =
     samples[index].verticalShift - samples[index - 1].verticalShift;
@@ -74,6 +76,15 @@ for (let index = 1; index < samples.length; index += 1) {
     longestSecondRiseRun = Math.max(longestSecondRiseRun, currentSecondRiseRun);
   } else {
     currentSecondRiseRun = 0;
+  }
+  if (
+    Number.isFinite(samples[index].separationRowY) &&
+    samples[index].detachedWaxMass > 0
+  ) {
+    currentDetachedRun += 1;
+    longestDetachedRun = Math.max(longestDetachedRun, currentDetachedRun);
+  } else {
+    currentDetachedRun = 0;
   }
 }
 
@@ -100,6 +111,9 @@ const requiredKeys = [
   "maximumTemperature",
   "verticalShift",
   "phaseAverageTemperature",
+  "maximumInterfaceHeight",
+  "neckWidthFraction",
+  "detachedWaxMass",
 ];
 const checks = {
   complete: requiredKeys.every(finite),
@@ -133,6 +147,23 @@ const sustainedChecks = {
     longestSecondRiseRun >= 10,
 };
 
+const initialInterfaceHeight = samples[0].maximumInterfaceHeight;
+const bulgeIndex = samples.findIndex(
+  (sample) => sample.maximumInterfaceHeight >= initialInterfaceHeight + 0.01,
+);
+const neckIndex = samples.findIndex(
+  (sample) => sample.neckWidthFraction < 0.05,
+);
+const detachedIndex = samples.findIndex(
+  (sample) =>
+    Number.isFinite(sample.separationRowY) && sample.detachedWaxMass > 0,
+);
+const naturalDetachmentAccepted =
+  bulgeIndex >= 0 &&
+  neckIndex >= 0 &&
+  detachedIndex >= 0 &&
+  longestDetachedRun >= 3;
+
 const event = (index) =>
   index < 0
     ? null
@@ -140,6 +171,10 @@ const event = (index) =>
         elapsedMilliseconds: samples[index].elapsedMilliseconds,
         phaseAverageTemperature: samples[index].phaseAverageTemperature,
         verticalShift: samples[index].verticalShift,
+        maximumInterfaceHeight: samples[index].maximumInterfaceHeight,
+        neckWidthFraction: samples[index].neckWidthFraction,
+        separationRowY: samples[index].separationRowY,
+        detachedWaxMass: samples[index].detachedWaxMass,
       };
 const maximumTemperature = maximum("phaseAverageTemperature");
 const maximumTemperatureIndex = samples.findIndex(
@@ -150,6 +185,7 @@ const summary = {
   reportPath,
   firstReversalAccepted,
   sustainedCycleAccepted: Object.values(sustainedChecks).every(Boolean),
+  naturalDetachmentAccepted,
   checks,
   sustainedChecks,
   samples: samples.length,
@@ -161,8 +197,12 @@ const summary = {
   downwardIntervals,
   longestDownwardRun,
   longestSecondRiseRun,
+  longestDetachedRun,
   secondCycleRise,
   events: {
+    bulgeStarted: event(bulgeIndex),
+    neckFormed: event(neckIndex),
+    completeDetachment: event(detachedIndex),
     firstHeatingCrossover: event(firstHeatingIndex),
     maximumTemperature: event(maximumTemperatureIndex),
     firstCoolingCrossover: event(firstCoolingIndex),
@@ -189,6 +229,12 @@ const summary = {
     },
   },
   maximumSpeed: maximum("maximumSpeed"),
+  interface: {
+    initialHeight: initialInterfaceHeight,
+    maximumHeight: maximum("maximumInterfaceHeight"),
+    minimumNeckWidthFraction: minimum("neckWidthFraction"),
+    maximumDetachedWaxMass: maximum("detachedWaxMass"),
+  },
   worstAbsoluteMassDrift: Math.max(...values("phaseMassDrift").map(Math.abs)),
 };
 process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
