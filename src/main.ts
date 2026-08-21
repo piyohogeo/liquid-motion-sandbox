@@ -85,6 +85,7 @@ const waxThermalDiffusivity = requiredElement<HTMLInputElement>(
   "wax-thermal-diffusivity",
 );
 const buoyancyStrength = requiredElement<HTMLInputElement>("buoyancy-strength");
+const surfaceTension = requiredElement<HTMLInputElement>("surface-tension");
 const carrierRelaxationTime = requiredElement<HTMLInputElement>(
   "carrier-relaxation-time",
 );
@@ -767,6 +768,7 @@ const updatePhase3ThermalBoundary = (): void => {
   const thermalDiffusivityValue = Number(thermalDiffusivity.value);
   const waxThermalDiffusivityValue = Number(waxThermalDiffusivity.value);
   const buoyancyStrengthValue = Number(buoyancyStrength.value);
+  const surfaceTensionValue = Number(surfaceTension.value);
   const carrierRelaxationTimeValue = Number(carrierRelaxationTime.value);
   const waxRelaxationTimeValue = Number(waxRelaxationTime.value);
   requiredElement<HTMLOutputElement>("thermal-diffusivity-value").value =
@@ -775,6 +777,8 @@ const updatePhase3ThermalBoundary = (): void => {
     waxThermalDiffusivityValue.toFixed(3);
   requiredElement<HTMLOutputElement>("buoyancy-strength-value").value =
     buoyancyStrengthValue.toExponential(2);
+  requiredElement<HTMLOutputElement>("surface-tension-value").value =
+    surfaceTensionValue.toExponential(2);
   requiredElement<HTMLOutputElement>("carrier-relaxation-time-value").value =
     carrierRelaxationTimeValue.toFixed(2);
   requiredElement<HTMLOutputElement>("wax-relaxation-time-value").value =
@@ -783,6 +787,7 @@ const updatePhase3ThermalBoundary = (): void => {
     thermalDiffusivity: thermalDiffusivityValue,
     waxThermalDiffusivity: waxThermalDiffusivityValue,
     buoyancyStrength: buoyancyStrengthValue,
+    surfaceTension: surfaceTensionValue,
     carrierRelaxationTime: carrierRelaxationTimeValue,
     waxRelaxationTime: waxRelaxationTimeValue,
   });
@@ -798,6 +803,7 @@ for (const control of [
   thermalDiffusivity,
   waxThermalDiffusivity,
   buoyancyStrength,
+  surfaceTension,
   carrierRelaxationTime,
   waxRelaxationTime,
 ]) {

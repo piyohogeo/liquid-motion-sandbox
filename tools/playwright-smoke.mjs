@@ -352,6 +352,7 @@ try {
     await page.locator("#thermal-diffusivity").fill("0.04");
     await page.locator("#wax-thermal-diffusivity").fill("0.12");
     await page.locator("#buoyancy-strength").fill("0.0003");
+    await page.locator("#surface-tension").fill("0.001");
     await page.locator("#carrier-relaxation-time").fill("0.9");
     await page.locator("#wax-relaxation-time").fill("1.5");
     phase3ControlsTested = await page.evaluate(() => ({
@@ -373,6 +374,8 @@ try {
         "#wax-thermal-diffusivity-value",
       )?.textContent,
       buoyancyStrength: document.querySelector("#buoyancy-strength-value")
+        ?.textContent,
+      surfaceTension: document.querySelector("#surface-tension-value")
         ?.textContent,
       carrierRelaxationTime: document.querySelector(
         "#carrier-relaxation-time-value",
@@ -665,8 +668,9 @@ try {
         !phase3PointerToolsTested?.coolApplied)) ||
     (phase3Enabled &&
       testPhase3Controls &&
-      (phase3ControlsTested?.carrierRelaxationMinimum !== "0.01" ||
-        phase3ControlsTested?.waxRelaxationMinimum !== "0.01")) ||
+      (phase3ControlsTested?.surfaceTension !== "1.00e-3" ||
+        phase3ControlsTested?.carrierRelaxationMinimum !== "0.51" ||
+        phase3ControlsTested?.waxRelaxationMinimum !== "0.51")) ||
     (phase3Enabled && testReset && !resetState?.identical) ||
     layoutScrollTest === null ||
     layoutScrollTest.stageTop < -1 ||

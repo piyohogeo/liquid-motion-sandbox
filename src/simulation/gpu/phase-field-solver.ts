@@ -1076,15 +1076,16 @@ export class PhaseFieldSolver {
     view.setFloat32(20, this.cycleParameters.waxRelaxationTime, true);
     view.setFloat32(
       24,
-      this.scenario === "capillary-droplet" ||
-        this.scenario === "thermal-flow-advection" ||
-        this.scenario === "liquid-motion" ||
-        this.scenario === "coalescence" ||
-        this.scenario === "laplace-droplet" ||
-        this.scenario === "controlled-rise" ||
-        this.scenario === "controlled-fall"
-        ? 0.0005
-        : 0,
+      this.scenario === "liquid-motion"
+        ? this.cycleParameters.surfaceTension
+        : this.scenario === "capillary-droplet" ||
+            this.scenario === "thermal-flow-advection" ||
+            this.scenario === "coalescence" ||
+            this.scenario === "laplace-droplet" ||
+            this.scenario === "controlled-rise" ||
+            this.scenario === "controlled-fall"
+          ? 0.0005
+          : 0,
       true,
     );
     view.setFloat32(28, 1e-6, true);

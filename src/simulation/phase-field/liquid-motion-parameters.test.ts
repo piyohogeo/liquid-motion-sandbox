@@ -15,8 +15,9 @@ describe("liquid-motion cycle parameters", () => {
     expect(() =>
       validateLiquidMotionCycleParameters({
         ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
-        carrierRelaxationTime: 0.01,
-        waxRelaxationTime: 0.01,
+        surfaceTension: 0,
+        carrierRelaxationTime: 0.51,
+        waxRelaxationTime: 0.51,
       }),
     ).not.toThrow();
     expect(() =>
@@ -24,6 +25,7 @@ describe("liquid-motion cycle parameters", () => {
         thermalDiffusivity: 0.2,
         waxThermalDiffusivity: 0.2,
         buoyancyStrength: 0.001,
+        surfaceTension: 0.005,
         carrierRelaxationTime: 2,
         waxRelaxationTime: 2,
       }),
@@ -46,13 +48,19 @@ describe("liquid-motion cycle parameters", () => {
     expect(() =>
       validateLiquidMotionCycleParameters({
         ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
-        carrierRelaxationTime: 0.009,
+        carrierRelaxationTime: 0.509,
       }),
     ).toThrow("stability bounds");
     expect(() =>
       validateLiquidMotionCycleParameters({
         ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
-        waxRelaxationTime: 0.009,
+        waxRelaxationTime: 0.509,
+      }),
+    ).toThrow("stability bounds");
+    expect(() =>
+      validateLiquidMotionCycleParameters({
+        ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
+        surfaceTension: 0.0051,
       }),
     ).toThrow("stability bounds");
     expect(() =>
