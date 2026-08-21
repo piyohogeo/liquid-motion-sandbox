@@ -32,7 +32,7 @@ export const validateLiquidMotionCycleParameters = (
     parameters.buoyancyStrength > 0.005 ||
     !Number.isFinite(parameters.surfaceTension) ||
     parameters.surfaceTension < 0 ||
-    parameters.surfaceTension > 0.005 ||
+    parameters.surfaceTension > 0.02 ||
     !Number.isFinite(parameters.carrierRelaxationTime) ||
     parameters.carrierRelaxationTime < 0.51 ||
     parameters.carrierRelaxationTime > 2 ||

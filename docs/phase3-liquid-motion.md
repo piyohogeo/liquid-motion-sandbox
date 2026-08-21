@@ -172,6 +172,8 @@ uses normalized heater center `0.5`, width `0.45`, heater temperature `1.0`, top
 temperature `0.0`, and side temperature `0.05`. Bottom cells outside the heater
 use the side-cooling temperature. These values are explicit boundary settings;
 they do not model a bulb, glass conduction, or spectral radiation.
+The current Side cooling control and solver validation accept the normalized
+range `[0, 0.6]` without changing the `0.05` default.
 
 The temperature pass applies the boundary before advection and diffusion. It is
 followed by phase-dependent density/viscosity and force evaluation, D2Q9
@@ -376,7 +378,7 @@ The independent-control browser check set carrier `tau = 0.9` and wax
 four-pass Phase 3 workload.
 
 Surface tension is now an independent Phase 3 control with default `0.0005`
-and bounded lattice-unit range `[0, 0.005]`. It writes the capillary-force
+and bounded lattice-unit range `[0, 0.02]`. It writes the capillary-force
 coefficient in the material uniform without resetting live fields. Phase 2
 droplet, coalescence, Laplace-pressure, and controlled rise/fall validations
 retain their fixed `0.0005` reference value.

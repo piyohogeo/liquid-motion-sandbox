@@ -56,6 +56,18 @@ describe("liquid-motion thermal boundary", () => {
     expect(() =>
       validateLiquidMotionThermalBoundary({
         ...DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
+        sideTemperature: 0.6,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateLiquidMotionThermalBoundary({
+        ...DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
+        sideTemperature: 0.61,
+      }),
+    ).toThrow("bounded");
+    expect(() =>
+      validateLiquidMotionThermalBoundary({
+        ...DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
         heaterWidth: 1.1,
       }),
     ).toThrow("bounded");

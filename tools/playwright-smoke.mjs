@@ -376,6 +376,9 @@ try {
         ?.textContent,
       sideTemperature: document.querySelector("#side-temperature-value")
         ?.textContent,
+      sideTemperatureMaximum: document
+        .querySelector("#side-temperature")
+        ?.getAttribute("max"),
       coolingResponseTime: document.querySelector(
         "#cooling-response-time-value",
       )?.textContent,
@@ -391,6 +394,9 @@ try {
         ?.getAttribute("max"),
       surfaceTension: document.querySelector("#surface-tension-value")
         ?.textContent,
+      surfaceTensionMaximum: document
+        .querySelector("#surface-tension")
+        ?.getAttribute("max"),
       carrierRelaxationTime: document.querySelector(
         "#carrier-relaxation-time-value",
       )?.textContent,
@@ -774,6 +780,8 @@ try {
     (phase3Enabled &&
       testPhase3Controls &&
       (phase3ControlsTested?.surfaceTension !== "1.00e-3" ||
+        phase3ControlsTested?.sideTemperatureMaximum !== "0.6" ||
+        phase3ControlsTested?.surfaceTensionMaximum !== "0.02" ||
         phase3ControlsTested?.buoyancyMaximum !== "0.005" ||
         phase3ControlsTested?.carrierRelaxationMinimum !== "0.51" ||
         phase3ControlsTested?.waxRelaxationMinimum !== "0.51" ||

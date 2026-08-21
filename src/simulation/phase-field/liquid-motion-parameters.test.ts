@@ -25,7 +25,7 @@ describe("liquid-motion cycle parameters", () => {
         thermalDiffusivity: 0.2,
         waxThermalDiffusivity: 0.2,
         buoyancyStrength: 0.005,
-        surfaceTension: 0.005,
+        surfaceTension: 0.02,
         carrierRelaxationTime: 2,
         waxRelaxationTime: 2,
       }),
@@ -66,7 +66,7 @@ describe("liquid-motion cycle parameters", () => {
     expect(() =>
       validateLiquidMotionCycleParameters({
         ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
-        surfaceTension: 0.0051,
+        surfaceTension: 0.0201,
       }),
     ).toThrow("stability bounds");
     expect(() =>

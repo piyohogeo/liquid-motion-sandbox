@@ -96,6 +96,8 @@ export const validateLiquidMotionThermalBoundary = (
     boundary.heaterResponseTime > 600 ||
     !Number.isFinite(boundary.topTemperature) ||
     !Number.isFinite(boundary.sideTemperature) ||
+    boundary.sideTemperature < 0 ||
+    boundary.sideTemperature > 0.6 ||
     !Number.isFinite(boundary.coolingResponseTime) ||
     boundary.coolingResponseTime < 0 ||
     boundary.coolingResponseTime > 600
