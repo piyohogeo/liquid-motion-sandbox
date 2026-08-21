@@ -232,8 +232,12 @@ try {
     cycleThermalDiffusivity !== undefined &&
     cycleBuoyancyStrength !== undefined
   ) {
-    await page.locator("#thermal-diffusivity").fill(cycleThermalDiffusivity);
-    await page.locator("#buoyancy-strength").fill(cycleBuoyancyStrength);
+    await page
+      .locator("#thermal-diffusivity")
+      .fill(String(Number(cycleThermalDiffusivity)));
+    await page
+      .locator("#buoyancy-strength")
+      .fill(String(Number(cycleBuoyancyStrength)));
     phase3CycleCandidate = {
       thermalDiffusivity: Number(cycleThermalDiffusivity),
       buoyancyStrength: Number(cycleBuoyancyStrength),
@@ -241,10 +245,14 @@ try {
         cycleHeaterWidth === undefined ? null : Number(cycleHeaterWidth),
     };
     if (cycleHeaterWidth !== undefined) {
-      await page.locator("#heater-width").fill(cycleHeaterWidth);
+      await page
+        .locator("#heater-width")
+        .fill(String(Number(cycleHeaterWidth)));
     }
     if (cycleWaxRelaxationTime !== undefined) {
-      await page.locator("#wax-relaxation-time").fill(cycleWaxRelaxationTime);
+      await page
+        .locator("#wax-relaxation-time")
+        .fill(String(Number(cycleWaxRelaxationTime)));
     }
     phase3CycleCandidate.waxRelaxationTime =
       cycleWaxRelaxationTime === undefined
