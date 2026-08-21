@@ -101,6 +101,24 @@ natural-detachment result, not a Phase 3 completion claim. Longer runs and
 small-parameter exploration must start from this baseline; hidden assistance
 or a pre-shaped blob must not be used to manufacture success.
 
+The Low baseline was then extended to 60 seconds / 3,635 steps. Wax temperature
+crossed upward through the density crossover after 28.2 seconds and ended at
+`0.6190`, but maximum interface height remained `0.0791`, neck width remained
+`1.0`, and detached mass remained zero. Maximum speed was `6.516e-3` and worst
+absolute phase-mass drift was `1.002e-6`; display and step rate stayed at 59.9
+or more. Heating the layer above crossover was therefore insufficient to break
+the horizontally broad forcing symmetry on this timescale.
+
+The first one-parameter exploration reduced only heater width from `0.80` to
+`0.25` for another 60-second Low run. It also produced no bulge, neck, or
+detachment, while the phase-average temperature instead fell from `0.5221` at
+the first one-second sample to `0.3849`. With the existing fixed-temperature
+bottom treatment, the enlarged non-heater bottom span cools the thin wax layer
+faster than the narrow segment heats it. This candidate is rejected. The next
+exploration should change only a small number of boundary heat-transfer or
+heater-contact parameters so localized heating can exceed the density
+crossover without reinstating a wide, nearly uniform heater.
+
 ## Independent density-temperature curves
 
 The first Phase 3 checkpoint replaces the shared thermal-expansion factor with
