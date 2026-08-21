@@ -106,6 +106,16 @@ console, or WebGPU validation errors. Playwright also verified scenario switchin
 and reset. Float-atomic reduction order limits the displayed mass diagnostic;
 the solver field itself is not clamped to make the check pass.
 
+An extended wall-focused run later exposed a separate f32 accumulation issue:
+the stationary wall-intersecting droplet drifted by `-9.863e-5` after 18,021
+steps even though opposing face fluxes were shared and the reconstructed
+velocity remained exactly zero. Each phase cell now retains a GPU-resident
+Kahan compensation residual for the repeated `phi += -dt div(F)` update. This
+does not clamp `phi`, change the flux, or perform CPU correction. Repeating the
+same five-minute case reached 18,017 steps with drift `-5.640e-7`, a roughly
+175-fold reduction, while retaining zero non-finite cells and 60 steps/s. The
+extra buffer costs one f32 per cell (0.5 MiB at Low, 2 MiB at Normal).
+
 ## One-way thermal-flow coupling
 
 The Phase 2 runtime now executes four dispatches per fixed simulation step:

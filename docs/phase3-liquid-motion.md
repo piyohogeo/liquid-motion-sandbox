@@ -287,6 +287,14 @@ grew to `4.700e-4`. Candidate H is rejected: it returns quickly but overcools
 and exposes unacceptable phase-wall conservation error. A farther-inboard
 candidate must be evaluated separately from a focused wall-flux correction.
 
+The focused correction isolated the wall drift from the thermal cycle. A
+stationary, wall-intersecting no-flux droplet reproduced `-9.863e-5` drift in
+five minutes with exactly zero velocity. Per-cell compensated f32 phase updates
+reduced the same case to `-5.640e-7` without changing the Allen-Cahn flux or
+clamping the field. Side-layout candidates must be rerun with this correction;
+their earlier temperature and trajectory observations remain useful, but their
+mass-drift rejection is no longer representative of the corrected update.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating

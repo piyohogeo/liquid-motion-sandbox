@@ -158,6 +158,7 @@ struct PhaseUniforms {
 @group(0) @binding(1) var<storage, read_write> destination: array<f32>;
 @group(0) @binding(2) var<uniform> params: PhaseUniforms;
 @group(0) @binding(3) var<storage, read> distributions: array<f32>;
+@group(0) @binding(4) var<storage, read_write> compensation: array<f32>;
 
 fn resolve(position: vec2<i32>) -> vec2<u32> {
   let dimensions = vec2<i32>(params.grid);
@@ -237,7 +238,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let south = regularizationFlux(cell, cell + vec2<i32>(0, 1), 1u);
   let north = regularizationFlux(cell - vec2<i32>(0, 1), cell, 1u);
   let divergence = east - west + south - north;
-  destination[indexAt(cell)] = phaseAt(cell) - params.timestep * divergence;
+  let index = indexAt(cell);
+  let increment = -params.timestep * divergence;
+  let correctedIncrement = increment - compensation[index];
+  let updated = phaseAt(cell) + correctedIncrement;
+  compensation[index] = (updated - phaseAt(cell)) - correctedIncrement;
+  destination[index] = updated;
 }
 `;
 

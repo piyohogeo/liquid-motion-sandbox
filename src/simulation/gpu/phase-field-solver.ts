@@ -79,6 +79,7 @@ export class PhaseFieldSolver {
   private readonly temperatureInteractionPipeline: GPUComputePipeline;
   private readonly renderPipeline: GPURenderPipeline;
   private readonly phaseBuffers: [GPUBuffer, GPUBuffer];
+  private readonly phaseCompensationBuffer: GPUBuffer;
   private readonly temperatureBuffers: [GPUBuffer, GPUBuffer];
   private readonly distributionBuffers: [GPUBuffer, GPUBuffer];
   private readonly phaseUniformBuffer: GPUBuffer;
@@ -155,6 +156,7 @@ export class PhaseFieldSolver {
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
     this.phaseBuffers = [createField("Phase A"), createField("Phase B")];
+    this.phaseCompensationBuffer = createField("Phase update compensation");
     this.temperatureBuffers = [
       createField("Phase 2 temperature A"),
       createField("Phase 2 temperature B"),
@@ -275,6 +277,7 @@ export class PhaseFieldSolver {
           },
           { binding: 2, resource: { buffer: this.phaseUniformBuffer } },
           { binding: 3, resource: { buffer: this.distributionBuffers[0] } },
+          { binding: 4, resource: { buffer: this.phaseCompensationBuffer } },
         ],
       });
     const diagnosticGroup = (
@@ -574,6 +577,11 @@ export class PhaseFieldSolver {
     this.initialPhaseCenterY = phaseMomentY / this.initialPhaseMass;
     for (const buffer of this.phaseBuffers)
       this.device.queue.writeBuffer(buffer, 0, phase);
+    this.device.queue.writeBuffer(
+      this.phaseCompensationBuffer,
+      0,
+      new Float32Array(phase.length),
+    );
 
     const controlledVelocityX =
       this.scenario === "controlled-advection" ? 0.08 : 0;
@@ -651,6 +659,7 @@ export class PhaseFieldSolver {
       timestampQueries: this.timestampQuerySet !== null,
       fieldMemoryBytes:
         phase.byteLength * 2 +
+        phase.byteLength +
         temperature.byteLength * 2 +
         distributions.byteLength * 2,
     });
@@ -1069,6 +1078,7 @@ export class PhaseFieldSolver {
     this.stop();
     for (const buffer of [
       ...this.phaseBuffers,
+      this.phaseCompensationBuffer,
       ...this.temperatureBuffers,
       ...this.distributionBuffers,
       this.phaseUniformBuffer,
