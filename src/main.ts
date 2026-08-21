@@ -88,9 +88,17 @@ const phase3Enabled = requestedSolver === "phase3";
 const phase2Enabled = requestedSolver === "phase2" || phase3Enabled;
 const sideLayoutEnabled =
   phase3Enabled &&
-  (requestedLayout === "side" || requestedLayout === "side-near");
+  (requestedLayout === "side" ||
+    requestedLayout === "side-near" ||
+    requestedLayout === "side-far");
 const initialPoolCenterX =
-  requestedLayout === "side-near" ? 0.3125 : sideLayoutEnabled ? 0.375 : 0.5;
+  requestedLayout === "side-near"
+    ? 0.3125
+    : requestedLayout === "side-far"
+      ? 0.40625
+      : sideLayoutEnabled
+        ? 0.375
+        : 0.5;
 const phaseFieldGrid =
   requestedQuality === "normal"
     ? { width: PHASE_FIELD_NORMAL_WIDTH, height: PHASE_FIELD_NORMAL_HEIGHT }
