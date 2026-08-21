@@ -26,19 +26,24 @@ phi(y) = 0.5 * (1 + tanh(2 * (y - yc) / w))
 
 The baseline parameters are:
 
-- wax layer height `h = 0.08` of the domain;
+- wax layer height `h = 0.16` of the domain;
 - uniform initial temperature `T = 0.55`;
-- interface center `yc = 0.92` from the top;
+- interface center `yc = 0.84` from the top;
 - normalized diffuse width `w = 6 / 512 = 0.01171875`;
-- Low initial phase mass `10485.76` over `256 x 512` cells; and
-- Normal initial phase mass `41943.04` over `512 x 1024` cells.
+- Low initial phase mass `20971.52` over `256 x 512` cells; and
+- Normal initial phase mass `83886.08` over `512 x 1024` cells.
 
-The normalized phase-mass fraction is `8.000%` in both tiers to the displayed
+The normalized phase-mass fraction is `16.000%` in both tiers to the displayed
 precision. The diffuse width is 6 Low cells and 12 Normal cells, and the same
 grid-dependent width is supplied to the conservative Allen–Cahn pass. URL
 parameters `waxLayerHeight`, `initialTemperature`, and `interfaceWidth` are
 decoded atomically and checked for finite bounded values before requesting a
 GPU adapter or allocating fields.
+
+A paused Low-tier browser check measured `20971.52 (16.000%)`, zero non-finite
+cells, and a horizontal interface at `15.92%` of domain height. The captured
+initial frame visibly shows a flat, full-width wax layer touching the bottom
+with carrier liquid above it.
 
 There is no x-dependent term, phase noise, random perturbation, embedded
 droplet, protrusion, neck, gap, or shape clamp. All phase boundaries retain the
@@ -83,7 +88,8 @@ temperature and centroid trajectory, phase-mass drift, phase extrema, maximum
 lattice speed, non-finite count, FPS, steps/s, GPU timing, grid, passes, and
 field memory.
 
-The first parameter-preserving baseline kept the former default thermal,
+The first parameter-preserving baseline below used the historical `h = 0.08`
+layer and kept the former default thermal,
 density, buoyancy, capillary, and relaxation values while changing only the
 initial geometry and normalized interface width. On the NVIDIA Ampere adapter:
 
@@ -250,8 +256,8 @@ than a Phase 3 acceptance result.
 ## Thermal-timescale exploration
 
 Thermal diffusivity and buoyancy strength are now bounded numerical/physical
-controls backed by solver-side validation. The initial UI ranges are
-`[0.005, 0.2]` for lattice thermal diffusivity and `[0, 0.001]` for buoyancy
+controls backed by solver-side validation. The current UI ranges are
+`[0.005, 0.2]` for lattice thermal diffusivity and `[0, 0.005]` for buoyancy
 strength. Updating either writes the flow uniform without resetting the live
 fields.
 
@@ -663,9 +669,9 @@ as a domain-height fraction, as documented above.
 ## Fixed-step time scale
 
 Phase 3 exposes a Numerical/Sandbox Time scale with choices `0.25x`, `0.5x`,
-`1x`, `2x`, `4x`, and `8x`; `1x` is the default. It is an execution-rate
-parameter suitable for a future numerical recipe section, but no standalone
-storage format is introduced before the recipe codec exists.
+`1x`, `2x`, `4x`, `8x`, `16x`, `32x`, and `64x`; `1x` is the default. It is an
+execution-rate parameter suitable for a future numerical recipe section, but
+no standalone storage format is introduced before the recipe codec exists.
 
 The lattice solver timestep remains exactly `1 / 60` for every choice. WGSL
 uniforms, pass order, thermal diffusivity, buoyancy, relaxation times, surface
@@ -675,14 +681,14 @@ tension, and Allen–Cahn parameters are unchanged. The clock computes:
 scaledElapsed = min(max(wallElapsed, 0), 0.1 seconds) * timeScale
 accumulator += scaledElapsed
 availableSteps = floor(accumulator / (1 / 60 second))
-stepCount = min(availableSteps, 16)
+stepCount = min(availableSteps, 128)
 ```
 
 All selected steps are encoded into the existing compute pass and submitted in
-the same command buffer when practical. If the 16-step cap is reached, backlog
+the same command buffer when practical. If the 128-step cap is reached, backlog
 is reduced to at most one fixed step so a suspended tab cannot accumulate
-unbounded catch-up work. `8x` normally needs about 8 steps per 60 Hz frame or
-16 per 30 Hz frame.
+unbounded catch-up work. `64x` normally needs about 64 steps per 60 Hz frame or
+128 per 30 Hz frame. This scheduling ceiling does not guarantee GPU throughput.
 
 Changing time scale resets the wall-clock accumulator without resetting phase,
 temperature, momentum, or simulation-step count. Pause returns zero automatic
@@ -725,6 +731,18 @@ validation errors.
 | Normal | 2x | 59.9 | 119.9 | 120 | 0.82 | 1220.7 |
 | Normal | 4x | 59.9 | 241.7 | 240 | 0.70 | 1419.4 |
 | Normal | 8x | 59.9 | 481.5 | 480 | 0.39 | 2543.1 |
+
+After raising the selectable ceiling, five-to-six-second 64x runs used the new
+16% default layer and requested 3,840 physical steps/s. Low delivered about
+2,302 steps/s at 18.0 display FPS and 0.43 ms/step; Normal delivered about 677
+steps/s at 5.3 display FPS and 1.44 ms/step. Both correctly displayed the
+sustained-rate warning rather than changing the fixed timestep or recipe.
+Their final compact diagnostics reported zero non-finite cells. Low ended with
+maximum speed `9.575e-3`, phase range `[0, 1.000128]`, and relative mass drift
+`-2.077e-7`; Normal ended with maximum speed `1.588e-2`, phase range
+`[0, 1.000338]`, and relative mass drift `-2.445e-6`. Thus 64x is available as
+an explicit request but is not sustainable on this development adapter at
+either tier.
 
 Timestamp-derived per-step values vary with dispatch batch size, GPU clock
 state, and short sampling duration, but remain far above every requested rate;

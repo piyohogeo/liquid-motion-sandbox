@@ -29,7 +29,7 @@ export const validateLiquidMotionCycleParameters = (
     parameters.waxThermalDiffusivity > 0.2 ||
     !Number.isFinite(parameters.buoyancyStrength) ||
     parameters.buoyancyStrength < 0 ||
-    parameters.buoyancyStrength > 0.001 ||
+    parameters.buoyancyStrength > 0.005 ||
     !Number.isFinite(parameters.surfaceTension) ||
     parameters.surfaceTension < 0 ||
     parameters.surfaceTension > 0.005 ||

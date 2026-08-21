@@ -177,7 +177,7 @@ droplet, protrusion, neck, gap, geometric noise, or random phase perturbation.
 Any retained blob setup must have an explicit diagnostic case name and must
 never be an implicit fallback for Phase 3.
 
-The initial candidate is `h = 0.08`, `T = 0.55`, and
+The default is `h = 0.16`, `T = 0.55`, and
 `w = 6 / 512 = 0.01171875`. Because `h` and `w` are domain fractions, Low uses
 a 6-cell interface and Normal uses a 12-cell interface while preserving the
 same normalized geometry. These values, including finite and bounded checks,
@@ -383,12 +383,15 @@ Phase 3 time scale is a Numerical/Sandbox execution control, defaulting to
 `1x`, that changes the wall-clock rate of fixed solver steps without changing
 the solver timestep or any recipe physics. The clock applies
 `boundedElapsed * timeScale` to its accumulator, derives available fixed steps,
-and caps work per presentation frame. Initial choices are `0.25x`, `0.5x`,
-`1x`, `2x`, `4x`, and `8x`.
+and caps work per presentation frame. Choices are `0.25x`, `0.5x`, `1x`,
+`2x`, `4x`, `8x`, `16x`, `32x`, and `64x`.
 
-Phase 3 uses `maxStepsPerFrame = 16` and `maxFrameDeltaSeconds = 0.1`; other
+Phase 3 uses `maxStepsPerFrame = 128` and `maxFrameDeltaSeconds = 0.1`; other
 phases retain their existing catch-up policy. Reaching the cap discards an
 unbounded backlog rather than accumulating unlimited work after suspension.
+The cap permits the 64x scheduler request at 60 FPS (about 64 steps/frame) and
+30 FPS (about 128 steps/frame), but it does not promise that the GPU can sustain
+the resulting 3,840 physical steps/s.
 Changing time scale, pausing, or resuming resets accumulated wall time. Pause
 runs no automatic steps, while single-step always advances exactly one fixed
 solver step regardless of time scale. Rendering and diagnostics continue while

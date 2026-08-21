@@ -5,7 +5,7 @@ export interface FixedStepClockOptions {
 }
 
 export const MIN_TIME_SCALE = 0.25;
-export const MAX_TIME_SCALE = 8;
+export const MAX_TIME_SCALE = 64;
 
 export class FixedStepClock {
   private previousTimeMilliseconds = 0;

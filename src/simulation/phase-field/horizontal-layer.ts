@@ -13,7 +13,7 @@ export interface HorizontalWaxLayerInitialization {
 }
 
 export const DEFAULT_HORIZONTAL_WAX_LAYER: HorizontalWaxLayerParameters = {
-  waxLayerHeightFraction: 0.08,
+  waxLayerHeightFraction: 0.16,
   initialTemperature: 0.55,
   diffuseInterfaceWidthFraction: 6 / 512,
 };

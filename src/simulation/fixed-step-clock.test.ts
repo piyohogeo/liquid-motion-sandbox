@@ -31,10 +31,10 @@ describe("FixedStepClock", () => {
     expect(clock.advance(1_034)).toBe(1);
   });
 
-  it.each([0.5, 2, 4, 8])(
+  it.each([0.5, 2, 4, 8, 16, 32, 64])(
     "advances the requested fixed-step physical time at %sx",
     (timeScale) => {
-      const clock = createClock();
+      const clock = createClock(128);
       clock.reset(0);
       clock.setTimeScale(timeScale, 0);
       expect(
@@ -42,6 +42,26 @@ describe("FixedStepClock", () => {
       ).toBeLessThanOrEqual(1);
     },
   );
+
+  it.each([30, 60, 120, 144])(
+    "schedules 64x at %s display FPS with a 128-step Phase 3 cap",
+    (framesPerSecond) => {
+      const clock = createClock(128);
+      clock.reset(0);
+      clock.setTimeScale(64, 0);
+      expect(
+        Math.abs(runFrames(clock, framesPerSecond, 1) - 60 * 64),
+      ).toBeLessThanOrEqual(1);
+    },
+  );
+
+  it("caps 64x catch-up at 128 steps after suspension", () => {
+    const clock = createClock(128);
+    clock.reset(0);
+    clock.setTimeScale(64, 0);
+    expect(clock.advance(60_000)).toBe(128);
+    expect(clock.remainderSeconds).toBeLessThanOrEqual(1 / 60);
+  });
 
   it.each([30, 60, 120, 144])(
     "reaches equivalent physical time at %s display FPS",
@@ -134,7 +154,7 @@ describe("FixedStepClock", () => {
     expect(clock.singleStep()).toBe(0);
   });
 
-  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, 8.01])(
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, 64.01])(
     "rejects invalid time scale %s",
     (timeScale) => {
       const clock = createClock();

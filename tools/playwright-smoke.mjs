@@ -385,6 +385,9 @@ try {
       )?.textContent,
       buoyancyStrength: document.querySelector("#buoyancy-strength-value")
         ?.textContent,
+      buoyancyMaximum: document
+        .querySelector("#buoyancy-strength")
+        ?.getAttribute("max"),
       surfaceTension: document.querySelector("#surface-tension-value")
         ?.textContent,
       carrierRelaxationTime: document.querySelector(
@@ -398,6 +401,12 @@ try {
       waxRelaxationMinimum: document
         .querySelector("#wax-relaxation-time")
         ?.getAttribute("min"),
+      timeScaleMaximum: Math.max(
+        ...Array.from(
+          document.querySelectorAll("#time-scale option"),
+          (option) => Number(option.value),
+        ),
+      ),
     }));
     const readValidationStep = async () => {
       const validation = await page.locator("#validation-result").textContent();
@@ -715,8 +724,10 @@ try {
     (phase3Enabled &&
       testPhase3Controls &&
       (phase3ControlsTested?.surfaceTension !== "1.00e-3" ||
+        phase3ControlsTested?.buoyancyMaximum !== "0.005" ||
         phase3ControlsTested?.carrierRelaxationMinimum !== "0.51" ||
-        phase3ControlsTested?.waxRelaxationMinimum !== "0.51")) ||
+        phase3ControlsTested?.waxRelaxationMinimum !== "0.51" ||
+        phase3ControlsTested?.timeScaleMaximum !== 64)) ||
     (phase3Enabled &&
       testReset &&
       (!resetState?.identical || !resetState?.timeScaleRestored)) ||
