@@ -16,7 +16,6 @@
         <canvas id="simulation-canvas"></canvas>
         <div class="stage-copy">
           <p id="stage-label" class="eyebrow">WebGPU feasibility probe</p>
-          <h1>Liquid Motion Sandbox</h1>
           <p id="status" class="status" role="status">Requesting a GPU…</p>
         </div>
         <div id="unsupported" class="unsupported" hidden>
@@ -254,6 +253,18 @@
               value="0.0003"
             />
             <output id="buoyancy-strength-value">3.00e-4</output>
+          </label>
+          <label>
+            Carrier relaxation time (τ)
+            <input
+              id="carrier-relaxation-time"
+              type="range"
+              min="0.55"
+              max="2"
+              step="0.05"
+              value="0.8"
+            />
+            <output id="carrier-relaxation-time-value">0.80</output>
           </label>
           <label>
             Wax relaxation time (τ)

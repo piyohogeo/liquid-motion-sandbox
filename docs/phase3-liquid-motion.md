@@ -345,7 +345,13 @@ second heating crossover occurred. Candidate E is rejected; further tuning
 should reduce momentum persistence and travel amplitude rather than increasing
 bulk thermal diffusion.
 
-## Wax momentum-timescale control
+## Carrier and wax momentum-timescale controls
+
+Carrier D2Q9 relaxation time is an independent Phase 3 numerical control with
+default `tau = 0.8`, corresponding to lattice kinematic viscosity `0.10`. It has
+the same validated `(0.5, 2.0]` range as the wax control and writes the carrier
+endpoint of the phase-interpolated collision uniform without resetting the live
+fields. It is not mislabeled as a calibrated carrier material viscosity.
 
 Phase 3 now exposes the wax-side D2Q9 relaxation time `tau` as a bounded
 numerical control, rather than labeling it as a directly predictive material
@@ -358,6 +364,21 @@ Playwright set `tau = 1.5`, verified the displayed value, and exercised the
 same pause/single-step and direct heat/cool controls with zero non-finite,
 console, page, request, or WebGPU errors. Candidate comparison will determine
 whether added damping reduces travel enough to complete the thermal cycle.
+
+The independent-control browser check set carrier `tau = 0.9` and wax
+`tau = 1.5`, verified both displayed values, and retained a finite, passing
+four-pass Phase 3 workload.
+
+## Fixed simulation viewport and scrolling controls
+
+On desktop, the application shell and left simulation stage are fixed to the
+browser viewport height. Document scrolling is disabled; only the right control
+panel has vertical overflow. A 1440 x 1000 Playwright check measured the stage
+from y `0` to `1000`, body client and scroll height both `1000`, and a right
+panel client height of `1000` with scroll height `3320`. Scrolling the panel to
+500 pixels left the stage rectangle unchanged. On narrow screens the fixed
+viewport is divided into a 45% stage row and 55% independently scrolling panel
+row so the simulation remains visible.
 
 The five-minute comparison showed that damping works mechanically but also
 changes the thermal trajectory. Candidate F at `tau = 1.5` reduced the

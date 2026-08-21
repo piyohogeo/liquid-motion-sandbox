@@ -352,6 +352,7 @@ try {
     await page.locator("#thermal-diffusivity").fill("0.04");
     await page.locator("#wax-thermal-diffusivity").fill("0.12");
     await page.locator("#buoyancy-strength").fill("0.0003");
+    await page.locator("#carrier-relaxation-time").fill("0.9");
     await page.locator("#wax-relaxation-time").fill("1.5");
     phase3ControlsTested = await page.evaluate(() => ({
       heaterPosition: document.querySelector("#heater-position-value")
@@ -373,6 +374,9 @@ try {
       )?.textContent,
       buoyancyStrength: document.querySelector("#buoyancy-strength-value")
         ?.textContent,
+      carrierRelaxationTime: document.querySelector(
+        "#carrier-relaxation-time-value",
+      )?.textContent,
       waxRelaxationTime: document.querySelector("#wax-relaxation-time-value")
         ?.textContent,
     }));
@@ -462,6 +466,32 @@ try {
     }
   }
   await page.screenshot({ path: screenshotPath, fullPage: true });
+
+  const layoutScrollTest = await page.evaluate(() => {
+    const stage = document.querySelector("#stage");
+    const panel = document.querySelector(".panel");
+    if (!(stage instanceof HTMLElement) || !(panel instanceof HTMLElement)) {
+      return null;
+    }
+    const before = stage.getBoundingClientRect();
+    panel.scrollTop = Math.min(500, panel.scrollHeight - panel.clientHeight);
+    const after = stage.getBoundingClientRect();
+    return {
+      viewportHeight: window.innerHeight,
+      bodyClientHeight: document.body.clientHeight,
+      bodyScrollHeight: document.body.scrollHeight,
+      stageTop: before.top,
+      stageBottom: before.bottom,
+      stageHeight: before.height,
+      panelClientHeight: panel.clientHeight,
+      panelScrollHeight: panel.scrollHeight,
+      panelScrollTop: panel.scrollTop,
+      stageStayedFixed:
+        before.top === after.top &&
+        before.bottom === after.bottom &&
+        before.height === after.height,
+    };
+  });
 
   if (phase1Enabled) {
     await page.locator("#view-mode").selectOption("velocity");
@@ -584,6 +614,7 @@ try {
     phase3PauseStepTested,
     phase3PointerToolsTested,
     phase3CycleCandidate,
+    layoutScrollTest,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 
@@ -617,6 +648,13 @@ try {
       (!phase3PointerToolsTested?.heatApplied ||
         !phase3PointerToolsTested?.coolApplied)) ||
     (phase3Enabled && testReset && !resetState?.identical) ||
+    layoutScrollTest === null ||
+    layoutScrollTest.stageTop < -1 ||
+    layoutScrollTest.stageBottom > layoutScrollTest.viewportHeight + 1 ||
+    layoutScrollTest.bodyScrollHeight > layoutScrollTest.bodyClientHeight ||
+    layoutScrollTest.panelScrollHeight <= layoutScrollTest.panelClientHeight ||
+    layoutScrollTest.panelScrollTop <= 0 ||
+    !layoutScrollTest.stageStayedFixed ||
     ((uniformRestEnabled ||
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&

@@ -1013,7 +1013,7 @@ export class PhaseFieldSolver {
         : 0.02,
       true,
     );
-    view.setFloat32(16, 0.8, true);
+    view.setFloat32(16, this.cycleParameters.carrierRelaxationTime, true);
     view.setFloat32(20, 0.5, true);
     view.setFloat32(24, 0.18, true);
     view.setFloat32(
