@@ -51,6 +51,11 @@ const dispatchesPerSecond = requiredElement<HTMLElement>(
 );
 const gpuStepTime = requiredElement<HTMLElement>("gpu-step-time");
 const gpuCapacity = requiredElement<HTMLElement>("gpu-capacity");
+const timeScaleMetric = requiredElement<HTMLElement>("time-scale-metric");
+const targetSteps = requiredElement<HTMLElement>("target-steps");
+const requestedSpeedStatus = requiredElement<HTMLElement>(
+  "requested-speed-status",
+);
 const maximumSpeed = requiredElement<HTMLElement>("maximum-speed");
 const nonFiniteCount = requiredElement<HTMLElement>("non-finite-count");
 const temperatureRange = requiredElement<HTMLElement>("temperature-range");
@@ -67,6 +72,7 @@ const scenarioControl = requiredElement<HTMLElement>("scenario-control");
 const scenarioSelect = requiredElement<HTMLSelectElement>("scenario-select");
 const resetSimulation = requiredElement<HTMLButtonElement>("reset-simulation");
 const phase3Controls = requiredElement<HTMLElement>("phase3-controls");
+const timeScale = requiredElement<HTMLSelectElement>("time-scale");
 const heaterPosition = requiredElement<HTMLInputElement>("heater-position");
 const heaterWidth = requiredElement<HTMLInputElement>("heater-width");
 const heaterTemperature =
@@ -247,6 +253,9 @@ if (phase2Enabled) {
     "Phase mass drift";
   requiredElement("total-momentum-row").hidden = false;
   requiredElement("phase-temperature-row").hidden = !phase3Enabled;
+  requiredElement("time-scale-metric-row").hidden = !phase3Enabled;
+  requiredElement("target-steps-row").hidden = !phase3Enabled;
+  requiredElement("requested-speed-row").hidden = !phase3Enabled;
   requiredElement("interface-height-row").hidden = !phase3Enabled;
   requiredElement("neck-width-row").hidden = !phase3Enabled;
   requiredElement("separation-row").hidden = !phase3Enabled;
@@ -402,6 +411,21 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
     metrics.gpuCapacityStepsPerSecond === null
       ? "Unavailable"
       : `${metrics.gpuCapacityStepsPerSecond.toFixed(1)} steps/s`;
+  if (phase3Enabled) {
+    const reportedTimeScale = metrics.timeScale ?? Number(timeScale.value);
+    timeScaleMetric.textContent = `${reportedTimeScale}×`;
+    targetSteps.textContent = `${(metrics.targetPhysicalStepsPerSecond ?? reportedTimeScale * 60).toFixed(1)} / s`;
+    requestedSpeedStatus.textContent =
+      metrics.requestedSpeedSustained === null
+        ? phase3Paused
+          ? "Paused"
+          : "Measuring"
+        : metrics.requestedSpeedSustained === false
+          ? "Requested simulation speed cannot be sustained. Physical timestep and parameters remain unchanged."
+          : "On target";
+    requestedSpeedStatus.dataset.state =
+      metrics.requestedSpeedSustained === false ? "error" : "healthy";
+  }
   if (!phase1Enabled && !phase2Enabled) {
     downloadReport.disabled = false;
     reportStatus.textContent = `${benchmarkRecorder.sampleCount} measurement samples retained.`;
@@ -733,6 +757,15 @@ scenarioSelect.addEventListener("change", () => {
   location.search = parameters.toString();
 });
 resetSimulation.addEventListener("click", () => location.reload());
+
+timeScale.addEventListener("change", () => {
+  const value = Number(timeScale.value);
+  phase2Solver?.setTimeScale(value);
+  timeScaleMetric.textContent = `${value}×`;
+  targetSteps.textContent = `${(value * 60).toFixed(1)} / s`;
+  requestedSpeedStatus.textContent = "Measuring";
+  requestedSpeedStatus.dataset.state = "";
+});
 
 const updatePhase3ThermalBoundary = (): void => {
   const heaterCenterX = Number(heaterPosition.value);

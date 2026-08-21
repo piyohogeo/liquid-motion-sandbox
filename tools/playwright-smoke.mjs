@@ -51,6 +51,7 @@ const cycleCoolingResponseTime =
   process.env.LIQUID_MOTION_CYCLE_COOLING_RESPONSE_TIME;
 const cycleWaxRelaxationTime =
   process.env.LIQUID_MOTION_CYCLE_WAX_RELAXATION_TIME;
+const requestedTimeScale = process.env.LIQUID_MOTION_TIME_SCALE;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -153,6 +154,11 @@ const normalizeSample = (elapsedMilliseconds, raw) => {
     phaseAverageTemperature: phase3Enabled
       ? numericPrefix(raw.phaseTemperature)
       : null,
+    timeScale: phase3Enabled ? numericPrefix(raw.timeScale) : null,
+    targetPhysicalStepsPerSecond: phase3Enabled
+      ? numericPrefix(raw.targetSteps)
+      : null,
+    requestedSpeed: phase3Enabled ? raw.requestedSpeed : null,
     maximumInterfaceHeight: phase3Enabled
       ? numericPercent(raw.interfaceHeight)
       : null,
@@ -233,6 +239,7 @@ try {
     });
   let resetState = null;
   if ((phase1Enabled || phase2Enabled) && testReset) {
+    if (phase3Enabled) await page.locator("#time-scale").selectOption("2");
     const before = phase3Enabled ? await captureResetState() : null;
     await Promise.all([
       page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
@@ -252,6 +259,8 @@ try {
         before,
         after,
         identical: JSON.stringify(before) === JSON.stringify(after),
+        timeScaleRestored:
+          (await page.locator("#time-scale").inputValue()) === "1",
       };
     }
   }
@@ -273,6 +282,7 @@ try {
   let phase3PauseStepTested = null;
   let phase3PointerToolsTested = null;
   let phase3CycleCandidate = null;
+  let timeScaleChangeTested = null;
   if (
     phase3Enabled &&
     cycleThermalDiffusivity !== undefined &&
@@ -394,6 +404,7 @@ try {
       const match = validation?.replaceAll(",", "").match(/step\s+(\d+)/);
       return match ? Number(match[1]) : null;
     };
+    await page.locator("#time-scale").selectOption("8");
     await page.locator("#pause-simulation").click();
     await page.waitForTimeout(750);
     const pausedBefore = await readValidationStep();
@@ -418,6 +429,7 @@ try {
       stepped,
       held: pausedBefore === pausedAfter,
       advancedExactlyOnce: pausedAfter !== null && stepped === pausedAfter + 1,
+      timeScale: Number(await page.locator("#time-scale").inputValue()),
     };
     await page.locator("#pause-simulation").click();
     const canvasBounds = await page.locator("#simulation-canvas").boundingBox();
@@ -440,6 +452,32 @@ try {
       heatApplied: heatStatus?.startsWith("Heated locally") ?? false,
       coolApplied: coolStatus?.startsWith("Cooled locally") ?? false,
     };
+    await page.locator("#time-scale").selectOption("1");
+  }
+  if (phase3Enabled && requestedTimeScale !== undefined) {
+    const beforeText = await page.locator("#validation-result").textContent();
+    const beforeStep = Number(
+      beforeText?.replaceAll(",", "").match(/step\s+(\d+)/)?.[1] ?? -1,
+    );
+    const initialMassBefore = await page
+      .locator("#initial-phase-mass")
+      .textContent();
+    await page.locator("#time-scale").selectOption(requestedTimeScale);
+    await page.waitForTimeout(750);
+    const afterText = await page.locator("#validation-result").textContent();
+    const afterStep = Number(
+      afterText?.replaceAll(",", "").match(/step\s+(\d+)/)?.[1] ?? -1,
+    );
+    const initialMassAfter = await page
+      .locator("#initial-phase-mass")
+      .textContent();
+    timeScaleChangeTested = {
+      requested: Number(requestedTimeScale),
+      beforeStep,
+      afterStep,
+      stepDidNotReset: afterStep >= beforeStep,
+      initialMassUnchanged: initialMassAfter === initialMassBefore,
+    };
   }
   const captureSample = () =>
     page.evaluate(() => {
@@ -456,6 +494,9 @@ try {
         averageDensity: text("#average-density"),
         totalMomentum: text("#total-momentum"),
         phaseTemperature: text("#phase-temperature"),
+        timeScale: text("#time-scale-metric"),
+        targetSteps: text("#target-steps"),
+        requestedSpeed: text("#requested-speed-status"),
         interfaceHeight: text("#interface-height"),
         neckWidth: text("#neck-width"),
         separation: text("#separation"),
@@ -557,6 +598,9 @@ try {
         averageDensity: text("#average-density"),
         totalMomentum: text("#total-momentum"),
         phaseTemperature: text("#phase-temperature"),
+        timeScale: text("#time-scale-metric"),
+        targetSteps: text("#target-steps"),
+        requestedSpeed: text("#requested-speed-status"),
         interfaceHeight: text("#interface-height"),
         neckWidth: text("#neck-width"),
         separation: text("#separation"),
@@ -633,6 +677,7 @@ try {
     phase3PauseStepTested,
     phase3PointerToolsTested,
     phase3CycleCandidate,
+    timeScaleChangeTested,
     layoutScrollTest,
   };
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -661,7 +706,8 @@ try {
     (phase3Enabled &&
       testPhase3Controls &&
       (!phase3PauseStepTested?.held ||
-        !phase3PauseStepTested?.advancedExactlyOnce)) ||
+        !phase3PauseStepTested?.advancedExactlyOnce ||
+        phase3PauseStepTested?.timeScale !== 8)) ||
     (phase3Enabled &&
       testPhase3Controls &&
       (!phase3PointerToolsTested?.heatApplied ||
@@ -671,7 +717,13 @@ try {
       (phase3ControlsTested?.surfaceTension !== "1.00e-3" ||
         phase3ControlsTested?.carrierRelaxationMinimum !== "0.51" ||
         phase3ControlsTested?.waxRelaxationMinimum !== "0.51")) ||
-    (phase3Enabled && testReset && !resetState?.identical) ||
+    (phase3Enabled &&
+      testReset &&
+      (!resetState?.identical || !resetState?.timeScaleRestored)) ||
+    (phase3Enabled &&
+      requestedTimeScale !== undefined &&
+      (!timeScaleChangeTested?.stepDidNotReset ||
+        !timeScaleChangeTested?.initialMassUnchanged)) ||
     layoutScrollTest === null ||
     layoutScrollTest.stageTop < -1 ||
     layoutScrollTest.stageBottom > layoutScrollTest.viewportHeight + 1 ||

@@ -1,5 +1,6 @@
 import type { ProbeCallbacks, ProbeMetrics } from "../../gpu/webgpu-probe";
 import { FixedStepClock } from "../fixed-step-clock";
+import { RequestedRateMonitor } from "../requested-rate-monitor";
 import {
   DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
   validateLiquidMotionCycleParameters,
@@ -33,6 +34,8 @@ export const PHASE_FIELD_NORMAL_WIDTH = 512;
 export const PHASE_FIELD_NORMAL_HEIGHT = 1024;
 export const PHASE_FIELD_PASSES_PER_STEP = 4;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
+export const PHASE_FIELD_FIXED_TIMESTEP_SECONDS = 1 / 60;
+export const PHASE3_MAX_STEPS_PER_FRAME = 16;
 const DIAGNOSTIC_BYTES = 52;
 const ROW_DIAGNOSTIC_BYTES = 8;
 
@@ -120,11 +123,7 @@ export class PhaseFieldSolver {
   ];
   private readonly timestampQuerySet: GPUQuerySet | null;
   private readonly timestampResolveBuffer: GPUBuffer | null;
-  private readonly clock = new FixedStepClock({
-    timestepSeconds: 1 / 60,
-    maxStepsPerFrame: 3,
-    maxFrameDeltaSeconds: 0.1,
-  });
+  private readonly clock: FixedStepClock;
   private phaseSourceIndex: 0 | 1 = 0;
   private temperatureSourceIndex: 0 | 1 = 0;
   private animationFrame = 0;
@@ -143,6 +142,7 @@ export class PhaseFieldSolver {
   };
   private paused = false;
   private pendingSingleStep = false;
+  private readonly requestedRateMonitor = new RequestedRateMonitor();
   private cycleParameters: LiquidMotionCycleParameters = {
     ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
   };
@@ -156,6 +156,12 @@ export class PhaseFieldSolver {
     private readonly grid: PhaseFieldGridSize,
     private readonly liquidMotionInitialization: HorizontalWaxLayerParameters,
   ) {
+    this.clock = new FixedStepClock({
+      timestepSeconds: PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
+      maxStepsPerFrame:
+        scenario === "liquid-motion" ? PHASE3_MAX_STEPS_PER_FRAME : 3,
+      maxFrameDeltaSeconds: 0.1,
+    });
     const context = canvas.getContext("webgpu");
     if (!context) throw new Error("Could not create a WebGPU canvas context.");
     this.context = context;
@@ -485,10 +491,16 @@ export class PhaseFieldSolver {
     this.writeMaterialUniforms();
   }
 
+  setTimeScale(timeScale: number): void {
+    this.clock.setTimeScale(timeScale, performance.now());
+    this.requestedRateMonitor.reset();
+  }
+
   setPaused(paused: boolean): void {
     this.paused = paused;
     if (!paused) this.pendingSingleStep = false;
-    this.clock.reset(performance.now());
+    this.clock.setPaused(paused, performance.now());
+    this.requestedRateMonitor.reset();
   }
 
   stepOnce(): void {
@@ -706,12 +718,11 @@ export class PhaseFieldSolver {
     this.resizeCanvas();
     const stepCount = this.paused
       ? this.pendingSingleStep
-        ? 1
-        : 0
+        ? this.clock.singleStep()
+        : this.clock.advance(now)
       : this.clock.advance(now);
     if (this.paused) {
       this.pendingSingleStep = false;
-      this.clock.reset(now);
     }
     this.simulationStep += stepCount;
     this.encodeFrame(stepCount);
@@ -979,6 +990,13 @@ export class PhaseFieldSolver {
     if (elapsed < 500) return;
     const scale = 1000 / elapsed;
     const submittedStepsPerSecond = this.stepsSinceMetrics * scale;
+    const targetPhysicalStepsPerSecond =
+      this.clock.timeScale / PHASE_FIELD_FIXED_TIMESTEP_SECONDS;
+    const requestedSpeedSustained = this.requestedRateMonitor.sample(
+      submittedStepsPerSecond,
+      targetPhysicalStepsPerSecond,
+      this.paused,
+    );
     const metrics: ProbeMetrics = {
       displayFps: this.framesSinceMetrics * scale,
       submittedStepsPerSecond,
@@ -989,6 +1007,9 @@ export class PhaseFieldSolver {
         this.gpuStepMilliseconds === null
           ? null
           : 1000 / this.gpuStepMilliseconds,
+      timeScale: this.clock.timeScale,
+      targetPhysicalStepsPerSecond,
+      requestedSpeedSustained,
     };
     this.callbacks.onMetrics(metrics);
     this.metricsStartedAt = now;

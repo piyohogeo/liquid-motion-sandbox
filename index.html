@@ -54,6 +54,18 @@
             <dt>GPU capacity</dt>
             <dd id="gpu-capacity">—</dd>
           </div>
+          <div id="time-scale-metric-row" hidden>
+            <dt>Time scale</dt>
+            <dd id="time-scale-metric">1×</dd>
+          </div>
+          <div id="target-steps-row" hidden>
+            <dt>Target physical steps</dt>
+            <dd id="target-steps">60.0 / s</dd>
+          </div>
+          <div id="requested-speed-row" hidden>
+            <dt>Requested speed</dt>
+            <dd id="requested-speed-status">Measuring</dd>
+          </div>
           <div id="maximum-speed-row" hidden>
             <dt>Maximum speed</dt>
             <dd id="maximum-speed">—</dd>
@@ -122,6 +134,23 @@
         </section>
 
         <section id="phase3-controls" class="details control-group" hidden>
+          <h3>Simulation timing</h3>
+          <label>
+            Time scale (Numerical / Sandbox)
+            <select id="time-scale">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+              <option value="8">8×</option>
+            </select>
+          </label>
+          <p class="control-status">
+            Simulation speed. Runs more fixed-timestep physical steps per real
+            second. This does not increase the numerical timestep or change the
+            recipe physics.
+          </p>
           <h3>Initial condition</h3>
           <dl>
             <div>

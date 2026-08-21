@@ -17,6 +17,9 @@ export interface ProbeMetrics {
   submittedDispatchesPerSecond: number;
   gpuStepMilliseconds: number | null;
   gpuCapacityStepsPerSecond: number | null;
+  timeScale?: number;
+  targetPhysicalStepsPerSecond?: number;
+  requestedSpeedSustained?: boolean | null;
 }
 
 export interface ProbeInfo {

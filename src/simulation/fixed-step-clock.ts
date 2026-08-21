@@ -4,9 +4,14 @@ export interface FixedStepClockOptions {
   maxFrameDeltaSeconds: number;
 }
 
+export const MIN_TIME_SCALE = 0.25;
+export const MAX_TIME_SCALE = 8;
+
 export class FixedStepClock {
   private previousTimeMilliseconds = 0;
   private accumulatorSeconds = 0;
+  private timeScaleValue = 1;
+  private paused = false;
 
   constructor(private readonly options: FixedStepClockOptions) {
     if (
@@ -22,11 +27,45 @@ export class FixedStepClock {
   }
 
   reset(nowMilliseconds: number): void {
+    if (!Number.isFinite(nowMilliseconds)) {
+      throw new Error("Fixed-step clock time must be finite.");
+    }
     this.previousTimeMilliseconds = nowMilliseconds;
     this.accumulatorSeconds = 0;
   }
 
+  setTimeScale(timeScale: number, nowMilliseconds: number): void {
+    if (
+      !Number.isFinite(timeScale) ||
+      timeScale < MIN_TIME_SCALE ||
+      timeScale > MAX_TIME_SCALE
+    ) {
+      throw new Error(
+        `Time scale must be finite and between ${MIN_TIME_SCALE} and ${MAX_TIME_SCALE}.`,
+      );
+    }
+    this.timeScaleValue = timeScale;
+    this.reset(nowMilliseconds);
+  }
+
+  setPaused(paused: boolean, nowMilliseconds: number): void {
+    this.paused = paused;
+    this.reset(nowMilliseconds);
+  }
+
+  singleStep(): number {
+    return this.paused ? 1 : 0;
+  }
+
   advance(nowMilliseconds: number): number {
+    if (!Number.isFinite(nowMilliseconds)) {
+      throw new Error("Fixed-step clock time must be finite.");
+    }
+    if (this.paused) {
+      this.previousTimeMilliseconds = nowMilliseconds;
+      this.accumulatorSeconds = 0;
+      return 0;
+    }
     const elapsedSeconds = Math.max(
       0,
       Math.min(
@@ -35,7 +74,7 @@ export class FixedStepClock {
       ),
     );
     this.previousTimeMilliseconds = nowMilliseconds;
-    this.accumulatorSeconds += elapsedSeconds;
+    this.accumulatorSeconds += elapsedSeconds * this.timeScaleValue;
 
     const availableSteps = Math.floor(
       this.accumulatorSeconds / this.options.timestepSeconds,
@@ -55,5 +94,9 @@ export class FixedStepClock {
 
   get remainderSeconds(): number {
     return this.accumulatorSeconds;
+  }
+
+  get timeScale(): number {
+    return this.timeScaleValue;
   }
 }
