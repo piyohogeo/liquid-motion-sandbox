@@ -262,6 +262,31 @@ shorten heater return; `tau = 1.1` remains the provisional default. The control
 is retained as an explicit numerical sandbox parameter, while Candidate F is
 rejected for the default cycle.
 
+## Side-wall initial-layout exploration
+
+The explicit `layout=side` route moves the liquid-motion pool and its matching
+bottom heater away from the center without changing the thermal, phase-field,
+capillary, or momentum equations. `layout=side-near` retains the first trial at
+31.25% domain width; the current side candidate uses 37.5%. Both use a 45%
+heater width so the heater remains aligned beneath the radius-55 pool. The
+central default remains unchanged.
+
+Candidate G at 31.25% reduced the diffuse-interface-to-wall distance from about
+73 to 25 cells. In five minutes it never heated through the density crossover:
+maximum wax-like temperature was `0.5804`, maximum rise was only 0.162 cells,
+and final temperature was `0.4592`. This placement is too strongly cooled for
+a visible buoyant cycle.
+
+Candidate H at 37.5% increased the interface-to-wall distance to about 41
+cells. It heated through the crossover after 104 seconds, peaked at `0.6072`,
+and cooled back through after 221 seconds, 108 seconds earlier than Candidate
+D. Its centroid peaked at `-2.612` cells after about 375 seconds and descended
+continuously to `+12.641` cells by 15 minutes. However, temperature continued
+falling to `0.3362`, no second heating crossover occurred, and phase-mass drift
+grew to `4.700e-4`. Candidate H is rejected: it returns quickly but overcools
+and exposes unacceptable phase-wall conservation error. A farther-inboard
+candidate must be evaluated separately from a focused wall-flux correction.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
