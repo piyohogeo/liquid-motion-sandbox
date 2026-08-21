@@ -245,6 +245,23 @@ same pause/single-step and direct heat/cool controls with zero non-finite,
 console, page, request, or WebGPU errors. Candidate comparison will determine
 whether added damping reduces travel enough to complete the thermal cycle.
 
+The five-minute comparison showed that damping works mechanically but also
+changes the thermal trajectory. Candidate F at `tau = 1.5` reduced the
+five-minute centroid rise from Candidate D's 4.524 cells to 4.046 cells and
+reduced maximum speed from `3.267e-2` to `2.679e-2`. At `tau = 2.0`, the rise
+fell further to 3.700 cells and maximum speed to `2.210e-2`, but the wax-like
+temperature increased to `0.6845` instead of Candidate D's `0.6425` because
+weaker advection also reduced thermal mixing.
+
+The 15-minute `tau = 1.5` run confirmed the tradeoff. It remained finite and
+bounded for 54,028 steps with worst mass drift `4.104e-5`, but cooling through
+the density crossover was delayed to 353 seconds and the highest centroid was
+delayed to 741 seconds. Its peak rise increased to 12.406 cells and it recovered
+only 1.240 cells by the end. Raising wax relaxation time therefore does not
+shorten heater return; `tau = 1.1` remains the provisional default. The control
+is retained as an explicit numerical sandbox parameter, while Candidate F is
+rejected for the default cycle.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
