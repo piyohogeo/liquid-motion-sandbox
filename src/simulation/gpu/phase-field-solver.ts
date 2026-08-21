@@ -139,6 +139,7 @@ export class PhaseFieldSolver {
     private readonly callbacks: PhaseFieldCallbacks,
     private readonly scenario: PhaseFieldScenario,
     private readonly grid: PhaseFieldGridSize,
+    private readonly liquidMotionPoolCenterX: number,
   ) {
     const context = canvas.getContext("webgpu");
     if (!context) throw new Error("Could not create a WebGPU canvas context.");
@@ -388,8 +389,16 @@ export class PhaseFieldSolver {
       width: PHASE_FIELD_WIDTH,
       height: PHASE_FIELD_HEIGHT,
     },
+    liquidMotionPoolCenterX = 0.5,
   ): Promise<PhaseFieldSolver> {
     validateGridSize(grid);
+    if (
+      !Number.isFinite(liquidMotionPoolCenterX) ||
+      liquidMotionPoolCenterX < 0 ||
+      liquidMotionPoolCenterX > 1
+    ) {
+      throw new Error("Liquid-motion pool center must be normalized.");
+    }
     const adapter = await navigator.gpu.requestAdapter({
       powerPreference: "high-performance",
     });
@@ -408,6 +417,7 @@ export class PhaseFieldSolver {
       callbacks,
       scenario,
       grid,
+      liquidMotionPoolCenterX,
     );
     const error = await device.popErrorScope();
     if (error) {
@@ -511,7 +521,10 @@ export class PhaseFieldSolver {
     let phaseMomentY = 0;
     for (let y = 0; y < this.grid.height; y += 1) {
       for (let x = 0; x < this.grid.width; x += 1) {
-        const centerX = (this.scenario === "wall-no-flux" ? 26 : 128) * scaleX;
+        const centerX =
+          this.scenario === "liquid-motion"
+            ? this.liquidMotionPoolCenterX * this.grid.width
+            : (this.scenario === "wall-no-flux" ? 26 : 128) * scaleX;
         const centerY =
           this.scenario === "controlled-rise" ||
           this.scenario === "controlled-fall"

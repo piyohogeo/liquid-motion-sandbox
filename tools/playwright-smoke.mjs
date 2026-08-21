@@ -9,6 +9,7 @@ const phase1Enabled =
   new URL(applicationUrl).searchParams.get("solver") === "phase1";
 const phase3Enabled =
   new URL(applicationUrl).searchParams.get("solver") === "phase3";
+const cycleLayout = new URL(applicationUrl).searchParams.get("layout");
 const phase2Enabled =
   new URL(applicationUrl).searchParams.get("solver") === "phase2" ||
   phase3Enabled;
@@ -243,6 +244,7 @@ try {
       buoyancyStrength: Number(cycleBuoyancyStrength),
       heaterWidth:
         cycleHeaterWidth === undefined ? null : Number(cycleHeaterWidth),
+      layout: cycleLayout,
     };
     if (cycleHeaterWidth !== undefined) {
       await page

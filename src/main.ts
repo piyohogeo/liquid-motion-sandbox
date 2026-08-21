@@ -82,9 +82,12 @@ const pointerToolStatus = requiredElement<HTMLElement>("pointer-tool-status");
 const benchmarkRecorder = new BenchmarkRecorder();
 const requestedSolver = new URLSearchParams(location.search).get("solver");
 const requestedQuality = new URLSearchParams(location.search).get("quality");
+const requestedLayout = new URLSearchParams(location.search).get("layout");
 const phase1Enabled = requestedSolver === "phase1";
 const phase3Enabled = requestedSolver === "phase3";
 const phase2Enabled = requestedSolver === "phase2" || phase3Enabled;
+const sideLayoutEnabled = phase3Enabled && requestedLayout === "side";
+const initialPoolCenterX = sideLayoutEnabled ? 0.3125 : 0.5;
 const phaseFieldGrid =
   requestedQuality === "normal"
     ? { width: PHASE_FIELD_NORMAL_WIDTH, height: PHASE_FIELD_NORMAL_HEIGHT }
@@ -147,6 +150,10 @@ let phase2Solver: PhaseFieldSolver | null = null;
 let phase3Paused = false;
 
 if (phase2Enabled) {
+  if (sideLayoutEnabled) {
+    heaterPosition.value = String(initialPoolCenterX);
+    heaterWidth.value = "0.45";
+  }
   document.title = `${phase3Enabled ? "Phase 3" : "Phase 2"} | Liquid Motion Sandbox`;
   requiredElement("stage").setAttribute(
     "aria-label",
@@ -212,7 +219,9 @@ if (phase2Enabled) {
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
     phaseFieldScenario === "liquid-motion"
-      ? "A localized bottom heater and cooled top and side walls drive the wax-like phase through its density crossover. Motion comes only from the coupled thermal, capillary, phase-field, and momentum equations."
+      ? sideLayoutEnabled
+        ? "Side-layout candidate: the pool and localized bottom heater start near a cooled side wall to shorten the boundary heat-transfer distance without changing the coupled equations."
+        : "A localized bottom heater and cooled top and side walls drive the wax-like phase through its density crossover. Motion comes only from the coupled thermal, capillary, phase-field, and momentum equations."
       : phaseFieldScenario === "coalescence"
         ? "Two diffuse droplets touch at phi = 0.5. Conservative interface dynamics and capillary flow must grow a connected neck without blob objects."
         : phaseFieldScenario === "laplace-droplet"
@@ -763,7 +772,9 @@ const start = async (): Promise<void> => {
         callbacks,
         phaseFieldScenario,
         phaseFieldGrid,
+        initialPoolCenterX,
       );
+      if (phase3Enabled) updatePhase3ThermalBoundary();
       phase2Solver.start();
     } else if (phase1Enabled) {
       phase1Solver = await SinglePhaseThermalSolver.create(
