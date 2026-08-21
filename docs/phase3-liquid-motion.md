@@ -349,13 +349,17 @@ bulk thermal diffusion.
 
 Carrier D2Q9 relaxation time is an independent Phase 3 numerical control with
 default `tau = 0.8`, corresponding to lattice kinematic viscosity `0.10`. It has
-the same validated `(0.5, 2.0]` range as the wax control and writes the carrier
+the same validated `[0.01, 2.0]` range as the wax control and writes the carrier
 endpoint of the phase-interpolated collision uniform without resetting the live
 fields. It is not mislabeled as a calibrated carrier material viscosity.
 
+Values `tau <= 0.5` imply non-positive lattice viscosity under
+`nu = (tau - 0.5) / 3`. They are exposed only as explicitly labeled experimental
+stability probes and are not part of the validated Physical default range.
+
 Phase 3 now exposes the wax-side D2Q9 relaxation time `tau` as a bounded
 numerical control, rather than labeling it as a directly predictive material
-viscosity. The range `(0.5, 2.0]` corresponds to lattice kinematic viscosity
+viscosity. The range `[0.01, 2.0]` corresponds to lattice kinematic viscosity
 `(tau - 0.5) / 3`; the provisional default remains `tau = 1.1`, or `0.20` in
 lattice units. Updating the control rewrites only the material uniform and does
 not reset the live phase, temperature, or momentum fields.
@@ -379,6 +383,11 @@ panel client height of `1000` with scroll height `3320`. Scrolling the panel to
 500 pixels left the stage rectangle unchanged. On narrow screens the fixed
 viewport is divided into a 45% stage row and 55% independently scrolling panel
 row so the simulation remains visible.
+
+The canvas itself preserves the active simulation grid aspect ratio instead of
+stretching to the complete stage width. Phase 3 Low and Normal are both 1:2, so
+the canvas is centered with side gutters when the stage is wider than that
+ratio and remains fully contained within the viewport.
 
 The five-minute comparison showed that damping works mechanically but also
 changes the thermal trajectory. Candidate F at `tau = 1.5` reduced the

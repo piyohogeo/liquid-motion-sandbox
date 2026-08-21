@@ -175,6 +175,10 @@ const runtime = phase2Enabled
         passesPerStep: PASSES_PER_STEP,
         workgroupSize: WORKGROUP_SIZE,
       };
+requiredElement("stage").style.setProperty(
+  "--simulation-aspect-ratio",
+  `${runtime.width} / ${runtime.height}`,
+);
 let probeInfo: ProbeInfo | null = null;
 let phase1Solver: SinglePhaseThermalSolver | null = null;
 let phase2Solver: PhaseFieldSolver | null = null;

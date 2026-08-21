@@ -29,10 +29,10 @@ export const validateLiquidMotionCycleParameters = (
     parameters.buoyancyStrength < 0 ||
     parameters.buoyancyStrength > 0.001 ||
     !Number.isFinite(parameters.carrierRelaxationTime) ||
-    parameters.carrierRelaxationTime <= 0.5 ||
+    parameters.carrierRelaxationTime < 0.01 ||
     parameters.carrierRelaxationTime > 2 ||
     !Number.isFinite(parameters.waxRelaxationTime) ||
-    parameters.waxRelaxationTime <= 0.5 ||
+    parameters.waxRelaxationTime < 0.01 ||
     parameters.waxRelaxationTime > 2
   ) {
     throw new Error(

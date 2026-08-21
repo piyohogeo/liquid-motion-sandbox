@@ -377,8 +377,14 @@ try {
       carrierRelaxationTime: document.querySelector(
         "#carrier-relaxation-time-value",
       )?.textContent,
+      carrierRelaxationMinimum: document
+        .querySelector("#carrier-relaxation-time")
+        ?.getAttribute("min"),
       waxRelaxationTime: document.querySelector("#wax-relaxation-time-value")
         ?.textContent,
+      waxRelaxationMinimum: document
+        .querySelector("#wax-relaxation-time")
+        ?.getAttribute("min"),
     }));
     const readValidationStep = async () => {
       const validation = await page.locator("#validation-result").textContent();
@@ -470,10 +476,16 @@ try {
   const layoutScrollTest = await page.evaluate(() => {
     const stage = document.querySelector("#stage");
     const panel = document.querySelector(".panel");
-    if (!(stage instanceof HTMLElement) || !(panel instanceof HTMLElement)) {
+    const canvas = document.querySelector("#simulation-canvas");
+    if (
+      !(stage instanceof HTMLElement) ||
+      !(panel instanceof HTMLElement) ||
+      !(canvas instanceof HTMLCanvasElement)
+    ) {
       return null;
     }
     const before = stage.getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect();
     panel.scrollTop = Math.min(500, panel.scrollHeight - panel.clientHeight);
     const after = stage.getBoundingClientRect();
     return {
@@ -483,6 +495,10 @@ try {
       stageTop: before.top,
       stageBottom: before.bottom,
       stageHeight: before.height,
+      canvasDisplayWidth: canvasRect.width,
+      canvasDisplayHeight: canvasRect.height,
+      canvasDisplayAspectRatio: canvasRect.width / canvasRect.height,
+      simulationAspectRatio: canvas.width / canvas.height,
       panelClientHeight: panel.clientHeight,
       panelScrollHeight: panel.scrollHeight,
       panelScrollTop: panel.scrollTop,
@@ -647,6 +663,10 @@ try {
       testPhase3Controls &&
       (!phase3PointerToolsTested?.heatApplied ||
         !phase3PointerToolsTested?.coolApplied)) ||
+    (phase3Enabled &&
+      testPhase3Controls &&
+      (phase3ControlsTested?.carrierRelaxationMinimum !== "0.01" ||
+        phase3ControlsTested?.waxRelaxationMinimum !== "0.01")) ||
     (phase3Enabled && testReset && !resetState?.identical) ||
     layoutScrollTest === null ||
     layoutScrollTest.stageTop < -1 ||
@@ -655,6 +675,10 @@ try {
     layoutScrollTest.panelScrollHeight <= layoutScrollTest.panelClientHeight ||
     layoutScrollTest.panelScrollTop <= 0 ||
     !layoutScrollTest.stageStayedFixed ||
+    Math.abs(
+      layoutScrollTest.canvasDisplayAspectRatio -
+        layoutScrollTest.simulationAspectRatio,
+    ) > 0.001 ||
     ((uniformRestEnabled ||
       thermalDiffusionEnabled ||
       controlledBuoyancyEnabled) &&
