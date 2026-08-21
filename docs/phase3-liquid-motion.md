@@ -191,6 +191,22 @@ maximum phase `1.000025`, with no non-finite or browser errors. Diffusivity
 default with this initial condition. This promotion advances the playable
 candidate; it is not yet a sustained-cycle exit claim.
 
+Candidate D then ran untouched for 15 minutes and 54,028 physical steps. It
+heated through the density crossover after 75.8 seconds, reached a maximum
+wax-like temperature of `0.7058` after about 241 seconds, cooled back through
+the crossover after 328.6 seconds, and reached its highest centroid at about
+668 seconds. It then descended 2.824 cells over 133 consecutive measured
+intervals. The final temperature was `0.4528`, however, so it had not returned
+to the heater or reheated through the crossover within 15 minutes.
+
+The extended run retained bounded phase (`1.000020` final maximum), zero
+non-finite cells, maximum speed `3.276e-2`, and worst phase-mass drift
+`7.724e-5`, while sustaining at least 59.9 FPS and 59.9 steps/s with no browser
+errors. Candidate D therefore passes the first heat-rise-cool-sink reversal
+but still does not satisfy the sustained-cycle exit. The cycle analyzer now
+reports both crossover directions and requires a second heating crossover plus
+a measured second rise before setting `sustainedCycleAccepted`.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating

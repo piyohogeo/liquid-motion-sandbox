@@ -14,6 +14,32 @@ const values = (key) => samples.map((sample) => sample[key]);
 const minimum = (key) => Math.min(...values(key));
 const maximum = (key) => Math.max(...values(key));
 const crossoverTemperature = 0.597561;
+const crossingIndex = (startIndex, direction) => {
+  for (
+    let index = Math.max(1, startIndex);
+    index < samples.length;
+    index += 1
+  ) {
+    const before = samples[index - 1].phaseAverageTemperature;
+    const after = samples[index].phaseAverageTemperature;
+    if (
+      (direction === "up" &&
+        before < crossoverTemperature &&
+        after >= crossoverTemperature) ||
+      (direction === "down" &&
+        before >= crossoverTemperature &&
+        after < crossoverTemperature)
+    ) {
+      return index;
+    }
+  }
+  return -1;
+};
+const firstHeatingIndex = crossingIndex(1, "up");
+const firstCoolingIndex =
+  firstHeatingIndex < 0 ? -1 : crossingIndex(firstHeatingIndex + 1, "down");
+const secondHeatingIndex =
+  firstCoolingIndex < 0 ? -1 : crossingIndex(firstCoolingIndex + 1, "up");
 const highestShift = minimum("verticalShift");
 const highestIndex = samples.findIndex(
   (sample) => sample.verticalShift === highestShift,
@@ -22,6 +48,8 @@ const finalSample = samples.at(-1);
 let downwardIntervals = 0;
 let longestDownwardRun = 0;
 let currentDownwardRun = 0;
+let longestSecondRiseRun = 0;
+let currentSecondRiseRun = 0;
 for (let index = 1; index < samples.length; index += 1) {
   const change =
     samples[index].verticalShift - samples[index - 1].verticalShift;
@@ -32,7 +60,25 @@ for (let index = 1; index < samples.length; index += 1) {
   } else {
     currentDownwardRun = 0;
   }
+  if (secondHeatingIndex >= 0 && index > secondHeatingIndex && change < -0.01) {
+    currentSecondRiseRun += 1;
+    longestSecondRiseRun = Math.max(longestSecondRiseRun, currentSecondRiseRun);
+  } else {
+    currentSecondRiseRun = 0;
+  }
 }
+
+const afterSecondHeating =
+  secondHeatingIndex < 0 ? [] : samples.slice(secondHeatingIndex);
+const secondCycleLowestShift =
+  afterSecondHeating.length === 0
+    ? null
+    : Math.max(...afterSecondHeating.map((sample) => sample.verticalShift));
+const secondCycleRise =
+  secondCycleLowestShift === null
+    ? null
+    : secondCycleLowestShift -
+      Math.min(...afterSecondHeating.map((sample) => sample.verticalShift));
 
 const requiredKeys = [
   "elapsedMilliseconds",
@@ -56,7 +102,7 @@ const checks = {
   performance:
     minimum("displayFps") >= 55 && minimum("submittedStepsPerSecond") >= 55,
   cooledThroughCrossover:
-    minimum("phaseAverageTemperature") < crossoverTemperature,
+    firstHeatingIndex >= 0 && firstCoolingIndex > firstHeatingIndex,
   meaningfulRise: highestShift <= -5,
   downwardReversal:
     highestIndex >= 0 &&
@@ -68,11 +114,35 @@ const checks = {
     (report.failedRequests?.length ?? 0) === 0,
 };
 
+const firstReversalAccepted = Object.values(checks).every(Boolean);
+const sustainedChecks = {
+  firstReversal: firstReversalAccepted,
+  reheatedThroughCrossover: secondHeatingIndex > firstCoolingIndex,
+  secondMeaningfulRise:
+    secondCycleRise !== null &&
+    secondCycleRise >= 0.5 &&
+    longestSecondRiseRun >= 10,
+};
+
+const event = (index) =>
+  index < 0
+    ? null
+    : {
+        elapsedMilliseconds: samples[index].elapsedMilliseconds,
+        phaseAverageTemperature: samples[index].phaseAverageTemperature,
+        verticalShift: samples[index].verticalShift,
+      };
+const maximumTemperature = maximum("phaseAverageTemperature");
+const maximumTemperatureIndex = samples.findIndex(
+  (sample) => sample.phaseAverageTemperature === maximumTemperature,
+);
+
 const summary = {
   reportPath,
-  firstReversalAccepted: Object.values(checks).every(Boolean),
-  sustainedCycleAccepted: false,
+  firstReversalAccepted,
+  sustainedCycleAccepted: Object.values(sustainedChecks).every(Boolean),
   checks,
+  sustainedChecks,
   samples: samples.length,
   crossoverTemperature,
   highestShift,
@@ -81,6 +151,14 @@ const summary = {
   downwardRecovery: finalSample.verticalShift - highestShift,
   downwardIntervals,
   longestDownwardRun,
+  longestSecondRiseRun,
+  secondCycleRise,
+  events: {
+    firstHeatingCrossover: event(firstHeatingIndex),
+    maximumTemperature: event(maximumTemperatureIndex),
+    firstCoolingCrossover: event(firstCoolingIndex),
+    secondHeatingCrossover: event(secondHeatingIndex),
+  },
   phaseTemperature: {
     minimum: minimum("phaseAverageTemperature"),
     final: finalSample.phaseAverageTemperature,
