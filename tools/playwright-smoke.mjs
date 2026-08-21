@@ -39,6 +39,8 @@ const testPhase3Controls =
 const cycleThermalDiffusivity = process.env.LIQUID_MOTION_CYCLE_DIFFUSIVITY;
 const cycleBuoyancyStrength = process.env.LIQUID_MOTION_CYCLE_BUOYANCY;
 const cycleHeaterWidth = process.env.LIQUID_MOTION_CYCLE_HEATER_WIDTH;
+const cycleWaxRelaxationTime =
+  process.env.LIQUID_MOTION_CYCLE_WAX_RELAXATION_TIME;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -241,6 +243,13 @@ try {
     if (cycleHeaterWidth !== undefined) {
       await page.locator("#heater-width").fill(cycleHeaterWidth);
     }
+    if (cycleWaxRelaxationTime !== undefined) {
+      await page.locator("#wax-relaxation-time").fill(cycleWaxRelaxationTime);
+    }
+    phase3CycleCandidate.waxRelaxationTime =
+      cycleWaxRelaxationTime === undefined
+        ? null
+        : Number(cycleWaxRelaxationTime);
   }
   if (phase3Enabled && testPhase3Controls) {
     await page.locator("#heater-position").fill("0.3");
@@ -249,6 +258,7 @@ try {
     await page.locator("#side-temperature").fill("0.1");
     await page.locator("#thermal-diffusivity").fill("0.04");
     await page.locator("#buoyancy-strength").fill("0.0003");
+    await page.locator("#wax-relaxation-time").fill("1.5");
     phase3ControlsTested = await page.evaluate(() => ({
       heaterPosition: document.querySelector("#heater-position-value")
         ?.textContent,
@@ -260,6 +270,8 @@ try {
       thermalDiffusivity: document.querySelector("#thermal-diffusivity-value")
         ?.textContent,
       buoyancyStrength: document.querySelector("#buoyancy-strength-value")
+        ?.textContent,
+      waxRelaxationTime: document.querySelector("#wax-relaxation-time-value")
         ?.textContent,
     }));
     const readValidationStep = async () => {

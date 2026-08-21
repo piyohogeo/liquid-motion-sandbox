@@ -231,6 +231,20 @@ second heating crossover occurred. Candidate E is rejected; further tuning
 should reduce momentum persistence and travel amplitude rather than increasing
 bulk thermal diffusion.
 
+## Wax momentum-timescale control
+
+Phase 3 now exposes the wax-side D2Q9 relaxation time `tau` as a bounded
+numerical control, rather than labeling it as a directly predictive material
+viscosity. The range `(0.5, 2.0]` corresponds to lattice kinematic viscosity
+`(tau - 0.5) / 3`; the provisional default remains `tau = 1.1`, or `0.20` in
+lattice units. Updating the control rewrites only the material uniform and does
+not reset the live phase, temperature, or momentum fields.
+
+Playwright set `tau = 1.5`, verified the displayed value, and exercised the
+same pause/single-step and direct heat/cool controls with zero non-finite,
+console, page, request, or WebGPU errors. Candidate comparison will determine
+whether added damping reduces travel enough to complete the thermal cycle.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating

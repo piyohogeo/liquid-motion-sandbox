@@ -1,12 +1,14 @@
 export interface LiquidMotionCycleParameters {
   thermalDiffusivity: number;
   buoyancyStrength: number;
+  waxRelaxationTime: number;
 }
 
 export const DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS: LiquidMotionCycleParameters =
   {
     thermalDiffusivity: 0.08,
     buoyancyStrength: 0.0003,
+    waxRelaxationTime: 1.1,
   };
 
 export const validateLiquidMotionCycleParameters = (
@@ -18,7 +20,10 @@ export const validateLiquidMotionCycleParameters = (
     parameters.thermalDiffusivity > 0.2 ||
     !Number.isFinite(parameters.buoyancyStrength) ||
     parameters.buoyancyStrength < 0 ||
-    parameters.buoyancyStrength > 0.001
+    parameters.buoyancyStrength > 0.001 ||
+    !Number.isFinite(parameters.waxRelaxationTime) ||
+    parameters.waxRelaxationTime <= 0.5 ||
+    parameters.waxRelaxationTime > 2
   ) {
     throw new Error(
       "Liquid-motion cycle parameters must be finite and within documented stability bounds.",

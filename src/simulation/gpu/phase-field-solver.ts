@@ -445,6 +445,7 @@ export class PhaseFieldSolver {
     validateLiquidMotionCycleParameters(next);
     this.cycleParameters = next;
     this.writeFlowUniforms();
+    this.writeMaterialUniforms();
   }
 
   setPaused(paused: boolean): void {
@@ -984,7 +985,7 @@ export class PhaseFieldSolver {
     view.setFloat32(8, 0.05, true);
     view.setFloat32(12, 0.25, true);
     view.setFloat32(16, 0.8, true);
-    view.setFloat32(20, 1.1, true);
+    view.setFloat32(20, this.cycleParameters.waxRelaxationTime, true);
     view.setFloat32(
       24,
       this.scenario === "capillary-droplet" ||
