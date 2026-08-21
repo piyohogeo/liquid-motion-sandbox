@@ -71,6 +71,9 @@ const sideTemperature = requiredElement<HTMLInputElement>("side-temperature");
 const thermalDiffusivity = requiredElement<HTMLInputElement>(
   "thermal-diffusivity",
 );
+const waxThermalDiffusivity = requiredElement<HTMLInputElement>(
+  "wax-thermal-diffusivity",
+);
 const buoyancyStrength = requiredElement<HTMLInputElement>("buoyancy-strength");
 const waxRelaxationTime = requiredElement<HTMLInputElement>(
   "wax-relaxation-time",
@@ -695,16 +698,20 @@ const updatePhase3ThermalBoundary = (): void => {
     sideTemperature: sideTemperatureValue,
   });
   const thermalDiffusivityValue = Number(thermalDiffusivity.value);
+  const waxThermalDiffusivityValue = Number(waxThermalDiffusivity.value);
   const buoyancyStrengthValue = Number(buoyancyStrength.value);
   const waxRelaxationTimeValue = Number(waxRelaxationTime.value);
   requiredElement<HTMLOutputElement>("thermal-diffusivity-value").value =
     thermalDiffusivityValue.toFixed(3);
+  requiredElement<HTMLOutputElement>("wax-thermal-diffusivity-value").value =
+    waxThermalDiffusivityValue.toFixed(3);
   requiredElement<HTMLOutputElement>("buoyancy-strength-value").value =
     buoyancyStrengthValue.toExponential(2);
   requiredElement<HTMLOutputElement>("wax-relaxation-time-value").value =
     waxRelaxationTimeValue.toFixed(2);
   phase2Solver?.setCycleParameters({
     thermalDiffusivity: thermalDiffusivityValue,
+    waxThermalDiffusivity: waxThermalDiffusivityValue,
     buoyancyStrength: buoyancyStrengthValue,
     waxRelaxationTime: waxRelaxationTimeValue,
   });
@@ -716,6 +723,7 @@ for (const control of [
   heaterTemperature,
   sideTemperature,
   thermalDiffusivity,
+  waxThermalDiffusivity,
   buoyancyStrength,
   waxRelaxationTime,
 ]) {

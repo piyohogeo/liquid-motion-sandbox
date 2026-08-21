@@ -1,3 +1,152 @@
+export const phaseTemperatureTransportShader = /* wgsl */ `
+struct FlowUniforms {
+  grid: vec2<u32>,
+  timestep: f32,
+  carrierThermalDiffusivity: f32,
+  relaxationTime: f32,
+  referenceTemperature: f32,
+  thermalExpansion: f32,
+  gravityY: f32,
+  bottomTemperature: f32,
+  topTemperature: f32,
+  time: f32,
+  scenario: u32,
+  heaterCenterX: f32,
+  heaterWidth: f32,
+  sideTemperature: f32,
+  padding: u32,
+}
+
+struct MaterialUniforms {
+  carrierDensityRatio: f32,
+  dispersedDensityRatio: f32,
+  carrierThermalExpansion: f32,
+  dispersedThermalExpansion: f32,
+  carrierRelaxationTime: f32,
+  dispersedRelaxationTime: f32,
+  surfaceTension: f32,
+  normalEpsilon: f32,
+  boundaryMode: u32,
+  dispersedThermalDiffusivity: f32,
+  padding1: u32,
+  padding2: u32,
+}
+
+@group(0) @binding(0) var<storage, read> temperatureSource: array<f32>;
+@group(0) @binding(1) var<storage, read_write> temperatureDestination: array<f32>;
+@group(0) @binding(2) var<storage, read> distributions: array<f32>;
+@group(0) @binding(3) var<uniform> flow: FlowUniforms;
+@group(0) @binding(4) var<storage, read> phase: array<f32>;
+@group(0) @binding(5) var<uniform> material: MaterialUniforms;
+
+fn cellIndex(position: vec2<u32>) -> u32 {
+  return position.y * flow.grid.x + position.x;
+}
+
+fn neighbor(position: vec2<i32>) -> vec2<u32> {
+  if (flow.scenario == 2u || flow.scenario == 3u) {
+    let dimensions = vec2<i32>(flow.grid);
+    return vec2<u32>((position + dimensions) % dimensions);
+  }
+  return vec2<u32>(clamp(position, vec2<i32>(0), vec2<i32>(flow.grid) - 1));
+}
+
+fn diffusivityAt(position: vec2<u32>) -> f32 {
+  let phaseValue = clamp(phase[cellIndex(position)], 0.0, 1.0);
+  return mix(
+    flow.carrierThermalDiffusivity,
+    material.dispersedThermalDiffusivity,
+    phaseValue,
+  );
+}
+
+fn velocityAt(position: vec2<u32>) -> vec2<f32> {
+  let offset = cellIndex(position) * 9u;
+  let f0 = distributions[offset];
+  let f1 = distributions[offset + 1u];
+  let f2 = distributions[offset + 2u];
+  let f3 = distributions[offset + 3u];
+  let f4 = distributions[offset + 4u];
+  let f5 = distributions[offset + 5u];
+  let f6 = distributions[offset + 6u];
+  let f7 = distributions[offset + 7u];
+  let f8 = distributions[offset + 8u];
+  let density = max(f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8, 1e-6);
+  return vec2<f32>(
+    f1 - f3 + f5 - f6 - f7 + f8,
+    f2 - f4 + f5 + f6 - f7 - f8,
+  ) / density;
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= flow.grid.x || id.y >= flow.grid.y) {
+    return;
+  }
+  let index = cellIndex(id.xy);
+  if (flow.scenario == 4u) {
+    temperatureDestination[index] = temperatureSource[index];
+    return;
+  }
+  if (flow.scenario == 5u) {
+    if (id.y == 0u) {
+      temperatureDestination[index] = flow.topTemperature;
+      return;
+    }
+    if (id.y + 1u == flow.grid.y) {
+      let horizontal = f32(id.x) / f32(flow.grid.x - 1u);
+      let onHeater = abs(horizontal - flow.heaterCenterX) <= 0.5 * flow.heaterWidth;
+      temperatureDestination[index] = select(
+        flow.sideTemperature,
+        flow.bottomTemperature,
+        onHeater,
+      );
+      return;
+    }
+    if (id.x == 0u || id.x + 1u == flow.grid.x) {
+      temperatureDestination[index] = flow.sideTemperature;
+      return;
+    }
+  }
+  if (flow.scenario != 2u && flow.scenario != 3u && id.y == 0u) {
+    temperatureDestination[index] = flow.topTemperature;
+    return;
+  }
+  if (flow.scenario != 2u && flow.scenario != 3u && id.y + 1u == flow.grid.y) {
+    temperatureDestination[index] = flow.bottomTemperature;
+    return;
+  }
+
+  let cell = vec2<i32>(id.xy);
+  let westPosition = neighbor(cell + vec2<i32>(-1, 0));
+  let eastPosition = neighbor(cell + vec2<i32>(1, 0));
+  let northPosition = neighbor(cell + vec2<i32>(0, -1));
+  let southPosition = neighbor(cell + vec2<i32>(0, 1));
+  let center = temperatureSource[index];
+  let west = temperatureSource[cellIndex(westPosition)];
+  let east = temperatureSource[cellIndex(eastPosition)];
+  let north = temperatureSource[cellIndex(northPosition)];
+  let south = temperatureSource[cellIndex(southPosition)];
+  let centerVelocity = velocityAt(id.xy);
+  let eastFaceVelocity = 0.5 * (centerVelocity.x + velocityAt(eastPosition).x);
+  let westFaceVelocity = 0.5 * (velocityAt(westPosition).x + centerVelocity.x);
+  let southFaceVelocity = 0.5 * (centerVelocity.y + velocityAt(southPosition).y);
+  let northFaceVelocity = 0.5 * (velocityAt(northPosition).y + centerVelocity.y);
+  let eastFlux = eastFaceVelocity * select(east, center, eastFaceVelocity >= 0.0);
+  let westFlux = westFaceVelocity * select(center, west, westFaceVelocity >= 0.0);
+  let southFlux = southFaceVelocity * select(south, center, southFaceVelocity >= 0.0);
+  let northFlux = northFaceVelocity * select(center, north, northFaceVelocity >= 0.0);
+  let advection = -(eastFlux - westFlux) - (southFlux - northFlux);
+  let centerDiffusivity = diffusivityAt(id.xy);
+  let diffusion =
+    0.5 * (centerDiffusivity + diffusivityAt(westPosition)) * (west - center) +
+    0.5 * (centerDiffusivity + diffusivityAt(eastPosition)) * (east - center) +
+    0.5 * (centerDiffusivity + diffusivityAt(northPosition)) * (north - center) +
+    0.5 * (centerDiffusivity + diffusivityAt(southPosition)) * (south - center);
+  temperatureDestination[index] = center + flow.timestep * (advection + diffusion);
+}
+`;
+
 export const phaseDependentCollisionShader = /* wgsl */ `
 struct FlowUniforms {
   grid: vec2<u32>,

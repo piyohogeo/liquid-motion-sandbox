@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { periodicThermalModeTemperature } from "../reference/thermal-diffusion";
 import {
   advancePeriodicDiffusion,
+  advancePeriodicPhaseDependentDiffusion,
   evaluateDiffusionStability,
   type ExplicitDiffusionGrid,
   type ExplicitDiffusionStep,
@@ -82,6 +83,77 @@ describe("explicit periodic thermal diffusion candidate", () => {
     expect(() => advancePeriodicDiffusion(source, grid, step)).toThrow(
       "non-finite",
     );
+  });
+});
+
+describe("phase-dependent periodic thermal diffusion", () => {
+  it("matches constant diffusion for either uniform phase", () => {
+    const source = createSineField();
+    const expected = advancePeriodicDiffusion(source, grid, step);
+    for (const phaseValue of [0, 1]) {
+      const phase = new Float64Array(source.length).fill(phaseValue);
+      const result = advancePeriodicPhaseDependentDiffusion(
+        source,
+        phase,
+        grid,
+        {
+          carrierThermalDiffusivity: step.thermalDiffusivity,
+          waxThermalDiffusivity: step.thermalDiffusivity,
+          timestep: step.timestep,
+        },
+      );
+      expect([...result]).toEqual([...expected]);
+    }
+  });
+
+  it("preserves mean temperature across a discontinuous phase field", () => {
+    const phase = new Float64Array(grid.width * grid.height);
+    for (let y = 0; y < grid.height; y += 1) {
+      for (let x = 0; x < grid.width; x += 1) {
+        phase[y * grid.width + x] = x < grid.width / 2 ? 0 : 1;
+      }
+    }
+    const initial = createSineField();
+    const initialMean = mean(initial);
+    let current = initial;
+    for (let iteration = 0; iteration < 100; iteration += 1) {
+      current = advancePeriodicPhaseDependentDiffusion(current, phase, grid, {
+        carrierThermalDiffusivity: 0.01,
+        waxThermalDiffusivity: 0.02,
+        timestep: step.timestep,
+      });
+    }
+
+    expect(mean(current)).toBeCloseTo(initialMean, 14);
+    expect(Math.max(...current) - Math.min(...current)).toBeLessThan(
+      Math.max(...initial) - Math.min(...initial),
+    );
+  });
+
+  it("validates phase values and stability using the faster material", () => {
+    const source = createSineField();
+    const phase = new Float64Array(source.length);
+    phase[3] = Number.NaN;
+    expect(() =>
+      advancePeriodicPhaseDependentDiffusion(source, phase, grid, {
+        carrierThermalDiffusivity: 0.01,
+        waxThermalDiffusivity: 0.02,
+        timestep: step.timestep,
+      }),
+    ).toThrow("Phase field");
+
+    expect(() =>
+      advancePeriodicPhaseDependentDiffusion(
+        source,
+        new Float64Array(source.length),
+        grid,
+        {
+          carrierThermalDiffusivity: 0.01,
+          waxThermalDiffusivity: 0.2,
+          timestep: 1,
+        },
+      ),
+    ).toThrow("exceeds 0.5");
   });
 });
 

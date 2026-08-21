@@ -38,6 +38,8 @@ const testReset = process.env.LIQUID_MOTION_TEST_RESET === "true";
 const testPhase3Controls =
   process.env.LIQUID_MOTION_TEST_PHASE3_CONTROLS !== "false";
 const cycleThermalDiffusivity = process.env.LIQUID_MOTION_CYCLE_DIFFUSIVITY;
+const cycleWaxThermalDiffusivity =
+  process.env.LIQUID_MOTION_CYCLE_WAX_DIFFUSIVITY;
 const cycleBuoyancyStrength = process.env.LIQUID_MOTION_CYCLE_BUOYANCY;
 const cycleHeaterWidth = process.env.LIQUID_MOTION_CYCLE_HEATER_WIDTH;
 const cycleSideTemperature = process.env.LIQUID_MOTION_CYCLE_SIDE_TEMPERATURE;
@@ -242,6 +244,10 @@ try {
       .fill(String(Number(cycleBuoyancyStrength)));
     phase3CycleCandidate = {
       thermalDiffusivity: Number(cycleThermalDiffusivity),
+      waxThermalDiffusivity:
+        cycleWaxThermalDiffusivity === undefined
+          ? null
+          : Number(cycleWaxThermalDiffusivity),
       buoyancyStrength: Number(cycleBuoyancyStrength),
       heaterWidth:
         cycleHeaterWidth === undefined ? null : Number(cycleHeaterWidth),
@@ -255,6 +261,11 @@ try {
       await page
         .locator("#heater-width")
         .fill(String(Number(cycleHeaterWidth)));
+    }
+    if (cycleWaxThermalDiffusivity !== undefined) {
+      await page
+        .locator("#wax-thermal-diffusivity")
+        .fill(String(Number(cycleWaxThermalDiffusivity)));
     }
     if (cycleWaxRelaxationTime !== undefined) {
       await page
@@ -277,6 +288,7 @@ try {
     await page.locator("#heater-temperature").fill("0.9");
     await page.locator("#side-temperature").fill("0.1");
     await page.locator("#thermal-diffusivity").fill("0.04");
+    await page.locator("#wax-thermal-diffusivity").fill("0.12");
     await page.locator("#buoyancy-strength").fill("0.0003");
     await page.locator("#wax-relaxation-time").fill("1.5");
     phase3ControlsTested = await page.evaluate(() => ({
@@ -289,6 +301,9 @@ try {
         ?.textContent,
       thermalDiffusivity: document.querySelector("#thermal-diffusivity-value")
         ?.textContent,
+      waxThermalDiffusivity: document.querySelector(
+        "#wax-thermal-diffusivity-value",
+      )?.textContent,
       buoyancyStrength: document.querySelector("#buoyancy-strength-value")
         ?.textContent,
       waxRelaxationTime: document.querySelector("#wax-relaxation-time-value")

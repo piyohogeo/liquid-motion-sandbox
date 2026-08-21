@@ -1,5 +1,6 @@
 export interface LiquidMotionCycleParameters {
   thermalDiffusivity: number;
+  waxThermalDiffusivity: number;
   buoyancyStrength: number;
   waxRelaxationTime: number;
 }
@@ -7,6 +8,7 @@ export interface LiquidMotionCycleParameters {
 export const DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS: LiquidMotionCycleParameters =
   {
     thermalDiffusivity: 0.08,
+    waxThermalDiffusivity: 0.08,
     buoyancyStrength: 0.0003,
     waxRelaxationTime: 1.1,
   };
@@ -18,6 +20,9 @@ export const validateLiquidMotionCycleParameters = (
     !Number.isFinite(parameters.thermalDiffusivity) ||
     parameters.thermalDiffusivity < 0.005 ||
     parameters.thermalDiffusivity > 0.2 ||
+    !Number.isFinite(parameters.waxThermalDiffusivity) ||
+    parameters.waxThermalDiffusivity < 0.005 ||
+    parameters.waxThermalDiffusivity > 0.2 ||
     !Number.isFinite(parameters.buoyancyStrength) ||
     parameters.buoyancyStrength < 0 ||
     parameters.buoyancyStrength > 0.001 ||

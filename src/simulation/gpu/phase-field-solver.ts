@@ -15,12 +15,10 @@ import {
   phaseFieldDiagnosticsShader,
   phaseFieldRenderShader,
   phaseFieldUpdateShader,
+  phaseTemperatureTransportShader,
   temperatureInteractionShader,
 } from "./phase-field-shaders";
-import {
-  streamingShader,
-  temperatureTransportShader,
-} from "./single-phase-shaders";
+import { streamingShader } from "./single-phase-shaders";
 
 export const PHASE_FIELD_WIDTH = 256;
 export const PHASE_FIELD_HEIGHT = 512;
@@ -89,7 +87,10 @@ export class PhaseFieldSolver {
   private readonly diagnosticBuffer: GPUBuffer;
   private readonly temperatureInteractionUniformBuffer: GPUBuffer;
   private readonly updateBindGroups: [GPUBindGroup, GPUBindGroup];
-  private readonly temperatureBindGroups: [GPUBindGroup, GPUBindGroup];
+  private readonly temperatureBindGroups: [
+    [GPUBindGroup, GPUBindGroup],
+    [GPUBindGroup, GPUBindGroup],
+  ];
   private readonly collisionBindGroups: [
     [GPUBindGroup, GPUBindGroup],
     [GPUBindGroup, GPUBindGroup],
@@ -216,7 +217,9 @@ export class PhaseFieldSolver {
       label: "Phase 2 temperature transport",
       layout: "auto",
       compute: {
-        module: device.createShaderModule({ code: temperatureTransportShader }),
+        module: device.createShaderModule({
+          code: phaseTemperatureTransportShader,
+        }),
       },
     });
     this.collisionPipeline = device.createComputePipeline({
@@ -309,7 +312,7 @@ export class PhaseFieldSolver {
         ],
       });
     this.updateBindGroups = [updateGroup(0), updateGroup(1)];
-    const temperatureGroup = (source: 0 | 1): GPUBindGroup =>
+    const temperatureGroup = (source: 0 | 1, phase: 0 | 1): GPUBindGroup =>
       device.createBindGroup({
         layout: this.temperaturePipeline.getBindGroupLayout(0),
         entries: [
@@ -320,6 +323,8 @@ export class PhaseFieldSolver {
           },
           { binding: 2, resource: { buffer: this.distributionBuffers[0] } },
           { binding: 3, resource: { buffer: this.flowUniformBuffer } },
+          { binding: 4, resource: { buffer: this.phaseBuffers[phase] } },
+          { binding: 5, resource: { buffer: this.materialUniformBuffer } },
         ],
       });
     const collisionGroup = (temperature: 0 | 1, phase: 0 | 1): GPUBindGroup =>
@@ -337,7 +342,10 @@ export class PhaseFieldSolver {
           { binding: 5, resource: { buffer: this.materialUniformBuffer } },
         ],
       });
-    this.temperatureBindGroups = [temperatureGroup(0), temperatureGroup(1)];
+    this.temperatureBindGroups = [
+      [temperatureGroup(0, 0), temperatureGroup(0, 1)],
+      [temperatureGroup(1, 0), temperatureGroup(1, 1)],
+    ];
     this.collisionBindGroups = [
       [collisionGroup(0, 0), collisionGroup(0, 1)],
       [collisionGroup(1, 0), collisionGroup(1, 1)],
@@ -710,7 +718,9 @@ export class PhaseFieldSolver {
         pass.setPipeline(this.temperaturePipeline);
         pass.setBindGroup(
           0,
-          this.temperatureBindGroups[this.temperatureSourceIndex],
+          this.temperatureBindGroups[this.temperatureSourceIndex][
+            this.phaseSourceIndex
+          ],
         );
         pass.dispatchWorkgroups(
           Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
@@ -1031,6 +1041,13 @@ export class PhaseFieldSolver {
         this.scenario === "controlled-fall"
         ? 1
         : 0,
+      true,
+    );
+    view.setFloat32(
+      36,
+      this.scenario === "liquid-motion"
+        ? this.cycleParameters.waxThermalDiffusivity
+        : 0.02,
       true,
     );
     this.device.queue.writeBuffer(this.materialUniformBuffer, 0, data);
