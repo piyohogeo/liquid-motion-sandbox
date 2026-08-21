@@ -365,6 +365,54 @@ as well as cooling and therefore did not shorten heater return. Candidate L is
 rejected for the sustained default, while the independent control and
 conservative formulation are retained.
 
+## Finite thermal-boundary coupling
+
+The Phase 3 temperature pass now exposes independent heater and cooling
+couplings in `[0, 1]`. After advection and diffusion, a boundary cell is
+linearly relaxed toward its configured reservoir temperature. Coupling `1`
+exactly preserves the previous fixed-temperature boundary, while coupling `0`
+leaves the transported value unchanged. The coupling is a per-lattice-step
+numerical boundary control, not a calibrated SI heat-transfer coefficient. It
+is constant throughout a run and does not script a heating cycle.
+
+The heater coupling applies only to the configured bottom segment. Cooling
+coupling applies to the top, side walls, and the non-heater portion of the
+bottom wall. CPU tests cover the relaxation endpoints, interpolation, bounds,
+and localized boundary target. Playwright verified both live controls together
+with pause, single-step, and pointer heat/cool operations. The GPU path retains
+four passes per step and 12 MiB of primary Low-tier fields.
+
+Candidate M first widened Candidate K's fixed-temperature heater from 45% to
+80% without changing boundary coupling. It heated through the density
+crossover after 77.8 seconds, peaked at `0.6906`, and remained at `0.6622`
+after five minutes without cooling through the crossover. Wider contact alone
+is therefore rejected as excessive heating.
+
+Candidate O retained Candidate K's 45% heater and reduced only cooling coupling
+to `0.90`. Its five-minute trajectory remained effectively identical to the
+fixed-temperature boundary: it heated through after 88.9 seconds, peaked at
+`0.6324`, cooled through after 298.0 seconds, and ended at `0.5956`. Repeated
+per-step relaxation makes coupling values near one behave as a strong
+reservoir.
+
+Candidate P reduced cooling coupling to `0.05`, retaining heater coupling
+`1.0`, carrier and wax diffusivity `0.08`, side temperature `0.15`, 45% heater
+width, `3e-4` buoyancy, wax relaxation time `1.1`, and the side-far layout. In
+five minutes it peaked at `0.6391` and remained just above the density
+crossover at `0.6068`. The 15-minute run then heated through after 86.9
+seconds, cooled through after 311.1 seconds, reached its highest centroid at
+`-5.768` cells after 562.5 seconds, and recovered 5.956 cells downward. It
+completed 54,028 steps with final temperature `0.4143`, maximum speed
+`2.337e-2`, worst phase-mass drift `1.401e-6`, zero non-finite cells, and no
+browser errors.
+
+Candidate P passes the first heat-rise-cool-sink reversal, but the final
+temperature improves on Candidate K's 15-minute `0.4032` by only `0.0111` and
+does not reheat through the crossover. It is not promoted to the sustained
+default. Further coupling exploration needs finer resolution below `0.05` or
+a timestep-independent boundary-timescale parameter before another 30-minute
+acceptance run.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
