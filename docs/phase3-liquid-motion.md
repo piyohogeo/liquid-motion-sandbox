@@ -437,6 +437,23 @@ result remains false because one display-only sample at 405 seconds fell to
 acceptance rule is not relaxed for this result. The minimum temperature still
 occurs at the final sample and no second heating crossover is present.
 
+An independent 15-minute repeat reproduced the physical trajectory: heating
+through at 83.6 seconds, cooling through at 352.6 seconds, highest centroid
+`-7.840` cells at 706.8 seconds, 2.146 cells downward recovery, and final
+temperature `0.4447`. It completed 54,022 steps with worst mass drift
+`1.503e-6`, zero non-finite cells, and no browser errors. Formal performance
+again failed, this time from two display-only samples at 53.9 and 43.9 FPS.
+Both samples retained 59.9 submitted steps/s and 0.13 ms reported GPU step
+time. Because the all-samples display threshold failed in two independent
+runs, Candidate Q is not promoted and the planned response-time `130` run is
+deferred rather than bypassing the acceptance gate.
+
+The phase-cycle analyzer now reports minimum, first percentile, fifth
+percentile, and below-threshold sample count separately for display FPS and
+submitted simulation steps. The existing all-samples acceptance expression is
+unchanged; the additional statistics distinguish presentation scheduling
+outliers from simulation-throughput loss without changing a result to pass.
+
 Candidate R selected cooling response time `40` inside that bracket. Its
 five-minute screen heated through after 85.6 seconds, peaked at `0.6444`, and
 cooled to `0.6167`, clearly descending but still above the crossover. The

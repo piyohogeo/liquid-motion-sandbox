@@ -13,6 +13,15 @@ const finite = (key) => samples.every((sample) => Number.isFinite(sample[key]));
 const values = (key) => samples.map((sample) => sample[key]);
 const minimum = (key) => Math.min(...values(key));
 const maximum = (key) => Math.max(...values(key));
+const percentile = (key, fraction) => {
+  const sorted = [...values(key)].sort((left, right) => left - right);
+  const position = (sorted.length - 1) * fraction;
+  const lowerIndex = Math.floor(position);
+  const upperIndex = Math.ceil(position);
+  const lower = sorted[lowerIndex];
+  const upper = sorted[upperIndex];
+  return lower + (upper - lower) * (position - lowerIndex);
+};
 const crossoverTemperature = 0.597561;
 const crossingIndex = (startIndex, direction) => {
   for (
@@ -162,6 +171,22 @@ const summary = {
   phaseTemperature: {
     minimum: minimum("phaseAverageTemperature"),
     final: finalSample.phaseAverageTemperature,
+  },
+  performance: {
+    displayFps: {
+      minimum: minimum("displayFps"),
+      p01: percentile("displayFps", 0.01),
+      p05: percentile("displayFps", 0.05),
+      below55Samples: samples.filter((sample) => sample.displayFps < 55).length,
+    },
+    submittedStepsPerSecond: {
+      minimum: minimum("submittedStepsPerSecond"),
+      p01: percentile("submittedStepsPerSecond", 0.01),
+      p05: percentile("submittedStepsPerSecond", 0.05),
+      below55Samples: samples.filter(
+        (sample) => sample.submittedStepsPerSecond < 55,
+      ).length,
+    },
   },
   maximumSpeed: maximum("maximumSpeed"),
   worstAbsoluteMassDrift: Math.max(...values("phaseMassDrift").map(Math.abs)),
