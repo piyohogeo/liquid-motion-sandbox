@@ -439,6 +439,21 @@ the minimum still occurs at the final sample and no second heating crossover
 is present. It is the best temperature-retaining first-reversal candidate so
 far, but it is not yet a sustained-cycle result.
 
+Candidate S raised cooling response time to `70`. In 15 minutes it heated
+through after 84.8 seconds, peaked at `0.6509`, cooled through after 338.8
+seconds, and reached its highest centroid at `-7.013` cells after 651.8
+seconds. It then recovered 3.361 cells downward over a longest run of 155
+samples. The run completed 54,030 steps with final temperature `0.4346`,
+maximum speed `2.301e-2`, worst mass drift `1.503e-6`, zero non-finite cells,
+59.9 submitted steps/s, 0.13 ms reported GPU step time, and no browser errors.
+
+Candidate S passes the first reversal and raises the 15-minute final
+temperature by `0.0110` over Candidate R. The tradeoff is a 52-second later
+highest point and 1.462 cells less downward recovery. Its minimum temperature
+still occurs at the final sample and it does not reheat through the crossover.
+It is the current temperature-retaining first-reversal upper candidate, not a
+sustained-cycle acceptance result.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
