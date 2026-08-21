@@ -14,8 +14,8 @@ struct FlowUniforms {
   heaterCenterX: f32,
   heaterWidth: f32,
   sideTemperature: f32,
-  heaterCoupling: f32,
-  coolingCoupling: f32,
+  heaterResponseTime: f32,
+  coolingResponseTime: f32,
   padding0: u32,
   padding1: u32,
   padding2: u32,
@@ -64,6 +64,13 @@ fn diffusivityAt(position: vec2<u32>) -> f32 {
   );
 }
 
+fn couplingForResponseTime(responseTime: f32) -> f32 {
+  if (responseTime <= 0.0) {
+    return 1.0;
+  }
+  return 1.0 - exp(-flow.timestep / responseTime);
+}
+
 fn velocityAt(position: vec2<u32>) -> vec2<f32> {
   let offset = cellIndex(position) * 9u;
   let f0 = distributions[offset];
@@ -93,11 +100,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   var boundaryTarget = temperatureSource[index];
-  var boundaryCoupling = 0.0;
+  var boundaryResponseTime = -1.0;
   if (flow.scenario == 5u) {
     if (id.y == 0u) {
       boundaryTarget = flow.topTemperature;
-      boundaryCoupling = flow.coolingCoupling;
+      boundaryResponseTime = flow.coolingResponseTime;
     } else if (id.y + 1u == flow.grid.y) {
       let horizontal = f32(id.x) / f32(flow.grid.x - 1u);
       let onHeater = abs(horizontal - flow.heaterCenterX) <= 0.5 * flow.heaterWidth;
@@ -106,14 +113,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         flow.bottomTemperature,
         onHeater,
       );
-      boundaryCoupling = select(
-        flow.coolingCoupling,
-        flow.heaterCoupling,
+      boundaryResponseTime = select(
+        flow.coolingResponseTime,
+        flow.heaterResponseTime,
         onHeater,
       );
     } else if (id.x == 0u || id.x + 1u == flow.grid.x) {
       boundaryTarget = flow.sideTemperature;
-      boundaryCoupling = flow.coolingCoupling;
+      boundaryResponseTime = flow.coolingResponseTime;
     }
   }
   if (
@@ -162,11 +169,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     0.5 * (centerDiffusivity + diffusivityAt(northPosition)) * (north - center) +
     0.5 * (centerDiffusivity + diffusivityAt(southPosition)) * (south - center);
   let transported = center + flow.timestep * (advection + diffusion);
-  temperatureDestination[index] = mix(
-    transported,
-    boundaryTarget,
-    boundaryCoupling,
+  let boundaryCoupling = select(
+    couplingForResponseTime(boundaryResponseTime),
+    0.0,
+    boundaryResponseTime < 0.0,
   );
+  temperatureDestination[index] = mix(transported, boundaryTarget, boundaryCoupling);
 }
 `;
 

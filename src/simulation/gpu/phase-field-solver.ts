@@ -1006,8 +1006,8 @@ export class PhaseFieldSolver {
     view.setFloat32(48, thermalBoundary.heaterCenterX, true);
     view.setFloat32(52, thermalBoundary.heaterWidth, true);
     view.setFloat32(56, thermalBoundary.sideTemperature, true);
-    view.setFloat32(60, thermalBoundary.heaterCoupling, true);
-    view.setFloat32(64, thermalBoundary.coolingCoupling, true);
+    view.setFloat32(60, thermalBoundary.heaterResponseTime, true);
+    view.setFloat32(64, thermalBoundary.coolingResponseTime, true);
     this.device.queue.writeBuffer(this.flowUniformBuffer, 0, data);
   }
 

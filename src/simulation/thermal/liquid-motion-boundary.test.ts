@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   boundaryTemperatureAt,
-  coupleBoundaryTemperature,
+  boundaryCouplingForTimestep,
   DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
+  relaxBoundaryTemperature,
   validateLiquidMotionThermalBoundary,
 } from "./liquid-motion-boundary";
 
@@ -33,11 +34,22 @@ describe("liquid-motion thermal boundary", () => {
     expect(boundaryTemperatureAt(5, 20, 11, 21, boundary)).toBe(0.05);
   });
 
-  it("relaxes transported wall temperature toward its target", () => {
-    expect(coupleBoundaryTemperature(0.4, 1, 0)).toBe(0.4);
-    expect(coupleBoundaryTemperature(0.4, 1, 0.25)).toBeCloseTo(0.55, 14);
-    expect(coupleBoundaryTemperature(0.4, 1, 1)).toBe(1);
-    expect(() => coupleBoundaryTemperature(0.4, 1, -0.01)).toThrow("bounded");
+  it("derives timestep-independent relaxation from response time", () => {
+    expect(boundaryCouplingForTimestep(1, 0)).toBe(1);
+    expect(boundaryCouplingForTimestep(1, 20)).toBeCloseTo(
+      1 - Math.exp(-1 / 20),
+      14,
+    );
+    expect(boundaryCouplingForTimestep(0.5, 20)).toBeCloseTo(
+      1 - Math.exp(-0.5 / 20),
+      14,
+    );
+    expect(relaxBoundaryTemperature(0.4, 1, 1, 0)).toBe(1);
+    expect(relaxBoundaryTemperature(0.4, 1, 1, 20)).toBeCloseTo(
+      0.4 + (1 - Math.exp(-1 / 20)) * 0.6,
+      14,
+    );
+    expect(() => boundaryCouplingForTimestep(1, -0.01)).toThrow("bounded");
   });
 
   it("rejects unsafe boundary values and coordinates", () => {
@@ -59,7 +71,7 @@ describe("liquid-motion thermal boundary", () => {
     expect(() =>
       validateLiquidMotionThermalBoundary({
         ...DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
-        coolingCoupling: 1.01,
+        coolingResponseTime: 601,
       }),
     ).toThrow("bounded");
   });

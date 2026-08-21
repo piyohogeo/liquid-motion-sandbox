@@ -42,9 +42,11 @@ const cycleWaxThermalDiffusivity =
   process.env.LIQUID_MOTION_CYCLE_WAX_DIFFUSIVITY;
 const cycleBuoyancyStrength = process.env.LIQUID_MOTION_CYCLE_BUOYANCY;
 const cycleHeaterWidth = process.env.LIQUID_MOTION_CYCLE_HEATER_WIDTH;
-const cycleHeaterCoupling = process.env.LIQUID_MOTION_CYCLE_HEATER_COUPLING;
+const cycleHeaterResponseTime =
+  process.env.LIQUID_MOTION_CYCLE_HEATER_RESPONSE_TIME;
 const cycleSideTemperature = process.env.LIQUID_MOTION_CYCLE_SIDE_TEMPERATURE;
-const cycleCoolingCoupling = process.env.LIQUID_MOTION_CYCLE_COOLING_COUPLING;
+const cycleCoolingResponseTime =
+  process.env.LIQUID_MOTION_CYCLE_COOLING_RESPONSE_TIME;
 const cycleWaxRelaxationTime =
   process.env.LIQUID_MOTION_CYCLE_WAX_RELAXATION_TIME;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
@@ -253,27 +255,29 @@ try {
       buoyancyStrength: Number(cycleBuoyancyStrength),
       heaterWidth:
         cycleHeaterWidth === undefined ? null : Number(cycleHeaterWidth),
-      heaterCoupling:
-        cycleHeaterCoupling === undefined ? null : Number(cycleHeaterCoupling),
+      heaterResponseTime:
+        cycleHeaterResponseTime === undefined
+          ? null
+          : Number(cycleHeaterResponseTime),
       layout: cycleLayout,
       sideTemperature:
         cycleSideTemperature === undefined
           ? null
           : Number(cycleSideTemperature),
-      coolingCoupling:
-        cycleCoolingCoupling === undefined
+      coolingResponseTime:
+        cycleCoolingResponseTime === undefined
           ? null
-          : Number(cycleCoolingCoupling),
+          : Number(cycleCoolingResponseTime),
     };
     if (cycleHeaterWidth !== undefined) {
       await page
         .locator("#heater-width")
         .fill(String(Number(cycleHeaterWidth)));
     }
-    if (cycleHeaterCoupling !== undefined) {
+    if (cycleHeaterResponseTime !== undefined) {
       await page
-        .locator("#heater-coupling")
-        .fill(String(Number(cycleHeaterCoupling)));
+        .locator("#heater-response-time")
+        .fill(String(Number(cycleHeaterResponseTime)));
     }
     if (cycleWaxThermalDiffusivity !== undefined) {
       await page
@@ -290,10 +294,10 @@ try {
         .locator("#side-temperature")
         .fill(String(Number(cycleSideTemperature)));
     }
-    if (cycleCoolingCoupling !== undefined) {
+    if (cycleCoolingResponseTime !== undefined) {
       await page
-        .locator("#cooling-coupling")
-        .fill(String(Number(cycleCoolingCoupling)));
+        .locator("#cooling-response-time")
+        .fill(String(Number(cycleCoolingResponseTime)));
     }
     phase3CycleCandidate.waxRelaxationTime =
       cycleWaxRelaxationTime === undefined
@@ -304,9 +308,9 @@ try {
     await page.locator("#heater-position").fill("0.3");
     await page.locator("#heater-width").fill("0.25");
     await page.locator("#heater-temperature").fill("0.9");
-    await page.locator("#heater-coupling").fill("0.8");
+    await page.locator("#heater-response-time").fill("25");
     await page.locator("#side-temperature").fill("0.1");
-    await page.locator("#cooling-coupling").fill("0.6");
+    await page.locator("#cooling-response-time").fill("100");
     await page.locator("#thermal-diffusivity").fill("0.04");
     await page.locator("#wax-thermal-diffusivity").fill("0.12");
     await page.locator("#buoyancy-strength").fill("0.0003");
@@ -317,12 +321,13 @@ try {
       heaterWidth: document.querySelector("#heater-width-value")?.textContent,
       heaterTemperature: document.querySelector("#heater-temperature-value")
         ?.textContent,
-      heaterCoupling: document.querySelector("#heater-coupling-value")
+      heaterResponseTime: document.querySelector("#heater-response-time-value")
         ?.textContent,
       sideTemperature: document.querySelector("#side-temperature-value")
         ?.textContent,
-      coolingCoupling: document.querySelector("#cooling-coupling-value")
-        ?.textContent,
+      coolingResponseTime: document.querySelector(
+        "#cooling-response-time-value",
+      )?.textContent,
       thermalDiffusivity: document.querySelector("#thermal-diffusivity-value")
         ?.textContent,
       waxThermalDiffusivity: document.querySelector(
