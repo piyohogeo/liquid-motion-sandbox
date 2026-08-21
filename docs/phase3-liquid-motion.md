@@ -219,6 +219,18 @@ with one transient 43.9 FPS / 49.9 steps/s scheduling sample among otherwise
 as the final Phase 3 default; the next candidate must shorten the thermal
 timescale and improve long-run mass retention.
 
+Candidate E tested whether increasing thermal diffusivity alone could shorten
+the cycle. It retained Candidate D's `3e-4` buoyancy and 80% heater width but
+raised diffusivity from `0.08` to the explicit-stencil limit of `0.20`. In a
+15-minute run it heated through the crossover after 30.1 seconds, but did not
+cool back through until 337.3 seconds. The warmer surrounding field prolonged
+the upward impulse: the centroid moved continuously to `-22.693` cells with no
+downward interval by the end. The run stayed finite and bounded with worst
+mass drift `1.500e-4`, but its final temperature was still `0.5161` and no
+second heating crossover occurred. Candidate E is rejected; further tuning
+should reduce momentum persistence and travel amplitude rather than increasing
+bulk thermal diffusion.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
