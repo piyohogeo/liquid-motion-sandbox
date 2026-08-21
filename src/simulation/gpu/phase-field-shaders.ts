@@ -116,11 +116,21 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       boundaryCoupling = flow.coolingCoupling;
     }
   }
-  if (flow.scenario != 2u && flow.scenario != 3u && id.y == 0u) {
+  if (
+    flow.scenario != 2u &&
+    flow.scenario != 3u &&
+    flow.scenario != 5u &&
+    id.y == 0u
+  ) {
     temperatureDestination[index] = flow.topTemperature;
     return;
   }
-  if (flow.scenario != 2u && flow.scenario != 3u && id.y + 1u == flow.grid.y) {
+  if (
+    flow.scenario != 2u &&
+    flow.scenario != 3u &&
+    flow.scenario != 5u &&
+    id.y + 1u == flow.grid.y
+  ) {
     temperatureDestination[index] = flow.bottomTemperature;
     return;
   }
