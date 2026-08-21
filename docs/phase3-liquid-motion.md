@@ -295,6 +295,29 @@ clamping the field. Side-layout candidates must be rerun with this correction;
 their earlier temperature and trajectory observations remain useful, but their
 mass-drift rejection is no longer representative of the corrected update.
 
+Candidate I (`layout=side-far`) moved the pool and heater to 40.625% domain
+width, leaving about 49 cells between the interface and left wall. With side
+temperature `0.05`, it heated through the crossover after 92 seconds, peaked
+at `0.6178`, cooled back through after 249 seconds, rose 4.186 cells, and
+returned 14.251 cells by 15 minutes. It remained overcooled at `0.3301`, but
+the compensated update held worst mass drift to `1.199e-6`, confirming the
+wall-focused improvement under moving thermal flow.
+
+Side-temperature bracketing at the same placement found `0.20` too warm at
+five minutes: the phase remained above the crossover at `0.6185`. Candidate K
+used the intermediate side temperature `0.15`. It crossed upward after 90
+seconds, peaked at `0.6323`, and cooled through after 299 seconds. In 15 minutes
+it rose 5.252 cells and descended 7.198 cells past that peak, satisfying the
+first heat-rise-cool-sink reversal with worst mass drift `1.401e-6`.
+
+The 30-minute Candidate K run reached 107,988 physical steps with zero
+non-finite or browser errors and worst mass drift `1.300e-6`. Temperature
+bottomed at `0.3899` after about 18.6 minutes and reheated to `0.4170`, while
+the centroid continued down to `+25.843` cells. It did not reach the second
+heating crossover. Candidate K is the best side-layout reversal so far, but
+side temperature `0.15` leaves the heater-side thermal equilibrium too cold
+for a sustained cycle; it is not promoted to the default.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
