@@ -86,8 +86,11 @@ const requestedLayout = new URLSearchParams(location.search).get("layout");
 const phase1Enabled = requestedSolver === "phase1";
 const phase3Enabled = requestedSolver === "phase3";
 const phase2Enabled = requestedSolver === "phase2" || phase3Enabled;
-const sideLayoutEnabled = phase3Enabled && requestedLayout === "side";
-const initialPoolCenterX = sideLayoutEnabled ? 0.3125 : 0.5;
+const sideLayoutEnabled =
+  phase3Enabled &&
+  (requestedLayout === "side" || requestedLayout === "side-near");
+const initialPoolCenterX =
+  requestedLayout === "side-near" ? 0.3125 : sideLayoutEnabled ? 0.375 : 0.5;
 const phaseFieldGrid =
   requestedQuality === "normal"
     ? { width: PHASE_FIELD_NORMAL_WIDTH, height: PHASE_FIELD_NORMAL_HEIGHT }
