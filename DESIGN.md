@@ -1,0 +1,626 @@
+# Liquid Motion Sandbox — Design
+
+Status: implementation-ready design draft
+
+Last updated: 2026-08-20
+
+Target: modern desktop browsers with WebGPU
+
+Primary stack: TypeScript, WGSL, Vite
+
+## 1. Product definition
+
+Liquid Motion Sandbox is a real-time two-dimensional thermal multiphase-fluid toy inspired by classic liquid-motion lamps. It runs in a rectangular planar world rather than attempting to be a literal cross-section of a three-dimensional lamp.
+
+The motion must emerge from coupled heat transport, density variation, buoyancy, viscosity, interfacial tension, and two-phase flow. Scripted metaballs may not be used as the source of the motion.
+
+The application is intended to be both:
+
+- a playful system in which users search for interesting parameter combinations; and
+- an inspectable numerical simulation with diagnostics that distinguish physical behavior from numerical artifacts.
+
+The complete initial recipe is shareable in a self-contained URL. The application remains a static site and performs simulation, rendering, capture, and recipe encoding locally.
+
+## 2. Product principles
+
+1. Show a playable result early. A phase is not complete merely because abstractions, tests, or diagnostic infrastructure exist.
+2. Measure actual display FPS and physical steps per second on the target GPU.
+3. Keep physical parameters, numerical parameters, and visual parameters visibly separate.
+4. Never hide behavior-shaping forces inside “physics” mode.
+5. Treat the 2D rectangular domain as the product, not as a disposable prototype for 3D.
+6. Shared URLs reproduce a recipe and initial state, not necessarily the exact future trajectory on every GPU.
+
+## 3. Scope
+
+### 3.1 Initial goals
+
+- Real-time WebGPU simulation in a rectangular 2D domain.
+- Organic rising, sinking, merging, stretching, necking, and breakup.
+- Bottom heating, top/side cooling, thermal advection, and diffusion.
+- Independent density–temperature and viscosity–temperature behavior for both phases.
+- User-adjustable physical, numerical, and visual parameters.
+- Direct heating/cooling, stirring, reset, pause, step, and gravity controls.
+- Versioned URL recipe sharing with deterministic procedural initialization.
+- PNG screenshots and short real-time video recording in the browser.
+- Static deployment, including GitHub Pages.
+
+### 3.2 Initial non-goals
+
+- Exact reproduction of any commercial lamp or proprietary fluid formula.
+- Three-dimensional or axisymmetric simulation.
+- Full radiative-transfer or wavelength-dependent optical heating.
+- Detailed bulb, coil, glass, and metal geometry.
+- Full solidification, latent heat, or an enthalpy–porosity model.
+- Bit-identical long-term evolution across browsers and GPU vendors.
+- Full live-grid snapshots embedded in URLs.
+- Accounts, server-side simulation, multiplayer, or a cloud preset database.
+- Deterministic offline video rendering.
+
+### 3.3 Naming
+
+The product name is **Liquid Motion Sandbox**. Use “liquid-motion lamp” as the generic object description. “Lava lamp” may appear descriptively in explanatory copy such as “inspired by classic lava lamps,” but must not be presented as the application brand or imply affiliation with a lamp manufacturer.
+
+## 4. Interpretation of the 2D world
+
+This is a planar fluid, not a meridional slice of a cylindrical vessel. Interface curvature, drag, breakup topology, and flow bypass differ from 3D. Consequently, visually successful 2D parameters must not be presented as predictions for a real lamp.
+
+The planar model is intentional because it provides:
+
+- direct visibility of the complete state;
+- higher practical resolution in a browser;
+- immediate interaction with heat, momentum, and gravity;
+- fast parameter exploration;
+- compact procedural recipes; and
+- clear diagnostic overlays.
+
+## 5. Simulation model
+
+### 5.1 State fields
+
+Each grid cell stores or derives:
+
+- `phi`: phase/order parameter, with 0 for carrier liquid and 1 for wax-like liquid;
+- `temperature`;
+- two-dimensional velocity;
+- density derived from phase and temperature;
+- viscosity derived from phase and temperature;
+- solid/wall classification;
+- heater/cooler strength where applicable; and
+- mesoscopic LBM distributions.
+
+Use ping-pong GPU resources for fields updated from a previous state. Keep full simulation fields GPU-resident and read back only compact diagnostics.
+
+### 5.2 Initial numerical formulation
+
+- Hydrodynamics: D2Q9 lattice Boltzmann method.
+- Interface: conservative Allen–Cahn phase-field equation.
+- Temperature: advection–diffusion, implemented with either compact thermal LBM or a finite-difference/finite-volume compute pass after benchmarking.
+- Capillarity: a phase-field-consistent continuum force.
+- Buoyancy: body force from phase- and temperature-dependent density.
+- Walls: no-slip hydrodynamic boundary with configurable thermal boundary.
+
+Conservative Allen–Cahn is the initial direction because it avoids the fourth-order spatial operator of Cahn–Hilliard and should be cheaper and easier to stabilize in WebGPU.
+
+### 5.3 Conceptual step order
+
+1. Apply heater, cooler, and wall heat transfer.
+2. Advect and diffuse temperature.
+3. Evaluate phase-dependent density and viscosity.
+4. Compute phase gradients and capillary force.
+5. Compute buoyancy and any explicitly enabled thermocapillary force.
+6. Perform D2Q9 collision and streaming.
+7. Advect and regularize the conservative Allen–Cahn field.
+8. Apply wall, obstacle, wetting, and interaction boundaries.
+9. Periodically reduce diagnostics on the GPU.
+
+The selected ordering, forcing scheme, and temporal integration must be recorded because they affect stability and reproducibility.
+
+### 5.4 Density and buoyancy
+
+The phases have independent density curves:
+
+```text
+rhoCarrier(T)
+rhoWax(T)
+```
+
+The wax-like phase can be heavier at low temperature and lighter at high temperature. The density crossover temperature is a first-class UI value because it controls the rise–cool–sink cycle.
+
+Initial curve representation may be either:
+
+- a reference density plus thermal expansion coefficient; or
+- a small piecewise-linear curve.
+
+The advanced UI should show the crossing point and warn if no crossing exists inside the simulated temperature range.
+
+### 5.5 Viscosity
+
+Both phases have independent temperature-dependent viscosity. Controls spanning orders of magnitude use logarithmic sliders.
+
+The first release treats both phases as liquids. A later simplified softening mode may raise wax viscosity sharply below a configurable temperature range. Phase change is not required to obtain persistence or inertia: momentum is already part of the fluid state. Phase change should be introduced only if it improves the desired cycle or models sticking/solid pooling that the liquid-only system cannot provide.
+
+### 5.6 Interface
+
+The interface must support:
+
+- coalescence without blob objects;
+- necking and breakup;
+- bounded phase-mass drift;
+- configurable interfacial tension;
+- configurable diffuse-interface width in grid cells; and
+- optional contact-angle/wetting behavior.
+
+Interface width and Allen–Cahn mobility are numerical controls, not material properties. They must be stored and presented separately from physical surface tension.
+
+### 5.7 Thermal boundaries and heating
+
+Initial heating is a bottom heat-flux or temperature boundary with configurable width, horizontal position, and profile. Top and side cooling use fixed-temperature or heat-transfer-coefficient boundaries.
+
+This deliberately replaces detailed bulb radiation, wavelength-dependent absorption, glass conduction, and base geometry with an effective boundary condition. A later physical calibration mode may expose measured heater heat flux and external heat-transfer coefficients. Full optical transport is out of scope unless experiments show that its spatial selectivity materially changes behavior that an effective boundary cannot reproduce.
+
+### 5.8 Default Phase 3 initial condition
+
+The default `?solver=phase3` state is a horizontally uniform, bottom-connected
+wax-like layer with carrier liquid above it. Wax amount is specified as a
+fraction of domain height, never as a droplet radius. With normalized vertical
+coordinate `y` increasing from the top, layer height `h`, interface center
+`yc = 1 - h`, and normalized diffuse width `w`, initialization uses
+
+```text
+phi(y) = 0.5 * [1 + tanh(2 * (y - yc) / w)].
+```
+
+The same value is assigned to every cell in a row. Therefore the initial
+`phi = 0.5` contour is horizontal, the wax-like phase touches the whole bottom
+edge, and the carrier phase occupies the upper domain. The default contains no
+droplet, protrusion, neck, gap, geometric noise, or random phase perturbation.
+Any retained blob setup must have an explicit diagnostic case name and must
+never be an implicit fallback for Phase 3.
+
+The initial candidate is `h = 0.08`, `T = 0.55`, and
+`w = 6 / 512 = 0.01171875`. Because `h` and `w` are domain fractions, Low uses
+a 6-cell interface and Normal uses a 12-cell interface while preserving the
+same normalized geometry. These values, including finite and bounded checks,
+are validated before the WebGPU adapter/device and field buffers are requested.
+
+Default Physical and Sandbox motion must emerge from the disclosed thermal,
+density, momentum, capillary, and phase-field equations. Scripted motion,
+hidden upward forces, timed splitting or phase cutting, shape-producing clamps,
+periodically switched or wax-following heaters, and pre-shaped detachments are
+not allowed. Any future assisted term must be named, independently switchable,
+shown with its equation in the UI, and serialized separately; it is not part of
+the default exploration path.
+
+## 6. Modes
+
+### Physical
+
+- No hidden blob forces or scripted split/merge behavior.
+- Fixed simulation timestep.
+- Only documented model terms affect motion.
+- Slider ranges may be constrained for numerical validity.
+
+### Sandbox
+
+- Same governing equations with wider, potentially nonphysical ranges.
+- Default exploration and sharing mode.
+
+### Assisted
+
+- Optional disclosed stabilizers or weak behavioral assistance.
+- Every assistance term is independently switchable and serialized.
+- UI states the equation or force being changed.
+
+### Visual
+
+- Changes rendering only.
+- Never modifies simulation state.
+
+## 7. User interface
+
+### 7.1 Basic behavior controls
+
+- Heat
+- Cooling
+- Buoyancy
+- Wax amount
+- Wax viscosity
+- Carrier viscosity
+- Surface tension
+- Thermal diffusion
+- Interface mobility
+- Gravity direction and strength
+- Time scale
+- Heater width and position
+
+Every control has reset-to-default. Logarithmic quantities use logarithmic sliders. Tooltips explain whether a control is physical, numerical, assisted, or visual.
+
+### 7.2 Advanced controls
+
+- Density–temperature curves for both phases
+- Viscosity–temperature curves for both phases
+- Thermal conductivity and heat capacity
+- Interfacial tension and optional temperature coefficient
+- Phase-field interface width
+- Allen–Cahn mobility
+- Wall contact angle
+- Boundary types and coefficients
+- Grid resolution
+- Fixed timestep
+- Substeps per display frame
+- LBM collision and stability settings
+
+### 7.3 Direct tools
+
+Initial tools:
+
+- Add/remove wax-like phase
+- Heat/cool locally
+- Push/stir with a pointer gesture
+- Pause and single-step
+- Reset current recipe and seed
+- Reroll seed while preserving parameters
+- Tilt or temporarily reverse gravity
+
+Later tools may add obstacles, wetting regions, multiple sources, and shake impulses. Arbitrary painted fields are not part of a compact shared recipe unless represented procedurally.
+
+### 7.4 Diagnostics
+
+Overlays:
+
+- Phase field
+- Temperature
+- Velocity magnitude and vectors/streamlines
+- Density difference/buoyancy
+- Vorticity
+- Interface curvature or capillary-force magnitude
+- Solid and heater masks
+
+Runtime metrics:
+
+- Display FPS
+- Physical steps per second
+- GPU time per step where timestamp queries exist
+- Maximum lattice velocity/Mach indicator
+- Temperature extrema
+- Total phase mass and relative drift
+- Thermal-energy proxy
+- NaN/instability state
+- Relevant dimensionless indicators where well-defined
+
+Warnings must appear before the simulation silently leaves the documented numerical regime.
+
+## 8. Visual rendering
+
+### 8.1 Material colors
+
+The UI exposes independent visual colors for:
+
+- carrier liquid;
+- wax-like liquid;
+- background;
+- optional interface line; and
+- optional temperature tint/highlight.
+
+HTML color-picker values are sRGB. Convert them to linear RGB before interpolation and lighting. Visual colors do not affect density, temperature, absorption, or any physical coefficient.
+
+Palette values belong to a visual recipe section so users can share the appearance along with the physics while tools can still compare canonical physical recipes separately.
+
+### 8.2 Smooth interface display
+
+The visible boundary is derived directly from the continuous phase field. Sample `phi` with linear filtering and render the material transition with a configurable visual `smoothstep`. Do not reduce the numerical interface width merely to obtain a sharper image.
+
+For an optional contour line, render the `phi = 0.5` isoline in the fragment shader. Use screen-space derivatives such as `fwidth(phi)` to anti-alias the line and keep its apparent thickness stable in display pixels.
+
+Conceptual fragment logic:
+
+```wgsl
+let phi = textureSample(phaseTexture, linearSampler, uv).r;
+let phaseMix = smoothstep(visualEdgeLow, visualEdgeHigh, phi);
+let base = mix(carrierColorLinear, waxColorLinear, phaseMix);
+
+let aa = max(fwidth(phi), 1e-6);
+let distanceToInterface = abs(phi - 0.5);
+let contour = 1.0 - smoothstep(
+    aa * contourWidthPx,
+    aa * (contourWidthPx + 1.0),
+    distanceToInterface
+);
+let color = mix(base, contourColorLinear, contour * contourOpacity);
+```
+
+The exact contour formula must be visually tested under zoom and at multiple grid/display resolutions. A fragment-stage derivative is valid only in uniform control flow.
+
+### 8.3 Shading
+
+Derive a 2D interface normal from the gradient of `phi` for optional pseudo-depth, rim light, interior absorption, and highlights. Bloom/glow is optional. These effects are visual only, and the unshaded phase view remains available for diagnostics.
+
+Do not extract or tessellate a CPU polygon every frame merely to draw the interface. Marching squares is only needed later if vector export or explicit boundary geometry becomes a requirement.
+
+## 9. WebGPU architecture
+
+### 9.1 Technology
+
+- TypeScript with strict checking
+- WGSL compute and render shaders
+- Vite
+- Raw WebGPU for solver and final rendering
+- Lightweight DOM UI initially; the solver must not depend on a UI framework
+
+### 9.2 Modules
+
+Suggested boundaries:
+
+```text
+src/
+  app/           lifecycle, routing, UI wiring
+  gpu/           adapter/device setup, resources, timing, device loss
+  simulation/    solver orchestration, parameters, stability checks
+  shaders/       WGSL modules
+  rendering/     phase visualization, palettes, overlays
+  recipe/        schema, quantization, migration, URL codec
+  capture/       screenshots and MediaRecorder lifecycle
+  diagnostics/   reductions, counters, reports
+  tests/         browser-independent fixtures where practical
+```
+
+Avoid designing a generic engine before the feasibility probe establishes the actual pass and resource requirements.
+
+### 9.3 Execution rules
+
+- Use a fixed simulation timestep independent of display FPS.
+- Accumulate wall-clock time and execute a bounded number of substeps.
+- Never run an unlimited catch-up loop after tab suspension.
+- Batch compute passes into few submissions when practical.
+- Keep large fields on the GPU.
+- Read back compact reductions, not complete fields per frame.
+- Handle WebGPU device loss with a visible recovery/restart path.
+- Consider a worker only after measuring a main-thread responsiveness problem.
+
+### 9.4 Candidate quality tiers
+
+| Tier   |        Grid | Intended hardware           |
+| ------ | ----------: | --------------------------- |
+| Low    |   256 × 512 | Integrated/mobile candidate |
+| Normal |  512 × 1024 | Default desktop             |
+| High   |  768 × 1536 | Mid/high-end discrete GPU   |
+| Ultra  | 1024 × 2048 | RTX-class GPU               |
+
+These are hypotheses until measured. The primary target is 512 × 1024, 60 FPS presentation, and at least 30 physical steps/s on RTX 3080 Ti/3090-class hardware.
+
+## 10. Recipe sharing
+
+### 10.1 Contract
+
+A recipe contains:
+
+- schema version and feature flags;
+- mode;
+- integer seed;
+- procedural initial-condition preset;
+- physical parameters;
+- numerical parameters;
+- serializable boundary/heater configuration;
+- quality preset where appropriate;
+- visual palette/settings; and
+- integrity checksum.
+
+It does not contain the full current grid state.
+
+Recommended URL:
+
+```text
+https://example.github.io/liquid-motion-sandbox/?p=<base64url-payload>
+```
+
+Use a versioned packed binary schema followed by Base64URL. Quantize ordinary values to roughly 10–16 bits and wide-range values logarithmically. Use a fixed canonical field order, validate and clamp decoded data, reject malformed recipes atomically, and retain old decoders/migrations.
+
+X shortens posted links, so the payload does not need to fit literally inside 280 characters. It should still remain reasonably compact for other channels.
+
+### 10.2 Reproducibility
+
+- Procedural noise uses a specified integer PRNG/hash, never implementation-dependent randomness.
+- Time begins from a known state.
+- Timestep and decoded values are canonical.
+- Floating-point, shader-compiler, and GPU differences may accumulate.
+- Chaotic split/merge behavior amplifies small differences.
+
+UI wording should say “replay this setup,” not “restore this exact moment.”
+
+## 11. Capture and sharing
+
+### 11.1 Screenshot
+
+Download a PNG from the rendered simulation canvas. DOM controls are excluded unless deliberately redrawn into an export canvas.
+
+### 11.2 Real-time video
+
+Video recording is an initial sharing feature:
+
+- `HTMLCanvasElement.captureStream()` obtains a stream from the presentation canvas.
+- `MediaRecorder` performs local real-time encoding.
+- Offer 30 and 60 FPS.
+- Offer 10, 20, and 30 seconds plus manual stop with a documented safety limit.
+- Show a recording indicator and elapsed time.
+- After stop, show preview, download, discard, and record-again actions.
+- Prefer MP4/H.264 when `MediaRecorder.isTypeSupported()` reports support.
+- Fall back to WebM/VP9, then WebM/VP8.
+- Match the downloaded extension to the MIME type actually selected.
+- Stop media tracks and revoke object URLs during cleanup.
+
+The first release records the current canvas dimensions and buffers short clips in memory. Dedicated square/portrait canvases and long-form File System Access/OPFS streaming are later work.
+
+Recording competes with simulation and rendering. Display measured FPS while recording and suggest 30 FPS or a lower quality tier when the selected rate cannot be sustained. Never change the physical timestep or parameters silently to feed the encoder.
+
+Expected X workflow:
+
+1. Record and preview.
+2. Download the clip.
+3. Open the composer with suggested text and recipe URL.
+4. User attaches the downloaded clip.
+
+Automatic media attachment requires platform authentication/integration and is outside the initial static-site scope.
+
+## 12. Persistence and security
+
+- Local preferences and favorites may use IndexedDB/local storage.
+- Shared URLs remain self-contained.
+- All stored formats have versions.
+- Parsed URL values are validated and bounded before GPU allocation.
+- Untrusted recipes cannot request arbitrary resource sizes or unlimited iteration counts.
+- The app requires no backend or secrets.
+- Keep the recording canvas origin-clean; cross-origin visual assets require suitable CORS handling.
+
+## 13. Validation
+
+### 13.1 Numerical cases
+
+- Uniform fluid remains static.
+- Advection/diffusion convergence.
+- Long-run phase-mass conservation.
+- Laplace pressure for an isolated 2D droplet.
+- Droplet relaxation.
+- Two-droplet coalescence.
+- Controlled buoyant rise/fall.
+- Thermal diffusion against an analytic or trusted solution.
+- Thermal-convection reference case where appropriate.
+- No-slip and thermal-boundary cases.
+- Recipe round trips and migration fixtures.
+
+### 13.2 Runtime cases
+
+- Parameter sweeps record stability limits.
+- GPU-side non-finite detection.
+- Background suspension/recovery.
+- Device loss/recovery.
+- Repeated reset and resolution changes without resource leaks.
+- Display FPS and physical steps/s measured separately.
+- Repeated recording lifecycle without leaked tracks or object URLs.
+- MIME selection and filename extension tested in each supported browser.
+- Color conversion, palette serialization, and contour appearance tested across zoom and resolution.
+
+### 13.3 Browser/GPU matrix
+
+Before claiming support, test at least:
+
+- Windows Edge/Chrome on RTX 3080 Ti or RTX 3090;
+- Windows Firefox on the same GPU;
+- one AMD GPU;
+- one Intel integrated GPU; and
+- a supported Android or Apple device before claiming mobile support.
+
+## 14. Performance acceptance
+
+Every performance report records:
+
+- grid dimensions and cell count;
+- GPU and power limit;
+- browser/version;
+- display FPS and physical steps/s;
+- mean and percentile GPU step times where possible;
+- pass/substep count;
+- approximate GPU memory;
+- active overlays and capture state; and
+- recording codec, requested FPS, and observed FPS when recording.
+
+Initial Normal-tier target:
+
+- 512 × 1024 grid;
+- stable operation for at least 30 minutes;
+- 60 FPS presentation in a visible, unthrottled window;
+- at least 30 physical steps/s on RTX 3080 Ti/3090;
+- bounded phase-mass drift;
+- no NaN or exploding velocities inside documented defaults; and
+- real-time 60 FPS recording, or an explicitly reported 30 FPS fallback if browser encoding is the limiting factor.
+
+## 15. Development phases
+
+### Phase 0 — Feasibility and visible probe
+
+- Vite/TypeScript WebGPU application.
+- Adapter limits/features report.
+- Representative 512 × 1024 ping-pong resources.
+- Compute stencil approximating expected memory traffic and pass count.
+- Direct full-screen field rendering.
+- Real display FPS, dispatches/s, and GPU timing where supported.
+
+Exit: a visible animated field and recorded measurements on the actual RTX 3080 Ti/3090 target.
+
+### Phase 1 — Single-phase thermal flow
+
+- D2Q9 hydrodynamics.
+- Temperature advection/diffusion.
+- Thermal buoyancy.
+- Rectangular walls.
+- Temperature/velocity overlays.
+
+Exit: stable thermal convection plus validation cases.
+
+### Phase 2 — Two-phase interface
+
+- Conservative Allen–Cahn field.
+- Surface-tension coupling.
+- Phase-dependent viscosity/density.
+- Mass diagnostics.
+- Droplet tests.
+
+Exit: stable droplets, coalescence, and controlled rise/fall.
+
+### Phase 3 — Sustained liquid-motion cycle
+
+- Independent density–temperature curves.
+- Density crossover.
+- Bottom heating and top/side cooling.
+- A horizontal bottom wax-like layer as the permanent default initial state.
+- Natural bulge, neck formation, complete detachment, rise, cooling, descent,
+  and reconnection without scripted assistance.
+- A default recipe producing sustained emergent cycling.
+- Basic controls and direct manipulation.
+
+Exit: a playable demo with measured target performance in which localized
+heating naturally detaches at least one wax-like mass from the bottom layer and
+the detached mass rises while all numerical acceptance checks remain valid.
+Sustained reheating is reported separately if it has not yet been achieved.
+
+### Phase 4 — Sharing and visual polish
+
+- Versioned recipe codec and seeded initialization.
+- URL loading, copy, and X composer action.
+- Material color controls and smooth anti-aliased interface rendering.
+- Palettes, pseudo-depth, screenshot capture.
+- Short real-time video recording and download.
+- Presets and reset/reroll UX.
+
+Exit: another user can replay a shared recipe, and the author can capture and download a short clip.
+
+### Phase 5 — Optional advanced behavior
+
+- Obstacles and wetting.
+- Multiple heaters/coolers.
+- Gravity shake/impulses.
+- Simplified wax softening if justified by observed behavior.
+- Challenges or goals if the toy benefits from them.
+
+## 16. Open technical decisions
+
+- Storage buffers versus storage textures for D2Q9 distributions.
+- Thermal LBM versus finite-difference/finite-volume temperature transport.
+- BGK, TRT, or MRT collision model for the first stable release.
+- Exact conservative Allen–Cahn discretization and force coupling.
+- Main-thread versus worker solver orchestration.
+- Canonical parameter ranges and default recipe.
+- Recipe bit widths, checksum, and separation of visual/physical payload sections.
+- Minimum browser/GPU support matrix.
+
+Resolve these through the smallest relevant probe and measured evidence. Record decisions here when made.
+
+## 17. References
+
+- WebGPU specification: <https://www.w3.org/TR/webgpu/>
+- Chrome WebGPU overview: <https://developer.chrome.com/docs/web-platform/webgpu/overview>
+- LBM_Saclay multiphase documentation: <https://cea-lbm-saclay.github.io/LBM_Saclay_Documentation/>
+- FluidX3D: <https://github.com/ProjectPhysX/FluidX3D>
+- Müller et al., “Particle-Based Fluid-Fluid Interaction”: <https://people.eecs.berkeley.edu/~sequin/CS284/PAPERS/fluid%20fluid%20interaction.pdf>
+- MDN `HTMLCanvasElement.captureStream()`: <https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/captureStream>
+- MDN `MediaRecorder`: <https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder>
+- X Media Studio video recommendations: <https://help.x.com/en/using-x/media-studio-faqs>

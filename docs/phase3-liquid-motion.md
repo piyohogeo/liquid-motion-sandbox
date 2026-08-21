@@ -5,6 +5,102 @@ building the Phase 3 default cycle. Phase 3 is not complete until the default
 recipe produces sustained emergent motion at measured target performance and
 the basic controls and direct tools are playable.
 
+As of 2026-08-21, the horizontal bottom layer specified below replaces the
+distorted pool as the Phase 3 default. Later sections describing Candidates
+A–T are retained as historical measurements of the former blob initialization;
+they are not evidence for, and are not silently selectable by, the current
+default.
+
+## Horizontal bottom-layer initialization
+
+`?solver=phase3` now starts with wax-like phase connected across the complete
+bottom edge and carrier liquid above it. At cell-center coordinate
+`y = (row + 0.5) / gridHeight`, increasing downward, initialization is
+
+```text
+h  = waxLayerHeightFraction
+yc = 1 - h
+w  = diffuseInterfaceWidthFraction
+phi(y) = 0.5 * (1 + tanh(2 * (y - yc) / w))
+```
+
+The baseline parameters are:
+
+- wax layer height `h = 0.08` of the domain;
+- uniform initial temperature `T = 0.55`;
+- interface center `yc = 0.92` from the top;
+- normalized diffuse width `w = 6 / 512 = 0.01171875`;
+- Low initial phase mass `10485.76` over `256 x 512` cells; and
+- Normal initial phase mass `41943.04` over `512 x 1024` cells.
+
+The normalized phase-mass fraction is `8.000%` in both tiers to the displayed
+precision. The diffuse width is 6 Low cells and 12 Normal cells, and the same
+grid-dependent width is supplied to the conservative Allen–Cahn pass. URL
+parameters `waxLayerHeight`, `initialTemperature`, and `interfaceWidth` are
+decoded atomically and checked for finite bounded values before requesting a
+GPU adapter or allocating fields.
+
+There is no x-dependent term, phase noise, random perturbation, embedded
+droplet, protrusion, neck, gap, or shape clamp. All phase boundaries retain the
+existing zero-normal-flux treatment. The bottom temperature boundary retains
+the explicit localized heater segment; the top, sides, and non-heater bottom
+use the disclosed cooling boundary. The phase update follows temperature
+transport, phase-dependent D2Q9 collision/forcing, and streaming. No assisted
+force is enabled or implemented for this initialization.
+
+CPU tests verify row invariance, finite `[0, 1]` values, the analytic continuous
+`phi = 0.5` location, bottom wax and top carrier occupancy, double-precision
+discrete mass, Low/Normal normalized agreement, deterministic reset, and
+invalid-parameter rejection. A paused Playwright route (`paused=1`) renders the
+unadvanced GPU state. Visual inspection of
+`test-results/playwright/phase3-initial-horizontal-layer.png` confirmed a flat
+horizontal interface and bottom-connected layer. Low and Normal reset checks
+returned identical phase range, interface height, neck width, separation, and
+initial-mass text before and after reload.
+
+## Natural detachment diagnosis and baseline
+
+The compact GPU diagnostic now also accumulates, per y row, the count of
+`phi >= 0.5` cells and a 16-bit fixed-point phase-mass sum. At the 30-frame
+diagnostic cadence the CPU reads 8 bytes per row plus the existing 52-byte
+aggregate: 4.05 KiB on Low or 8.05 KiB on Normal. No full phase, temperature,
+or D2Q9 field is read back, and no simulation pass is added.
+
+A neck is reported by the minimum nonzero dominant width between the highest
+and lowest wax-dominant rows. Complete detachment requires all of the following:
+
+1. wax-dominant cells exist above and below an intervening row;
+2. the intervening row has zero `phi >= 0.5` cells, so carrier dominates across
+   the complete width;
+3. detached mass is the fixed-point phase mass above that row; and
+4. exploration acceptance requires this separation for at least three
+   consecutive one-second samples.
+
+This deliberately rejects a whole-layer lift, a shallow bulge, a narrowing
+that remains connected, or wall-parallel motion. The cycle report records
+bulge onset, maximum interface height, neck width, separation, detached mass,
+temperature and centroid trajectory, phase-mass drift, phase extrema, maximum
+lattice speed, non-finite count, FPS, steps/s, GPU timing, grid, passes, and
+field memory.
+
+The first parameter-preserving baseline kept the former default thermal,
+density, buoyancy, capillary, and relaxation values while changing only the
+initial geometry and normalized interface width. On the NVIDIA Ampere adapter:
+
+- Low ran 15 seconds / 932 steps at 59.9 FPS and 59.9 steps/s, with 0.13 ms GPU
+  step, 12 MiB reported fields, maximum speed `2.846e-3`, phase-mass drift
+  `-2.090e-7`, phase range `[0, 1.000141]`, and zero non-finite/browser errors.
+- Normal ran 10 seconds / 634 steps at 59.9 FPS and 59.9 steps/s, with 0.33 ms
+  GPU step, 46 MiB reported fields, maximum speed `2.570e-3`, phase-mass drift
+  `4.540e-6`, phase range `[0, 1.000143]`, and zero non-finite/browser errors.
+
+Both runs retained a horizontal interface near 8% height with 100% connected
+neck width. No bulge, neck, complete detachment, rise, cooling, descent, or
+reconnection occurred in these short baselines. This is a failed/not-yet-reached
+natural-detachment result, not a Phase 3 completion claim. Longer runs and
+small-parameter exploration must start from this baseline; hidden assistance
+or a pre-shaped blob must not be used to manufacture success.
+
 ## Independent density-temperature curves
 
 The first Phase 3 checkpoint replaces the shared thermal-expansion factor with
@@ -46,8 +142,8 @@ and produced zero non-finite, console, page, or failed-request errors.
 
 ## Localized heating and wall cooling
 
-The first playable Phase 3 route is `?solver=phase3`. It starts a distorted
-wax-like pool above a localized bottom heater. The effective thermal boundary
+The historical first playable Phase 3 route started a distorted wax-like pool
+above a localized bottom heater. The effective thermal boundary
 uses normalized heater center `0.5`, width `0.45`, heater temperature `1.0`, top
 temperature `0.0`, and side temperature `0.05`. Bottom cells outside the heater
 use the side-cooling temperature. These values are explicit boundary settings;
@@ -510,7 +606,9 @@ The phase-field solver now accepts a runtime grid size instead of allocating
 and dispatching against Low-tier constants. `?solver=phase3&quality=normal`
 selects the 512 x 1024 Normal tier; omitting `quality=normal` retains the
 256 x 512 Low tier used for cycle tuning. Initial geometry is scaled with the
-grid so both tiers represent the same normalized placement and droplet size.
+grid so both tiers represent the same normalized geometry. The current
+horizontal-layer initialization additionally scales Allen–Cahn interface width
+as a domain-height fraction, as documented above.
 
 A 30-second headless Playwright run on the development NVIDIA Ampere adapter
 confirmed the Normal grid, four passes per physical step, and 44 MiB of primary
