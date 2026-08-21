@@ -1,5 +1,177 @@
 import { createBottomWettingPhaseSamplerWgsl } from "../phase-field/bottom-wetting-boundary";
 
+export const temperatureAdvectionCflPrepassShader = /* wgsl */ `
+struct FlowUniforms {
+  grid: vec2<u32>, timestep: f32, carrierThermalDiffusivity: f32,
+  relaxationTime: f32, referenceTemperature: f32, thermalExpansion: f32,
+  gravityY: f32, bottomTemperature: f32, topTemperature: f32, time: f32,
+  scenario: u32, heaterCenterX: f32, heaterWidth: f32, sideTemperature: f32,
+  heaterResponseTime: f32, coolingResponseTime: f32,
+  padding0: u32, padding1: u32, padding2: u32,
+}
+
+struct MaterialUniforms {
+  carrierDensityRatio: f32, dispersedDensityRatio: f32,
+  carrierThermalExpansion: f32, dispersedThermalExpansion: f32,
+  carrierRelaxationTime: f32, dispersedRelaxationTime: f32,
+  surfaceTension: f32, normalEpsilon: f32, boundaryMode: u32,
+  dispersedThermalDiffusivity: f32, bottomContactAngleCotangent: f32,
+  padding2: u32,
+}
+
+struct CflUniforms {
+  diagnosticsEnabled: u32, cflTarget: f32, physicalTimestep: f32,
+  temperatureTimestep: f32, effectiveSubsteps: u32,
+  padding0: u32, padding1: u32, padding2: u32,
+}
+struct CflStatistics {
+  evaluatedCellUpdates: atomic<u32>,
+  maximumRawDiffusionCflBits: atomic<u32>,
+  maximumRawAdvectionCflBits: atomic<u32>,
+  maximumRawTotalCflBits: atomic<u32>,
+  maximumEffectiveSubstepCflBits: atomic<u32>,
+  cellsExceedingTargetBeforeSubsteps: atomic<u32>,
+  cellsExceedingTargetAfterSubsteps: atomic<u32>,
+  observedRequiredSubsteps: atomic<u32>,
+  cflNonFiniteInputCount: atomic<u32>,
+  minimumTemperatureReverseOrdered: atomic<u32>,
+  maximumTemperatureOrdered: atomic<u32>,
+  nonFiniteTemperatureCellUpdates: atomic<u32>,
+}
+
+@group(0) @binding(0) var<storage, read> distributions: array<f32>;
+@group(0) @binding(1) var<storage, read> phase: array<f32>;
+@group(0) @binding(2) var<uniform> flow: FlowUniforms;
+@group(0) @binding(3) var<uniform> material: MaterialUniforms;
+@group(0) @binding(4) var<uniform> cfl: CflUniforms;
+@group(0) @binding(5) var<storage, read_write> statistics: CflStatistics;
+@group(0) @binding(6) var<storage, read> temperature: array<f32>;
+
+fn indexAt(position: vec2<u32>) -> u32 { return position.y * flow.grid.x + position.x; }
+fn periodic() -> bool { return flow.scenario == 2u || flow.scenario == 3u; }
+fn neighbor(position: vec2<i32>) -> vec2<u32> {
+  if (periodic()) {
+    let dimensions = vec2<i32>(flow.grid);
+    return vec2<u32>((position + dimensions) % dimensions);
+  }
+  return vec2<u32>(clamp(position, vec2<i32>(0), vec2<i32>(flow.grid) - 1));
+}
+fn diffusivityAt(position: vec2<u32>) -> f32 {
+  let phaseValue = clamp(phase[indexAt(position)], 0.0, 1.0);
+  return mix(flow.carrierThermalDiffusivity, material.dispersedThermalDiffusivity, phaseValue);
+}
+fn velocityAt(position: vec2<u32>) -> vec2<f32> {
+  let offset = indexAt(position) * 9u;
+  let f0 = distributions[offset]; let f1 = distributions[offset + 1u];
+  let f2 = distributions[offset + 2u]; let f3 = distributions[offset + 3u];
+  let f4 = distributions[offset + 4u]; let f5 = distributions[offset + 5u];
+  let f6 = distributions[offset + 6u]; let f7 = distributions[offset + 7u];
+  let f8 = distributions[offset + 8u];
+  let density = max(f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8, 1e-6);
+  return vec2<f32>(f1 - f3 + f5 - f6 - f7 + f8, f2 - f4 + f5 + f6 - f7 - f8) / density;
+}
+fn isFiniteValue(value: f32) -> bool { return value >= -3.0e38 && value <= 3.0e38; }
+fn orderedFloatBits(value: f32) -> u32 {
+  let bits = bitcast<u32>(value);
+  return select(~bits, bits | 0x80000000u, (bits & 0x80000000u) == 0u);
+}
+var<workgroup> evaluated: array<u32, 64>;
+var<workgroup> invalidCfl: array<u32, 64>;
+var<workgroup> beforeExceeded: array<u32, 64>;
+var<workgroup> afterExceeded: array<u32, 64>;
+var<workgroup> requiredSubsteps: array<u32, 64>;
+var<workgroup> maximumDiffusionCfl: array<f32, 64>;
+var<workgroup> maximumAdvectionCfl: array<f32, 64>;
+var<workgroup> maximumTotalCfl: array<f32, 64>;
+var<workgroup> maximumEffectiveCfl: array<f32, 64>;
+var<workgroup> minimumTemperature: array<f32, 64>;
+var<workgroup> maximumTemperature: array<f32, 64>;
+var<workgroup> invalidTemperature: array<u32, 64>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) localIndex: u32) {
+  let inside = id.x < flow.grid.x && id.y < flow.grid.y;
+  let safePosition = min(id.xy, flow.grid - vec2<u32>(1u));
+  let cell = vec2<i32>(safePosition);
+  let west = neighbor(cell + vec2<i32>(-1, 0));
+  let east = neighbor(cell + vec2<i32>(1, 0));
+  let north = neighbor(cell + vec2<i32>(0, -1));
+  let south = neighbor(cell + vec2<i32>(0, 1));
+  let centerVelocity = velocityAt(safePosition);
+  let eastVelocity = 0.5 * (centerVelocity.x + velocityAt(east).x);
+  let westVelocity = 0.5 * (velocityAt(west).x + centerVelocity.x);
+  let southVelocity = 0.5 * (centerVelocity.y + velocityAt(south).y);
+  let northVelocity = 0.5 * (velocityAt(north).y + centerVelocity.y);
+  let centerDiffusivity = diffusivityAt(safePosition);
+  let westActive = periodic() || id.x > 0u;
+  let eastActive = periodic() || id.x + 1u < flow.grid.x;
+  let northActive = periodic() || id.y > 0u;
+  let southActive = periodic() || id.y + 1u < flow.grid.y;
+  let diffusionCfl = cfl.physicalTimestep * (
+    select(0.0, 0.5 * (centerDiffusivity + diffusivityAt(west)), westActive) +
+    select(0.0, 0.5 * (centerDiffusivity + diffusivityAt(east)), eastActive) +
+    select(0.0, 0.5 * (centerDiffusivity + diffusivityAt(north)), northActive) +
+    select(0.0, 0.5 * (centerDiffusivity + diffusivityAt(south)), southActive)
+  );
+  let outgoingAdvectionCfl = cfl.physicalTimestep * (
+    select(0.0, max(eastVelocity, 0.0), eastActive) +
+    select(0.0, max(-westVelocity, 0.0), westActive) +
+    select(0.0, max(southVelocity, 0.0), southActive) +
+    select(0.0, max(-northVelocity, 0.0), northActive)
+  );
+  let rawTotal = diffusionCfl + outgoingAdvectionCfl;
+  let valid = inside && isFiniteValue(diffusionCfl) && isFiniteValue(outgoingAdvectionCfl) && isFiniteValue(rawTotal);
+  let temperatureValue = temperature[indexAt(safePosition)];
+  let temperatureFinite = inside && isFiniteValue(temperatureValue);
+  let effectiveTotal = rawTotal / f32(cfl.effectiveSubsteps);
+  evaluated[localIndex] = select(0u, 1u, inside);
+  invalidCfl[localIndex] = select(0u, 1u, inside && !valid);
+  beforeExceeded[localIndex] = select(0u, 1u, valid && rawTotal > cfl.cflTarget);
+  afterExceeded[localIndex] = select(0u, 1u, valid && effectiveTotal > cfl.cflTarget);
+  requiredSubsteps[localIndex] = select(0u, max(1u, u32(ceil(rawTotal / cfl.cflTarget))), valid);
+  maximumDiffusionCfl[localIndex] = select(0.0, diffusionCfl, valid);
+  maximumAdvectionCfl[localIndex] = select(0.0, outgoingAdvectionCfl, valid);
+  maximumTotalCfl[localIndex] = select(0.0, rawTotal, valid);
+  maximumEffectiveCfl[localIndex] = select(0.0, effectiveTotal, valid);
+  minimumTemperature[localIndex] = select(3.0e38, temperatureValue, temperatureFinite);
+  maximumTemperature[localIndex] = select(-3.0e38, temperatureValue, temperatureFinite);
+  invalidTemperature[localIndex] = select(0u, 1u, inside && !temperatureFinite);
+  workgroupBarrier();
+  for (var stride = 32u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      let other = localIndex + stride;
+      evaluated[localIndex] += evaluated[other];
+      invalidCfl[localIndex] += invalidCfl[other];
+      beforeExceeded[localIndex] += beforeExceeded[other];
+      afterExceeded[localIndex] += afterExceeded[other];
+      requiredSubsteps[localIndex] = max(requiredSubsteps[localIndex], requiredSubsteps[other]);
+      maximumDiffusionCfl[localIndex] = max(maximumDiffusionCfl[localIndex], maximumDiffusionCfl[other]);
+      maximumAdvectionCfl[localIndex] = max(maximumAdvectionCfl[localIndex], maximumAdvectionCfl[other]);
+      maximumTotalCfl[localIndex] = max(maximumTotalCfl[localIndex], maximumTotalCfl[other]);
+      maximumEffectiveCfl[localIndex] = max(maximumEffectiveCfl[localIndex], maximumEffectiveCfl[other]);
+      minimumTemperature[localIndex] = min(minimumTemperature[localIndex], minimumTemperature[other]);
+      maximumTemperature[localIndex] = max(maximumTemperature[localIndex], maximumTemperature[other]);
+      invalidTemperature[localIndex] += invalidTemperature[other];
+    }
+    workgroupBarrier();
+  }
+  if (localIndex == 0u) {
+    atomicAdd(&statistics.evaluatedCellUpdates, evaluated[0]);
+    atomicMax(&statistics.maximumRawDiffusionCflBits, bitcast<u32>(maximumDiffusionCfl[0]));
+    atomicMax(&statistics.maximumRawAdvectionCflBits, bitcast<u32>(maximumAdvectionCfl[0]));
+    atomicMax(&statistics.maximumRawTotalCflBits, bitcast<u32>(maximumTotalCfl[0]));
+    atomicMax(&statistics.maximumEffectiveSubstepCflBits, bitcast<u32>(maximumEffectiveCfl[0]));
+    atomicAdd(&statistics.cellsExceedingTargetBeforeSubsteps, beforeExceeded[0]);
+    atomicAdd(&statistics.cellsExceedingTargetAfterSubsteps, afterExceeded[0]);
+    atomicMax(&statistics.observedRequiredSubsteps, requiredSubsteps[0]);
+    atomicAdd(&statistics.cflNonFiniteInputCount, invalidCfl[0]);
+    atomicMax(&statistics.minimumTemperatureReverseOrdered, ~orderedFloatBits(minimumTemperature[0]));
+    atomicMax(&statistics.maximumTemperatureOrdered, orderedFloatBits(maximumTemperature[0]));
+    atomicAdd(&statistics.nonFiniteTemperatureCellUpdates, invalidTemperature[0]);
+  }
+}
+`;
+
 export const phaseTemperatureTransportShader = /* wgsl */ `
 struct FlowUniforms {
   grid: vec2<u32>,
@@ -38,12 +210,19 @@ struct MaterialUniforms {
   padding2: u32,
 }
 
+struct CflUniforms {
+  diagnosticsEnabled: u32, cflTarget: f32, physicalTimestep: f32,
+  temperatureTimestep: f32, effectiveSubsteps: u32,
+  padding0: u32, padding1: u32, padding2: u32,
+}
+
 @group(0) @binding(0) var<storage, read> temperatureSource: array<f32>;
 @group(0) @binding(1) var<storage, read_write> temperatureDestination: array<f32>;
 @group(0) @binding(2) var<storage, read> distributions: array<f32>;
 @group(0) @binding(3) var<uniform> flow: FlowUniforms;
 @group(0) @binding(4) var<storage, read> phase: array<f32>;
 @group(0) @binding(5) var<uniform> material: MaterialUniforms;
+@group(0) @binding(6) var<uniform> cfl: CflUniforms;
 
 fn cellIndex(position: vec2<u32>) -> u32 {
   return position.y * flow.grid.x + position.x;
@@ -70,7 +249,7 @@ fn couplingForResponseTime(responseTime: f32) -> f32 {
   if (responseTime <= 0.0) {
     return 1.0;
   }
-  return 1.0 - exp(-flow.timestep / responseTime);
+  return 1.0 - exp(-cfl.temperatureTimestep / responseTime);
 }
 
 fn velocityAt(position: vec2<u32>) -> vec2<f32> {
@@ -170,7 +349,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     0.5 * (centerDiffusivity + diffusivityAt(eastPosition)) * (east - center) +
     0.5 * (centerDiffusivity + diffusivityAt(northPosition)) * (north - center) +
     0.5 * (centerDiffusivity + diffusivityAt(southPosition)) * (south - center);
-  let transported = center + flow.timestep * (advection + diffusion);
+  let transported = center + cfl.temperatureTimestep * (advection + diffusion);
   let boundaryCoupling = select(
     couplingForResponseTime(boundaryResponseTime),
     0.0,
@@ -448,6 +627,15 @@ struct DiagnosticOutput {
   bottomPhaseMassFixed: atomic<u32>,
   minimumTemperatureOrdered: atomic<u32>,
   maximumTemperatureOrdered: atomic<u32>,
+  phaseNonFiniteCellCount: atomic<u32>,
+  temperatureNonFiniteCellCount: atomic<u32>,
+  distributionNonFiniteCellCount: atomic<u32>,
+  speedNonFiniteCellCount: atomic<u32>,
+  fullyFiniteCellCount: atomic<u32>,
+  finitePhaseCellCount: atomic<u32>,
+  finiteTemperatureCellCount: atomic<u32>,
+  finiteDistributionCellCount: atomic<u32>,
+  finiteSpeedCellCount: atomic<u32>,
 }
 
 struct RowDiagnostic {
@@ -500,6 +688,15 @@ var<workgroup> invalidCount: array<u32, 64>;
 var<workgroup> phaseTemperature: array<f32, 64>;
 var<workgroup> minimumTemperature: array<f32, 64>;
 var<workgroup> maximumTemperature: array<f32, 64>;
+var<workgroup> phaseInvalidCount: array<u32, 64>;
+var<workgroup> temperatureInvalidCount: array<u32, 64>;
+var<workgroup> distributionInvalidCount: array<u32, 64>;
+var<workgroup> speedInvalidCount: array<u32, 64>;
+var<workgroup> fullyFiniteCount: array<u32, 64>;
+var<workgroup> phaseFiniteCount: array<u32, 64>;
+var<workgroup> temperatureFiniteCount: array<u32, 64>;
+var<workgroup> distributionFiniteCount: array<u32, 64>;
+var<workgroup> speedFiniteCount: array<u32, 64>;
 
 @compute @workgroup_size(8, 8)
 fn main(
@@ -518,23 +715,31 @@ fn main(
   );
   var density = 0.0;
   var momentum = vec2<f32>(0.0);
-  var invalid = inside && (isNonFinite(value) || isNonFinite(temperatureValue));
+  let phaseInvalid = inside && isNonFinite(value);
+  let temperatureInvalid = inside && isNonFinite(temperatureValue);
+  var distributionInvalid = false;
   for (var direction = 0u; direction < 9u; direction++) {
     let distribution = distributions[offset + direction];
-    invalid = invalid || (inside && isNonFinite(distribution));
+    distributionInvalid = distributionInvalid || (inside && isNonFinite(distribution));
     density += distribution;
     momentum += distribution * directions[direction];
   }
   let speed = length(momentum / max(density, 1e-6));
-  invalid = invalid || (inside && isNonFinite(speed));
-  minimumPhase[localIndex] = select(3.0e38, value, inside && !invalid);
-  maximumPhase[localIndex] = select(-3.0e38, value, inside && !invalid);
-  phaseMass[localIndex] = select(0.0, value, inside && !invalid);
-  phaseMomentX[localIndex] = select(0.0, value * f32(id.x), inside && !invalid);
-  maximumSpeed[localIndex] = select(0.0, speed, inside && !invalid);
-  phaseMomentY[localIndex] = select(0.0, value * f32(id.y), inside && !invalid);
-  let isInsidePhase = inside && !invalid && value > 0.9;
-  let isOutsidePhase = inside && !invalid && value < 0.1;
+  let speedInvalid = inside && isNonFinite(speed);
+  let invalid = phaseInvalid || temperatureInvalid || distributionInvalid || speedInvalid;
+  let phaseFinite = inside && !phaseInvalid;
+  let temperatureFinite = inside && !temperatureInvalid;
+  let distributionFinite = inside && !distributionInvalid;
+  let speedFinite = inside && !speedInvalid;
+  let fullyFinite = inside && !invalid;
+  minimumPhase[localIndex] = select(3.0e38, value, phaseFinite);
+  maximumPhase[localIndex] = select(-3.0e38, value, phaseFinite);
+  phaseMass[localIndex] = select(0.0, value, phaseFinite);
+  phaseMomentX[localIndex] = select(0.0, value * f32(id.x), phaseFinite);
+  maximumSpeed[localIndex] = select(0.0, speed, speedFinite);
+  phaseMomentY[localIndex] = select(0.0, value * f32(id.y), phaseFinite);
+  let isInsidePhase = fullyFinite && value > 0.9;
+  let isOutsidePhase = fullyFinite && value < 0.1;
   insideDensity[localIndex] = select(0.0, density, isInsidePhase);
   outsideDensity[localIndex] = select(0.0, density, isOutsidePhase);
   insideCount[localIndex] = select(0u, 1u, isInsidePhase);
@@ -543,11 +748,20 @@ fn main(
   phaseTemperature[localIndex] = select(
     0.0,
     value * temperatureValue,
-    inside && !invalid,
+    phaseFinite && temperatureFinite,
   );
-  minimumTemperature[localIndex] = select(3.0e38, temperatureValue, inside && !invalid);
-  maximumTemperature[localIndex] = select(-3.0e38, temperatureValue, inside && !invalid);
-  if (inside && !invalid) {
+  minimumTemperature[localIndex] = select(3.0e38, temperatureValue, temperatureFinite);
+  maximumTemperature[localIndex] = select(-3.0e38, temperatureValue, temperatureFinite);
+  phaseInvalidCount[localIndex] = select(0u, 1u, phaseInvalid);
+  temperatureInvalidCount[localIndex] = select(0u, 1u, temperatureInvalid);
+  distributionInvalidCount[localIndex] = select(0u, 1u, distributionInvalid);
+  speedInvalidCount[localIndex] = select(0u, 1u, speedInvalid);
+  fullyFiniteCount[localIndex] = select(0u, 1u, fullyFinite);
+  phaseFiniteCount[localIndex] = select(0u, 1u, phaseFinite);
+  temperatureFiniteCount[localIndex] = select(0u, 1u, temperatureFinite);
+  distributionFiniteCount[localIndex] = select(0u, 1u, distributionFinite);
+  speedFiniteCount[localIndex] = select(0u, 1u, speedFinite);
+  if (phaseFinite) {
     if (value >= 0.5) {
       atomicAdd(&rows[id.y].waxDominantCellCount, 1u);
     }
@@ -601,6 +815,15 @@ fn main(
       phaseTemperature[localIndex] += phaseTemperature[other];
       minimumTemperature[localIndex] = min(minimumTemperature[localIndex], minimumTemperature[other]);
       maximumTemperature[localIndex] = max(maximumTemperature[localIndex], maximumTemperature[other]);
+      phaseInvalidCount[localIndex] += phaseInvalidCount[other];
+      temperatureInvalidCount[localIndex] += temperatureInvalidCount[other];
+      distributionInvalidCount[localIndex] += distributionInvalidCount[other];
+      speedInvalidCount[localIndex] += speedInvalidCount[other];
+      fullyFiniteCount[localIndex] += fullyFiniteCount[other];
+      phaseFiniteCount[localIndex] += phaseFiniteCount[other];
+      temperatureFiniteCount[localIndex] += temperatureFiniteCount[other];
+      distributionFiniteCount[localIndex] += distributionFiniteCount[other];
+      speedFiniteCount[localIndex] += speedFiniteCount[other];
     }
     workgroupBarrier();
   }
@@ -620,6 +843,15 @@ fn main(
     atomicAddFloat(&output.phaseTemperatureSumBits, phaseTemperature[0]);
     atomicMin(&output.minimumTemperatureOrdered, orderedFloatBits(minimumTemperature[0]));
     atomicMax(&output.maximumTemperatureOrdered, orderedFloatBits(maximumTemperature[0]));
+    atomicAdd(&output.phaseNonFiniteCellCount, phaseInvalidCount[0]);
+    atomicAdd(&output.temperatureNonFiniteCellCount, temperatureInvalidCount[0]);
+    atomicAdd(&output.distributionNonFiniteCellCount, distributionInvalidCount[0]);
+    atomicAdd(&output.speedNonFiniteCellCount, speedInvalidCount[0]);
+    atomicAdd(&output.fullyFiniteCellCount, fullyFiniteCount[0]);
+    atomicAdd(&output.finitePhaseCellCount, phaseFiniteCount[0]);
+    atomicAdd(&output.finiteTemperatureCellCount, temperatureFiniteCount[0]);
+    atomicAdd(&output.finiteDistributionCellCount, distributionFiniteCount[0]);
+    atomicAdd(&output.finiteSpeedCellCount, speedFiniteCount[0]);
   }
   if (inside && id.x == params.grid.x / 2u && id.y == params.grid.y / 2u) {
     atomicStore(&output.midpointPhaseBits, bitcast<u32>(value));

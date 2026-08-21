@@ -835,6 +835,50 @@ parameters, recipe, quality, or recording behavior silently. Stability and
 trajectory comparisons across scales must use equal simulation step/time, not
 equal wall-clock duration.
 
+## Temperature transport substeps and observation-only CFL diagnostics
+
+The former local velocity limiter was removed because it made temperature
+transport diverge artificially from the velocity used by LBM. Thermal CFL
+diagnostics are now observation-only: their GPU prepass writes compact
+statistics but no phase, temperature, distribution, velocity, or scale field.
+Turning diagnostics on or off therefore cannot change the trajectory.
+
+For each fixed physical step, temperature is advanced `N` times with
+`dtTemperature = dtPhysical / N`, then collision, streaming, and conservative
+Allen-Cahn each run once. Auto mode uses the applied retiming multiplier;
+Manual supports 1, 2, 4, 8, 16, 32, and 64. Boundary response uses
+`1 - exp(-dtTemperature / responseTime)` on every substep, preserving the
+composed response over the full physical step. Retimed thermal diffusivities
+are not divided or otherwise altered.
+
+The observation prepass reports raw diffusion, advection, and total CFL using
+the physical dt, effective total CFL `raw / N`, cells above the target before
+and after substeps, and `ceil(rawMax / target)` required substeps. Non-finite
+inputs and temperature samples are counted separately; extrema are unavailable
+when no finite samples exist. No temperature clamp is performed.
+
+Per-step dispatch count is `N + 3`, plus one optional diagnostic dispatch.
+The prepass uses the existing bounded compact readback path and does not add a
+full-field CPU readback. Recipe version 3 stores diagnostics enabled/target and
+Auto/Manual substep settings. Legacy version 2 guard-On migrates to diagnostics
+On plus Auto; it never re-enables the removed limiter.
+
+Low-tier headless Chrome measurements on 2026-08-22 used retiming `2x` for
+Manual rows (except the `1x` baseline) and Time scale `1x`:
+
+| Temperature N | Display FPS | Physical steps/s | GPU ms/physical step | Passes/step | Field memory |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 60.0 | 60.0 | 0.13 | 4 | 12 MiB |
+| 2 | 59.9 | 59.9 | 0.20 | 5 | 12 MiB |
+| 4 | 59.9 | 59.9 | 0.26 | 7 | 12 MiB |
+| 8 | 59.9 | 59.9 | 0.33 | 11 | 12 MiB |
+
+At retiming `2x`, Auto `N=2`, observation reported raw diffusion/advection/
+total CFL `0.800 / 0.011 / 0.810` and effective total `0.405`. An accelerated
+wall-clock run reached physical step 10,516 with zero non-finite cells,
+temperature range `0..1`, and maximum speed `0.1015 lu/step`; this clears the
+former step-10,313 immediate failure but is not a long-term stability claim.
+
 ## Experimental parameter retiming
 
 Parameter retiming is an explicit Experimental / Numerical / Sandbox control,
@@ -892,7 +936,43 @@ rates. WebGPU device loss remains a separate unrecoverable-device message.
 Future recipe serialization must store the base and multiplier, never derived
 values as the source of truth.
 
-A short Low-tier headless Chrome smoke verified that `1x` was an identity,
+The phase-dependent collision shader reads both relaxation times from
+`MaterialUniforms`; it does not read the legacy-compatible `relaxationTime`
+member in `FlowUniforms`. A previous implementation wrote the retimed carrier
+value only to that unused FlowUniforms member while leaving the authoritative
+material carrier value fixed at `0.8`. Uniform construction is now a pure CPU
+operation shared by GPU buffer writes and the failure-report snapshot. Liquid
+Motion therefore writes the float32-resolved retimed carrier and Wax relaxation
+times, thermal diffusivities, buoyancy, surface tension, mobility, and boundary
+response times through one path. Explicit validation scenarios preserve their
+pre-existing carrier `tau = 0.8` baseline.
+
+Retimed experiments at `2x` and above request the compact diagnostic reduction
+every 64 simulation steps, independent of display FPS; a pending asynchronous
+readback is never duplicated. The `1x` path retains the normal 30-display-frame
+cadence. The expanded reduction classifies phase, temperature, any of the nine
+D2Q9 distributions, and derived speed independently, reports finite sample
+counts, and retains the last healthy diagnostic step and ranges. If a field has
+no finite samples, its range is JSON `null` rather than the internal
+`[3e38, -3e38]` reduction sentinels. These observations identify where failure
+first appears without asserting a cause such as timestep size or heat
+diffusion.
+
+The 2026-08-22 Low-tier headless Chrome regression run observed `1x` through
+diagnostic step 93 and `2x` through step 256 with zero non-finite cells and no
+console, page, request, or WebGPU validation errors. The `2x` UI/GPU parameter
+path was carrier/Wax `tau = 1.5/2.5`, carrier/Wax diffusivity `0.04/0.2`,
+buoyancy `0.006`, surface tension `0.08`, and mobility `0.2`; the LBM,
+buoyancy, and surface-tension warnings remained visible. This short result is
+not a stability guarantee. A separate `64x` diagnostic exercise retained a
+healthy step-0 sample and detected the first abnormal sample at step 64. All
+131,072 Low-tier cells were non-finite in each field category by then, so phase
+and temperature ranges were correctly reported as `null` with zero finite
+samples instead of sentinel extrema. This establishes the failure-report path,
+not the numerical cause of the failure.
+
+Before the corrected uniform and diagnostic paths, a short Low-tier headless
+Chrome smoke verified that `1x` was an identity,
 `2x` initialized and advanced with the displayed derived values, and the
 Time-scale-plus-retiming warning appeared when both controls were `2x`. The
 `64x` preview and applied table retained the deliberately out-of-range values

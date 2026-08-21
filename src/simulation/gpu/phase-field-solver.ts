@@ -21,6 +21,31 @@ import {
 } from "../phase-field/horizontal-layer";
 import { analyzeCompactInterfaceRows } from "../phase-field/interface-diagnostics";
 import {
+  RETIMED_DIAGNOSTIC_STEP_INTERVAL,
+  finiteRangeOrNull,
+  shouldSamplePhaseFieldDiagnostics,
+} from "../phase-field/phase-field-diagnostics";
+import {
+  createPhaseFieldUniformData,
+  resolvePhaseFieldGpuParameters,
+  type PhaseFieldGpuParameters,
+} from "../phase-field/phase-field-gpu-parameters";
+import {
+  temperatureTransportSettingsFromRecipe,
+  type Phase3Recipe,
+} from "../phase-field/phase3-recipe";
+import {
+  DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS,
+  decodeTemperatureCflStatistics,
+  effectiveTemperatureSubsteps,
+  finalTemperatureBufferIndex,
+  temperatureSubstepSourceIndices,
+  validateTemperatureTransportSettings,
+  type ManualTemperatureSubsteps,
+  type TemperatureCflDiagnostics,
+  type TemperatureTransportSettings,
+} from "../thermal/temperature-substeps";
+import {
   bottomContactAngleCotangent,
   DEFAULT_BOTTOM_WETTING_BOUNDARY,
   validateBottomWettingBoundary,
@@ -37,6 +62,7 @@ import {
   phaseFieldRenderShader,
   phaseFieldUpdateShader,
   phaseTemperatureTransportShader,
+  temperatureAdvectionCflPrepassShader,
   temperatureInteractionShader,
 } from "./phase-field-shaders";
 import { streamingShader } from "./single-phase-shaders";
@@ -49,8 +75,10 @@ export const PHASE_FIELD_PASSES_PER_STEP = 4;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
 export const PHASE_FIELD_FIXED_TIMESTEP_SECONDS = 1 / 60;
 export const PHASE3_MAX_STEPS_PER_FRAME = 128;
-const DIAGNOSTIC_BYTES = 72;
+const DIAGNOSTIC_U32_COUNT = 27;
+const DIAGNOSTIC_BYTES = DIAGNOSTIC_U32_COUNT * Uint32Array.BYTES_PER_ELEMENT;
 const ROW_DIAGNOSTIC_BYTES = 8;
+const CFL_STATISTICS_BYTES = 48;
 export const DEFAULT_PHASE_FIELD_MOBILITY = 0.1;
 
 export type PhaseFieldScenario =
@@ -89,15 +117,32 @@ export interface PhaseFieldDiagnostics {
   bottomWaxMass: number | null;
   minimumTemperature: number | null;
   maximumTemperature: number | null;
+  nonFiniteByField: {
+    phase: number;
+    temperature: number;
+    distributions: number;
+    derivedSpeed: number;
+  } | null;
+  finiteSampleCount: number | null;
+  finiteSamplesByField: {
+    phase: number;
+    temperature: number;
+    distributions: number;
+    derivedSpeed: number;
+  } | null;
+  thermalCfl: TemperatureCflDiagnostics;
   simulationStep: number;
+}
+
+export interface PhaseFieldInstabilityReport {
+  firstAbnormalDiagnostics: PhaseFieldDiagnostics;
+  lastHealthyDiagnostics: PhaseFieldDiagnostics | null;
+  gpuParameters: PhaseFieldGpuParameters;
 }
 
 export interface PhaseFieldCallbacks extends ProbeCallbacks {
   onPhaseDiagnostics(diagnostics: PhaseFieldDiagnostics): void;
-  onPhaseInstability(
-    diagnostics: PhaseFieldDiagnostics,
-    parameters: RetimedParameters,
-  ): void;
+  onPhaseInstability(report: PhaseFieldInstabilityReport): void;
 }
 
 export interface PhaseFieldGridSize {
@@ -109,6 +154,7 @@ export class PhaseFieldSolver {
   private readonly context: GPUCanvasContext;
   private readonly updatePipeline: GPUComputePipeline;
   private readonly temperaturePipeline: GPUComputePipeline;
+  private readonly temperatureCflPipeline: GPUComputePipeline;
   private readonly collisionPipeline: GPUComputePipeline;
   private readonly streamingPipeline: GPUComputePipeline;
   private readonly diagnosticsPipeline: GPUComputePipeline;
@@ -125,8 +171,14 @@ export class PhaseFieldSolver {
   private readonly diagnosticBuffer: GPUBuffer;
   private readonly rowDiagnosticBuffer: GPUBuffer;
   private readonly temperatureInteractionUniformBuffer: GPUBuffer;
+  private readonly temperatureCflUniformBuffer: GPUBuffer;
+  private readonly temperatureCflStatisticsBuffer: GPUBuffer;
   private readonly updateBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly temperatureBindGroups: [
+    [GPUBindGroup, GPUBindGroup],
+    [GPUBindGroup, GPUBindGroup],
+  ];
+  private readonly temperatureCflBindGroups: [
     [GPUBindGroup, GPUBindGroup],
     [GPUBindGroup, GPUBindGroup],
   ];
@@ -175,6 +227,11 @@ export class PhaseFieldSolver {
   };
   private retimingMultiplier: RetimingMultiplier = 1;
   private instabilityReported = false;
+  private lastDiagnosticSimulationStep = 0;
+  private lastHealthyDiagnostics: PhaseFieldDiagnostics | null = null;
+  private temperatureTransportSettings: TemperatureTransportSettings = {
+    ...DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS,
+  };
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -263,12 +320,34 @@ export class PhaseFieldSolver {
       size: 32,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
+    this.temperatureCflUniformBuffer = device.createBuffer({
+      label: "Temperature transport uniforms",
+      size: 32,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.temperatureCflStatisticsBuffer = device.createBuffer({
+      label: "Temperature advection CFL compact statistics",
+      size: CFL_STATISTICS_BYTES,
+      usage:
+        GPUBufferUsage.STORAGE |
+        GPUBufferUsage.COPY_SRC |
+        GPUBufferUsage.COPY_DST,
+    });
 
     this.updatePipeline = device.createComputePipeline({
       label: "Conservative Allen-Cahn update",
       layout: "auto",
       compute: {
         module: device.createShaderModule({ code: phaseFieldUpdateShader }),
+      },
+    });
+    this.temperatureCflPipeline = device.createComputePipeline({
+      label: "Temperature CFL observation prepass",
+      layout: "auto",
+      compute: {
+        module: device.createShaderModule({
+          code: temperatureAdvectionCflPrepassShader,
+        }),
       },
     });
     this.temperaturePipeline = device.createComputePipeline({
@@ -384,6 +463,35 @@ export class PhaseFieldSolver {
           { binding: 3, resource: { buffer: this.flowUniformBuffer } },
           { binding: 4, resource: { buffer: this.phaseBuffers[phase] } },
           { binding: 5, resource: { buffer: this.materialUniformBuffer } },
+          {
+            binding: 6,
+            resource: { buffer: this.temperatureCflUniformBuffer },
+          },
+        ],
+      });
+    const temperatureCflGroup = (
+      temperature: 0 | 1,
+      phase: 0 | 1,
+    ): GPUBindGroup =>
+      device.createBindGroup({
+        layout: this.temperatureCflPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.distributionBuffers[0] } },
+          { binding: 1, resource: { buffer: this.phaseBuffers[phase] } },
+          { binding: 2, resource: { buffer: this.flowUniformBuffer } },
+          { binding: 3, resource: { buffer: this.materialUniformBuffer } },
+          {
+            binding: 4,
+            resource: { buffer: this.temperatureCflUniformBuffer },
+          },
+          {
+            binding: 5,
+            resource: { buffer: this.temperatureCflStatisticsBuffer },
+          },
+          {
+            binding: 6,
+            resource: { buffer: this.temperatureBuffers[temperature] },
+          },
         ],
       });
     const collisionGroup = (temperature: 0 | 1, phase: 0 | 1): GPUBindGroup =>
@@ -404,6 +512,10 @@ export class PhaseFieldSolver {
     this.temperatureBindGroups = [
       [temperatureGroup(0, 0), temperatureGroup(0, 1)],
       [temperatureGroup(1, 0), temperatureGroup(1, 1)],
+    ];
+    this.temperatureCflBindGroups = [
+      [temperatureCflGroup(0, 0), temperatureCflGroup(0, 1)],
+      [temperatureCflGroup(1, 0), temperatureCflGroup(1, 1)],
     ];
     this.collisionBindGroups = [
       [collisionGroup(0, 0), collisionGroup(0, 1)],
@@ -520,6 +632,9 @@ export class PhaseFieldSolver {
     this.initialPhaseCenterY = 0;
     this.pendingSingleStep = false;
     this.instabilityReported = false;
+    this.lastDiagnosticSimulationStep =
+      this.retimingMultiplier >= 2 ? -RETIMED_DIAGNOSTIC_STEP_INTERVAL : 0;
+    this.lastHealthyDiagnostics = null;
     this.initialize();
     this.metricsStartedAt = performance.now();
     this.clock.reset(this.metricsStartedAt);
@@ -554,6 +669,49 @@ export class PhaseFieldSolver {
     this.requestedRateMonitor.reset();
   }
 
+  setTemperatureTransportSettings(
+    update: Readonly<TemperatureTransportSettings>,
+  ): void {
+    validateTemperatureTransportSettings(update);
+    this.temperatureTransportSettings = { ...update };
+    this.writeTemperatureCflUniforms();
+    this.device.queue.writeBuffer(
+      this.temperatureCflStatisticsBuffer,
+      0,
+      new Uint32Array(CFL_STATISTICS_BYTES / 4),
+    );
+  }
+
+  getTemperatureTransportSettings(): TemperatureTransportSettings {
+    return { ...this.temperatureTransportSettings };
+  }
+
+  getEffectiveTemperatureSubsteps(): ManualTemperatureSubsteps {
+    return effectiveTemperatureSubsteps(
+      this.temperatureTransportSettings.substepsMode,
+      this.temperatureTransportSettings.manualSubsteps,
+      this.retimingMultiplier,
+    );
+  }
+
+  getPhase3Recipe(): Phase3Recipe {
+    return {
+      version: 3,
+      thermalCflDiagnosticsEnabled:
+        this.temperatureTransportSettings.diagnosticsEnabled,
+      thermalCflTarget: this.temperatureTransportSettings.cflTarget,
+      temperatureSubstepsMode: this.temperatureTransportSettings.substepsMode,
+      manualTemperatureSubsteps:
+        this.temperatureTransportSettings.manualSubsteps,
+    };
+  }
+
+  applyPhase3Recipe(recipe: Readonly<Phase3Recipe>): void {
+    this.setTemperatureTransportSettings(
+      temperatureTransportSettingsFromRecipe(recipe),
+    );
+  }
+
   applyParameterRetimingAndReset(multiplier: number): RetimedParameters {
     validateRetimingMultiplier(multiplier);
     const derived = deriveRetimedParameters(
@@ -561,6 +719,7 @@ export class PhaseFieldSolver {
       multiplier,
     );
     this.retimingMultiplier = multiplier;
+    this.writeTemperatureCflUniforms();
     this.resetState();
     return derived;
   }
@@ -742,6 +901,12 @@ export class PhaseFieldSolver {
     for (const buffer of this.temperatureBuffers) {
       this.device.queue.writeBuffer(buffer, 0, temperature);
     }
+    this.device.queue.writeBuffer(
+      this.temperatureCflStatisticsBuffer,
+      0,
+      new Uint32Array(CFL_STATISTICS_BYTES / 4),
+    );
+    this.writeTemperatureCflUniforms();
     this.writePhaseUniforms();
     this.writeFlowUniforms();
     this.writeMaterialUniforms();
@@ -763,7 +928,8 @@ export class PhaseFieldSolver {
         phase.byteLength +
         temperature.byteLength * 2 +
         distributions.byteLength * 2 +
-        this.grid.height * ROW_DIAGNOSTIC_BYTES,
+        this.grid.height * ROW_DIAGNOSTIC_BYTES +
+        CFL_STATISTICS_BYTES,
     });
   }
 
@@ -791,8 +957,16 @@ export class PhaseFieldSolver {
       !this.timestampReadPending &&
       this.framesSinceMetrics % 30 === 0 &&
       stepCount > 0;
-    const sampleDiagnostics =
-      !this.diagnosticReadPending && this.framesSinceMetrics % 30 === 0;
+    const sampleDiagnostics = shouldSamplePhaseFieldDiagnostics({
+      retimingMultiplier: this.retimingMultiplier,
+      simulationStep: this.simulationStep,
+      lastDiagnosticSimulationStep: this.lastDiagnosticSimulationStep,
+      framesSinceMetrics: this.framesSinceMetrics,
+      readPending: this.diagnosticReadPending,
+    });
+    if (sampleDiagnostics) {
+      this.lastDiagnosticSimulationStep = this.simulationStep;
+    }
     if (sampleDiagnostics) this.resetDiagnostics();
     const encoder = this.device.createCommandEncoder();
     if (stepCount > 0) {
@@ -808,18 +982,41 @@ export class PhaseFieldSolver {
           : undefined,
       );
       for (let step = 0; step < stepCount; step += 1) {
-        pass.setPipeline(this.temperaturePipeline);
-        pass.setBindGroup(
-          0,
-          this.temperatureBindGroups[this.temperatureSourceIndex][
-            this.phaseSourceIndex
-          ],
+        if (this.temperatureTransportSettings.diagnosticsEnabled) {
+          pass.setPipeline(this.temperatureCflPipeline);
+          pass.setBindGroup(
+            0,
+            this.temperatureCflBindGroups[this.temperatureSourceIndex][
+              this.phaseSourceIndex
+            ],
+          );
+          pass.dispatchWorkgroups(
+            Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+            Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
+          );
+        }
+        const temperatureSubsteps = this.getEffectiveTemperatureSubsteps();
+        const initialTemperatureSource = this.temperatureSourceIndex;
+        for (const temperatureSource of temperatureSubstepSourceIndices(
+          initialTemperatureSource,
+          temperatureSubsteps,
+        )) {
+          pass.setPipeline(this.temperaturePipeline);
+          pass.setBindGroup(
+            0,
+            this.temperatureBindGroups[temperatureSource][
+              this.phaseSourceIndex
+            ],
+          );
+          pass.dispatchWorkgroups(
+            Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+            Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
+          );
+        }
+        this.temperatureSourceIndex = finalTemperatureBufferIndex(
+          initialTemperatureSource,
+          temperatureSubsteps,
         );
-        pass.dispatchWorkgroups(
-          Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
-          Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
-        );
-        this.temperatureSourceIndex = this.temperatureSourceIndex === 0 ? 1 : 0;
         pass.setPipeline(this.collisionPipeline);
         pass.setBindGroup(
           0,
@@ -914,7 +1111,9 @@ export class PhaseFieldSolver {
     let diagnosticRead: GPUBuffer | null = null;
     if (sampleDiagnostics) {
       const readBytes =
-        DIAGNOSTIC_BYTES + this.grid.height * ROW_DIAGNOSTIC_BYTES;
+        DIAGNOSTIC_BYTES +
+        this.grid.height * ROW_DIAGNOSTIC_BYTES +
+        CFL_STATISTICS_BYTES;
       diagnosticRead = this.device.createBuffer({
         size: readBytes,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
@@ -933,6 +1132,14 @@ export class PhaseFieldSolver {
         DIAGNOSTIC_BYTES,
         this.grid.height * ROW_DIAGNOSTIC_BYTES,
       );
+      encoder.copyBufferToBuffer(
+        this.temperatureCflStatisticsBuffer,
+        0,
+        diagnosticRead,
+        DIAGNOSTIC_BYTES + this.grid.height * ROW_DIAGNOSTIC_BYTES,
+        CFL_STATISTICS_BYTES,
+      );
+      encoder.clearBuffer(this.temperatureCflStatisticsBuffer);
       this.diagnosticReadPending = true;
     }
     this.device.queue.submit([encoder.finish()]);
@@ -978,30 +1185,65 @@ export class PhaseFieldSolver {
         return;
       }
       const values = new Uint32Array(buffer.getMappedRange());
-      const phaseMass = this.bitsToFloat(values[3] ?? 0);
+      const decodedPhaseMass = this.bitsToFloat(values[3] ?? 0);
       const phaseMomentX = this.bitsToFloat(values[4] ?? 0);
-      const rowDiagnostics = values.subarray(DIAGNOSTIC_BYTES / 4);
+      const rowStart = DIAGNOSTIC_BYTES / 4;
+      const rowEnd = rowStart + this.grid.height * (ROW_DIAGNOSTIC_BYTES / 4);
+      const rowDiagnostics = values.subarray(rowStart, rowEnd);
+      const cflValues = values.subarray(rowEnd);
       const interfaceDiagnostics = analyzeCompactInterfaceRows(
         rowDiagnostics,
         this.grid.width,
         this.grid.height,
       );
+      const finiteSampleCount = values[22] ?? 0;
+      const finiteSamplesByField = {
+        phase: values[23] ?? 0,
+        temperature: values[24] ?? 0,
+        distributions: values[25] ?? 0,
+        derivedSpeed: values[26] ?? 0,
+      };
+      const phaseMass =
+        finiteSamplesByField.phase === 0 ? null : decodedPhaseMass;
+      const phaseRange = finiteRangeOrNull(
+        finiteSamplesByField.phase,
+        this.orderedBitsToFloat(values[1] ?? 0),
+        this.orderedBitsToFloat(values[2] ?? 0),
+      );
+      const temperatureRange = finiteRangeOrNull(
+        finiteSamplesByField.temperature,
+        this.orderedBitsToFloat(values[16] ?? 0),
+        this.orderedBitsToFloat(values[17] ?? 0),
+      );
+      const thermalCfl = decodeTemperatureCflStatistics({
+        values: cflValues,
+        settings: this.temperatureTransportSettings,
+        effectiveSubsteps: this.getEffectiveTemperatureSubsteps(),
+      });
       const diagnostics: PhaseFieldDiagnostics = {
         nonFiniteCellCount: values[0] ?? 0,
-        minimumPhase: this.orderedBitsToFloat(values[1] ?? 0),
-        maximumPhase: this.orderedBitsToFloat(values[2] ?? 0),
+        minimumPhase: phaseRange?.[0] ?? null,
+        maximumPhase: phaseRange?.[1] ?? null,
         phaseMass,
         initialPhaseMass: this.initialPhaseMass,
-        phaseCenterX: phaseMass === 0 ? null : phaseMomentX / phaseMass,
+        phaseCenterX:
+          phaseMass === null || phaseMass === 0
+            ? null
+            : phaseMomentX / phaseMass,
         initialPhaseCenterX: this.initialPhaseCenterX,
-        maximumSpeed: this.bitsToFloat(values[5] ?? 0),
+        maximumSpeed:
+          finiteSamplesByField.derivedSpeed === 0
+            ? null
+            : this.bitsToFloat(values[5] ?? 0),
         phaseCenterY:
-          phaseMass === 0 ? null : this.bitsToFloat(values[6] ?? 0) / phaseMass,
+          phaseMass === null || phaseMass === 0
+            ? null
+            : this.bitsToFloat(values[6] ?? 0) / phaseMass,
         initialPhaseCenterY: this.initialPhaseCenterY,
         pressureJump: this.pressureJump(values),
         midpointPhase: this.bitsToFloat(values[11] ?? 0),
         phaseAverageTemperature:
-          phaseMass === 0
+          phaseMass === null || phaseMass === 0
             ? null
             : this.bitsToFloat(values[12] ?? 0) / phaseMass,
         measuredBottomContactAngleDegrees:
@@ -1009,12 +1251,24 @@ export class PhaseFieldSolver {
             ? null
             : (values[13] ?? 0) / (values[14] ?? 1) / 1000,
         bottomWaxMass: (values[15] ?? 0) / 65535,
-        minimumTemperature: this.orderedBitsToFloat(values[16] ?? 0),
-        maximumTemperature: this.orderedBitsToFloat(values[17] ?? 0),
+        minimumTemperature: temperatureRange?.[0] ?? null,
+        maximumTemperature: temperatureRange?.[1] ?? null,
+        nonFiniteByField: {
+          phase: values[18] ?? 0,
+          temperature: values[19] ?? 0,
+          distributions: values[20] ?? 0,
+          derivedSpeed: values[21] ?? 0,
+        },
+        finiteSampleCount,
+        finiteSamplesByField,
+        thermalCfl,
         ...interfaceDiagnostics,
         simulationStep,
       };
       this.callbacks.onPhaseDiagnostics(diagnostics);
+      if (diagnostics.nonFiniteCellCount === 0) {
+        this.lastHealthyDiagnostics = diagnostics;
+      }
       if (
         this.retimingMultiplier > 1 &&
         diagnostics.nonFiniteCellCount !== null &&
@@ -1023,10 +1277,11 @@ export class PhaseFieldSolver {
       ) {
         this.instabilityReported = true;
         this.setPaused(true);
-        this.callbacks.onPhaseInstability(
-          diagnostics,
-          this.getRetimedParameters(),
-        );
+        this.callbacks.onPhaseInstability({
+          firstAbnormalDiagnostics: diagnostics,
+          lastHealthyDiagnostics: this.lastHealthyDiagnostics,
+          gpuParameters: this.getGpuParameters(),
+        });
       }
       buffer.unmap();
     } catch {
@@ -1052,6 +1307,10 @@ export class PhaseFieldSolver {
         bottomWaxMass: null,
         minimumTemperature: null,
         maximumTemperature: null,
+        nonFiniteByField: null,
+        finiteSampleCount: null,
+        finiteSamplesByField: null,
+        thermalCfl: this.emptyTemperatureCflDiagnostics(),
         simulationStep,
       });
     } finally {
@@ -1090,7 +1349,10 @@ export class PhaseFieldSolver {
       displayFps: this.framesSinceMetrics * scale,
       submittedStepsPerSecond,
       submittedDispatchesPerSecond:
-        submittedStepsPerSecond * PHASE_FIELD_PASSES_PER_STEP,
+        submittedStepsPerSecond *
+        (this.getEffectiveTemperatureSubsteps() +
+          3 +
+          (this.temperatureTransportSettings.diagnosticsEnabled ? 1 : 0)),
       gpuStepMilliseconds: this.gpuStepMilliseconds,
       gpuCapacityStepsPerSecond:
         this.gpuStepMilliseconds === null
@@ -1107,175 +1369,92 @@ export class PhaseFieldSolver {
   }
 
   private writeFlowUniforms(): void {
-    const data = new ArrayBuffer(80);
-    const view = new DataView(data);
-    const thermalFlow =
-      this.scenario === "thermal-flow-advection" ||
-      this.scenario === "liquid-motion";
-    const thermalBoundary = this.thermalBoundary;
-    const retimed = this.getRetimedParameters();
-    view.setUint32(0, this.grid.width, true);
-    view.setUint32(4, this.grid.height, true);
-    view.setFloat32(8, 1, true);
-    view.setFloat32(
-      12,
-      this.scenario === "liquid-motion"
-        ? retimed.carrierThermalDiffusivity
-        : 0.02,
-      true,
+    this.device.queue.writeBuffer(
+      this.flowUniformBuffer,
+      0,
+      this.createUniformData().flow,
     );
-    view.setFloat32(16, retimed.carrierRelaxationTime, true);
-    view.setFloat32(20, 0.5, true);
-    view.setFloat32(24, 0.18, true);
-    view.setFloat32(
-      28,
-      thermalFlow
-        ? this.scenario === "liquid-motion"
-          ? retimed.buoyancyStrength
-          : 0.0002
-        : 0,
-      true,
-    );
-    view.setFloat32(
-      32,
-      thermalFlow ? thermalBoundary.heaterTemperature : 0.5,
-      true,
-    );
-    view.setFloat32(
-      36,
-      thermalFlow ? thermalBoundary.topTemperature : 0.5,
-      true,
-    );
-    view.setFloat32(40, 0, true);
-    view.setUint32(
-      44,
-      this.scenario === "wall-no-flux" ||
-        this.scenario === "sessile-droplet" ||
-        this.scenario === "controlled-rise" ||
-        this.scenario === "controlled-fall"
-        ? 4
-        : this.scenario === "controlled-advection"
-          ? 3
-          : this.scenario === "thermal-flow-advection"
-            ? 0
-            : this.scenario === "liquid-motion"
-              ? 5
-              : 2,
-      true,
-    );
-    if (
-      this.scenario === "controlled-rise" ||
-      this.scenario === "controlled-fall"
-    ) {
-      view.setFloat32(28, 0.0002, true);
-    }
-    view.setFloat32(48, thermalBoundary.heaterCenterX, true);
-    view.setFloat32(52, thermalBoundary.heaterWidth, true);
-    view.setFloat32(56, thermalBoundary.sideTemperature, true);
-    view.setFloat32(60, retimed.heaterResponseTime, true);
-    view.setFloat32(64, retimed.coolingResponseTime, true);
-    this.device.queue.writeBuffer(this.flowUniformBuffer, 0, data);
   }
 
   private writeMaterialUniforms(): void {
-    const data = new ArrayBuffer(48);
-    const view = new DataView(data);
-    view.setFloat32(0, 1, true);
-    view.setFloat32(4, 1.02, true);
-    view.setFloat32(8, 0.05, true);
-    view.setFloat32(12, 0.25, true);
-    view.setFloat32(16, 0.8, true);
-    const retimed = this.getRetimedParameters();
-    view.setFloat32(20, retimed.waxRelaxationTime, true);
-    view.setFloat32(
-      24,
-      this.scenario === "liquid-motion"
-        ? retimed.surfaceTension
-        : this.scenario === "capillary-droplet" ||
-            this.scenario === "sessile-droplet" ||
-            this.scenario === "thermal-flow-advection" ||
-            this.scenario === "coalescence" ||
-            this.scenario === "laplace-droplet" ||
-            this.scenario === "controlled-rise" ||
-            this.scenario === "controlled-fall"
-          ? 0.0005
-          : 0,
-      true,
+    this.device.queue.writeBuffer(
+      this.materialUniformBuffer,
+      0,
+      this.createUniformData().material,
     );
-    view.setFloat32(28, 1e-6, true);
-    view.setUint32(
-      32,
-      this.scenario === "liquid-motion"
-        ? 2
-        : this.scenario === "sessile-droplet"
-          ? 2
-          : this.scenario === "wall-no-flux" ||
-              this.scenario === "thermal-flow-advection" ||
-              this.scenario === "controlled-rise" ||
-              this.scenario === "controlled-fall"
-            ? 1
-            : 0,
-      true,
-    );
-    view.setFloat32(
-      36,
-      this.scenario === "liquid-motion" ? retimed.waxThermalDiffusivity : 0.02,
-      true,
-    );
-    view.setFloat32(
-      40,
-      bottomContactAngleCotangent(
-        this.bottomWettingBoundary.contactAngleDegrees,
-      ),
-      true,
-    );
-    this.device.queue.writeBuffer(this.materialUniformBuffer, 0, data);
   }
 
   private writePhaseUniforms(): void {
-    const uniforms = new ArrayBuffer(32);
-    const view = new DataView(uniforms);
-    view.setUint32(0, this.grid.width, true);
-    view.setUint32(4, this.grid.height, true);
-    view.setFloat32(8, 0.05, true);
-    view.setFloat32(
-      12,
-      this.scenario === "liquid-motion"
-        ? this.getRetimedParameters().mobility
-        : DEFAULT_PHASE_FIELD_MOBILITY,
-      true,
+    this.device.queue.writeBuffer(
+      this.phaseUniformBuffer,
+      0,
+      this.createUniformData().phase,
     );
-    view.setFloat32(
-      16,
-      this.scenario === "liquid-motion"
-        ? this.liquidMotionInitialization.diffuseInterfaceWidthFraction *
-            this.grid.height
-        : 6,
-      true,
-    );
-    view.setFloat32(20, 1e-6, true);
+  }
+
+  private writeTemperatureCflUniforms(): void {
+    const data = new ArrayBuffer(32);
+    const view = new DataView(data);
+    const substeps = this.getEffectiveTemperatureSubsteps();
     view.setUint32(
-      24,
-      this.scenario === "liquid-motion"
-        ? 2
-        : this.scenario === "sessile-droplet"
-          ? 2
-          : this.scenario === "wall-no-flux" ||
-              this.scenario === "thermal-flow-advection" ||
-              this.scenario === "controlled-rise" ||
-              this.scenario === "controlled-fall"
-            ? 1
-            : 0,
+      0,
+      this.temperatureTransportSettings.diagnosticsEnabled ? 1 : 0,
       true,
     );
-    view.setFloat32(
-      28,
-      bottomContactAngleCotangent(
+    view.setFloat32(4, this.temperatureTransportSettings.cflTarget, true);
+    view.setFloat32(8, 1, true);
+    view.setFloat32(12, 1 / substeps, true);
+    view.setUint32(16, substeps, true);
+    this.device.queue.writeBuffer(this.temperatureCflUniformBuffer, 0, data);
+  }
+
+  private emptyTemperatureCflDiagnostics(): TemperatureCflDiagnostics {
+    return {
+      enabled: this.temperatureTransportSettings.diagnosticsEnabled,
+      target: this.temperatureTransportSettings.cflTarget,
+      effectiveSubsteps: this.getEffectiveTemperatureSubsteps(),
+      evaluatedCellUpdates: 0,
+      maximumRawDiffusionCfl: null,
+      maximumRawAdvectionCfl: null,
+      maximumRawTotalCfl: null,
+      maximumEffectiveSubstepCfl: null,
+      cellsExceedingTargetBeforeSubsteps: 0,
+      cellsExceedingTargetAfterSubsteps: 0,
+      observedRequiredSubsteps: null,
+      intervalMinimumTemperature: null,
+      intervalMaximumTemperature: null,
+      nonFiniteTemperatureCellUpdates: 0,
+      cflNonFiniteInputCount: 0,
+    };
+  }
+
+  private createUniformData() {
+    return createPhaseFieldUniformData({
+      scenario: this.scenario,
+      gridWidth: this.grid.width,
+      gridHeight: this.grid.height,
+      retimed: this.getRetimedParameters(),
+      heaterTemperature: this.thermalBoundary.heaterTemperature,
+      topTemperature: this.thermalBoundary.topTemperature,
+      heaterCenterX: this.thermalBoundary.heaterCenterX,
+      heaterWidth: this.thermalBoundary.heaterWidth,
+      sideTemperature: this.thermalBoundary.sideTemperature,
+      bottomContactAngleCotangent: bottomContactAngleCotangent(
         this.bottomWettingBoundary.contactAngleDegrees,
       ),
-      true,
+      interfaceWidthCells:
+        this.scenario === "liquid-motion"
+          ? this.liquidMotionInitialization.diffuseInterfaceWidthFraction *
+            this.grid.height
+          : 6,
+    });
+  }
+
+  private getGpuParameters(): PhaseFieldGpuParameters {
+    return resolvePhaseFieldGpuParameters(
+      this.scenario,
+      this.getRetimedParameters(),
     );
-    this.device.queue.writeBuffer(this.phaseUniformBuffer, 0, uniforms);
   }
 
   private getRetimingBaseParameters(): RetimingBaseParameters {
@@ -1344,6 +1523,8 @@ export class PhaseFieldSolver {
       this.diagnosticBuffer,
       this.rowDiagnosticBuffer,
       this.temperatureInteractionUniformBuffer,
+      this.temperatureCflUniformBuffer,
+      this.temperatureCflStatisticsBuffer,
       this.timestampResolveBuffer,
     ])
       buffer?.destroy();

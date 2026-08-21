@@ -472,6 +472,48 @@ base and derived values, failure step, and latest field diagnostics for
 inspection. A future shared recipe stores the multiplier and base values, not
 derived values as canonical data.
 
+For Phase 3 phase-dependent D2Q9 collision, the authoritative relaxation inputs
+are `MaterialUniforms.carrierRelaxationTime` and
+`MaterialUniforms.dispersedRelaxationTime`. The similarly named FlowUniforms
+slot remains only for shared buffer-layout compatibility and is not read by the
+phase-dependent collision shader. GPU uniform buffers and retained instability
+reports are populated from the same float32-resolved parameter object, so the
+reported experimental values describe the coefficients actually submitted to
+the GPU. Validation scenarios retain their established carrier `tau = 0.8`
+instead of inheriting Liquid Motion retiming.
+
+At retiming `2x` or greater, compact non-finite diagnostics are scheduled by
+simulation-step count at intervals of at most 64 submitted steps (subject to an
+already-pending asynchronous readback), rather than by display-frame count.
+The normal `1x` path keeps its lower-overhead 30-frame cadence. Diagnostics
+separately count non-finite phase, temperature, D2Q9-distribution, and derived-
+speed cells and retain the last healthy sample. A range with no finite samples
+is represented as unavailable with an explicit finite-sample count, never as
+the reduction sentinel extrema.
+
+Phase 3 exposes **Thermal CFL diagnostics** as an observation-only Numerical /
+Sandbox setting. The optional prepass reads distributions, phase, temperature,
+and uniforms and writes only compact statistics; it never scales velocity or
+writes simulation fields. Raw diffusion/advection CFL use the fixed physical
+step. Reported effective CFL is raw total CFL divided by the active temperature
+substep count. Non-finite inputs are counted and shown as unavailable rather
+than encoded as visible sentinel extrema.
+
+Temperature transport may use `N = 1, 2, 4, 8, 16, 32, 64` substeps per fixed
+physical step. Auto selects the applied parameter-retiming multiplier; Manual
+uses the explicit selection. Each temperature pass uses `dt / N`, recomputes
+boundary response coupling with that substep dt, and ping-pongs temperature
+buffers. Collision reads the final temperature. LBM collision/streaming and
+Allen-Cahn phase update still run exactly once per fixed physical step, and
+velocity, distributions, momentum, coefficients, and the fixed physical step
+are never changed by this mechanism. Dispatch count is `N + 3`, plus one when
+CFL observation is enabled.
+
+Recipe version 3 stores `thermalCflDiagnosticsEnabled`, `thermalCflTarget`,
+`temperatureSubstepsMode`, and `manualTemperatureSubsteps`. Version 2 guard-On
+recipes migrate to observation enabled plus Auto substeps; the removed local
+velocity limiter is never restored. Version 1 migrates to current defaults.
+
 ### 9.4 Candidate quality tiers
 
 | Tier   |        Grid | Intended hardware           |

@@ -79,4 +79,35 @@ describe("experimental parameter retiming", () => {
       "surface-tension",
     ]);
   });
+
+  it("keeps LBM, buoyancy, and surface-tension warnings for the current x2 recipe", () => {
+    const current = deriveRetimedParameters(
+      {
+        carrierRelaxationTime: 1,
+        waxRelaxationTime: 1.5,
+        carrierThermalDiffusivity: 0.02,
+        waxThermalDiffusivity: 0.1,
+        buoyancyStrength: 0.0015,
+        surfaceTension: 0.02,
+        mobility: 0.1,
+        heaterResponseTime: 0,
+        coolingResponseTime: 0,
+      },
+      2,
+    );
+    expect(current).toMatchObject({
+      carrierRelaxationTime: 1.5,
+      waxRelaxationTime: 2.5,
+      carrierThermalDiffusivity: 0.04,
+      waxThermalDiffusivity: 0.2,
+      buoyancyStrength: 0.006,
+      surfaceTension: 0.08,
+      mobility: 0.2,
+    });
+    expect(retimingWarnings(current)).toEqual([
+      "lbm-relaxation",
+      "buoyancy",
+      "surface-tension",
+    ]);
+  });
 });

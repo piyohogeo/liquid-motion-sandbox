@@ -10,6 +10,7 @@ import {
   DEFAULT_PHASE_FIELD_MOBILITY,
   PhaseFieldSolver,
   type PhaseFieldDiagnostics,
+  type PhaseFieldInstabilityReport,
   type PhaseFieldScenario,
 } from "./simulation/gpu/phase-field-solver";
 import {
@@ -50,6 +51,12 @@ const requiredElement = <T extends HTMLElement>(id: string): T => {
   return element as T;
 };
 
+const appShell = document.querySelector<HTMLElement>(".app-shell");
+if (!appShell) throw new Error("Missing application shell.");
+const parameterPanel = requiredElement<HTMLElement>("parameter-panel");
+const panelScroll = parameterPanel.querySelector<HTMLElement>(".panel-scroll");
+if (!panelScroll) throw new Error("Missing parameter panel scroll area.");
+const panelToggle = requiredElement<HTMLButtonElement>("panel-toggle");
 const canvas = requiredElement<HTMLCanvasElement>("simulation-canvas");
 const status = requiredElement<HTMLElement>("status");
 const unsupported = requiredElement<HTMLElement>("unsupported");
@@ -100,6 +107,15 @@ const retimingGeneralWarning = requiredElement<HTMLElement>(
   "retiming-general-warning",
 );
 const retimingFailure = requiredElement<HTMLElement>("retiming-failure");
+const temperatureCflGuard = requiredElement<HTMLSelectElement>(
+  "temperature-cfl-guard",
+);
+const temperatureCflTarget = requiredElement<HTMLInputElement>(
+  "temperature-cfl-target",
+);
+const temperatureSubsteps = requiredElement<HTMLSelectElement>(
+  "temperature-substeps",
+);
 const heaterPosition = requiredElement<HTMLInputElement>("heater-position");
 const heaterWidth = requiredElement<HTMLInputElement>("heater-width");
 const heaterTemperature =
@@ -225,6 +241,27 @@ let phase2Solver: PhaseFieldSolver | null = null;
 let phase3Paused = false;
 let appliedRetimingMultiplier: RetimingMultiplier = 1;
 let latestMetrics: ProbeMetrics | null = null;
+
+const setParameterPanelCollapsed = (collapsed: boolean): void => {
+  appShell.classList.toggle("panel-collapsed", collapsed);
+  panelToggle.setAttribute("aria-expanded", String(!collapsed));
+  panelToggle.setAttribute(
+    "aria-label",
+    collapsed ? "Show parameter panel" : "Hide parameter panel",
+  );
+  panelToggle.title = collapsed
+    ? "Show parameter panel"
+    : "Hide parameter panel";
+  panelScroll.inert = collapsed;
+  panelScroll.setAttribute("aria-hidden", String(collapsed));
+  if (collapsed && panelScroll.contains(document.activeElement)) {
+    panelToggle.focus();
+  }
+};
+
+panelToggle.addEventListener("click", () => {
+  setParameterPanelCollapsed(!appShell.classList.contains("panel-collapsed"));
+});
 
 const readRetimingBaseParameters = (): RetimingBaseParameters => ({
   carrierRelaxationTime: Number(carrierRelaxationTime.value),
@@ -557,6 +594,49 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
 
 const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
   if (phase3Enabled) {
+    const cfl = diagnostics.thermalCfl;
+    requiredElement("temperature-cfl-state").textContent = cfl.enabled
+      ? "Observing"
+      : "Off";
+    requiredElement("temperature-substeps-effective").textContent =
+      `${cfl.effectiveSubsteps} (dt ${(1 / cfl.effectiveSubsteps).toFixed(3)})`;
+    requiredElement("temperature-cfl-evaluated").textContent =
+      cfl.evaluatedCellUpdates.toLocaleString();
+    requiredElement("temperature-cfl-raw-diffusion").textContent =
+      cfl.maximumRawDiffusionCfl?.toFixed(3) ?? "Unavailable";
+    requiredElement("temperature-cfl-raw-advection").textContent =
+      cfl.maximumRawAdvectionCfl?.toFixed(3) ?? "Unavailable";
+    requiredElement("temperature-cfl-worst").textContent =
+      cfl.maximumRawTotalCfl?.toFixed(3) ?? "Unavailable";
+    requiredElement("temperature-cfl-effective").textContent =
+      cfl.maximumEffectiveSubstepCfl?.toFixed(3) ?? "Unavailable";
+    requiredElement("temperature-cfl-exceeded").textContent =
+      `${cfl.cellsExceedingTargetBeforeSubsteps.toLocaleString()} / ${cfl.cellsExceedingTargetAfterSubsteps.toLocaleString()}`;
+    requiredElement("temperature-cfl-required").textContent =
+      cfl.observedRequiredSubsteps?.toLocaleString() ?? "Unavailable";
+    requiredElement("temperature-cfl-temperature-range").textContent =
+      cfl.intervalMinimumTemperature === null ||
+      cfl.intervalMaximumTemperature === null
+        ? "Unavailable"
+        : `${cfl.intervalMinimumTemperature.toFixed(6)} … ${cfl.intervalMaximumTemperature.toFixed(6)}`;
+    requiredElement("temperature-cfl-non-finite-temperature").textContent =
+      cfl.nonFiniteTemperatureCellUpdates.toLocaleString();
+    const cflWarning = requiredElement("temperature-cfl-warning");
+    if (!cfl.enabled) {
+      cflWarning.textContent =
+        "Diagnostics disabled; temperature substeps remain active.";
+      cflWarning.dataset.state = "";
+    } else if (cfl.cflNonFiniteInputCount > 0) {
+      cflWarning.textContent = "Non-finite CFL inputs observed.";
+      cflWarning.dataset.state = "error";
+    } else if (cfl.cellsExceedingTargetAfterSubsteps === 0) {
+      cflWarning.textContent = "Observed effective CFL is within target.";
+      cflWarning.dataset.state = "healthy";
+    } else {
+      cflWarning.textContent =
+        "Observed effective CFL exceeds target; diagnostics do not alter the simulation.";
+      cflWarning.dataset.state = "error";
+    }
     requiredElement("initial-phase-mass").textContent =
       `${diagnostics.initialPhaseMass.toFixed(2)} (${((diagnostics.initialPhaseMass / (phaseFieldGrid.width * phaseFieldGrid.height)) * 100).toFixed(3)}%)`;
   }
@@ -919,6 +999,43 @@ timeScale.addEventListener("change", () => {
   renderRetimingPreview();
 });
 
+const updateTemperatureCflGuard = (): void => {
+  const enabled = temperatureCflGuard.value === "on";
+  const target = Number(temperatureCflTarget.value);
+  if (!Number.isFinite(target) || target <= 0 || target > 1) {
+    throw new Error("Temperature advection CFL target must be > 0 and <= 1.");
+  }
+  requiredElement<HTMLOutputElement>("temperature-cfl-target-value").value =
+    target.toFixed(2);
+  const mode = temperatureSubsteps.value === "auto" ? "auto" : "manual";
+  const manualSubsteps = (
+    mode === "manual" ? Number(temperatureSubsteps.value) : 1
+  ) as 1 | 2 | 4 | 8 | 16 | 32 | 64;
+  phase2Solver?.setTemperatureTransportSettings({
+    diagnosticsEnabled: enabled,
+    cflTarget: target,
+    substepsMode: mode,
+    manualSubsteps,
+  });
+  const effectiveSubsteps =
+    phase2Solver?.getEffectiveTemperatureSubsteps() ?? 1;
+  requiredElement("pass-count").textContent = String(
+    effectiveSubsteps + 3 + (enabled ? 1 : 0),
+  );
+  requiredElement("temperature-substeps-effective").textContent =
+    `${effectiveSubsteps} (dt ${(1 / effectiveSubsteps).toFixed(3)})`;
+  requiredElement("temperature-cfl-state").textContent = enabled
+    ? "Observing"
+    : "Off";
+  requiredElement("temperature-cfl-warning").textContent = enabled
+    ? "Observation enabled; waiting for compact diagnostics."
+    : "Diagnostics disabled; temperature substeps remain active.";
+};
+
+temperatureCflGuard.addEventListener("change", updateTemperatureCflGuard);
+temperatureCflTarget.addEventListener("input", updateTemperatureCflGuard);
+temperatureSubsteps.addEventListener("change", updateTemperatureCflGuard);
+
 const updatePhase3ThermalBoundary = (): void => {
   const heaterCenterX = Number(heaterPosition.value);
   const heaterWidthValue = Number(heaterWidth.value);
@@ -1021,6 +1138,7 @@ applyParameterRetiming.addEventListener("click", () => {
   const multiplier = selectedRetimingMultiplier();
   phase2Solver.applyParameterRetimingAndReset(multiplier);
   appliedRetimingMultiplier = multiplier;
+  updateTemperatureCflGuard();
   retimingAppliedStatus.textContent = `Applied: ${multiplier}×${multiplier === 1 ? " baseline" : " experimental"}`;
   retimingFailure.hidden = true;
   retimingFailure.textContent = "";
@@ -1054,10 +1172,16 @@ const applyPointerTemperatureTool = (event: PointerEvent): void => {
   pointerToolStatus.textContent = `${tool === "heat" ? "Heated" : "Cooled"} locally at ${Math.round(normalizedX * 100)}%, ${Math.round(normalizedY * 100)}%.`;
 };
 
-const renderPhaseInstability = (
-  diagnostics: PhaseFieldDiagnostics,
-  derivedParameters: RetimedParameters,
-): void => {
+const diagnosticRange = (
+  minimum: number | null,
+  maximum: number | null,
+): [number, number] | null =>
+  minimum === null || maximum === null ? null : [minimum, maximum];
+
+const renderPhaseInstability = (report: PhaseFieldInstabilityReport): void => {
+  const diagnostics = report.firstAbnormalDiagnostics;
+  const lastHealthy = report.lastHealthyDiagnostics;
+  const derivedParameters = report.gpuParameters;
   phase3Paused = true;
   pauseSimulation.textContent = "Resume";
   pauseSimulation.setAttribute("aria-pressed", "true");
@@ -1072,15 +1196,59 @@ const renderPhaseInstability = (
       reason: "GPU non-finite diagnostics triggered automatic pause",
       retimingMultiplier: derivedParameters.multiplier,
       baseParameters: readRetimingBaseParameters(),
+      // These float32 values come from the same resolver used to populate the
+      // GPU uniform buffers, rather than from a separate report-only transform.
       derivedParameters,
       simulationStepAtFailure: diagnostics.simulationStep,
+      lastHealthyDiagnosticSimulationStep: lastHealthy?.simulationStep ?? null,
+      firstAbnormalDiagnosticSimulationStep: diagnostics.simulationStep,
       nonFiniteCount: diagnostics.nonFiniteCellCount,
+      nonFiniteByField: diagnostics.nonFiniteByField,
+      finiteSampleCount: diagnostics.finiteSampleCount,
+      finiteSamplesByField: diagnostics.finiteSamplesByField,
       maximumSpeed: diagnostics.maximumSpeed,
-      phaseRange: [diagnostics.minimumPhase, diagnostics.maximumPhase],
-      temperatureRange: [
+      phaseRange: diagnosticRange(
+        diagnostics.minimumPhase,
+        diagnostics.maximumPhase,
+      ),
+      temperatureRange: diagnosticRange(
         diagnostics.minimumTemperature,
         diagnostics.maximumTemperature,
-      ],
+      ),
+      lastHealthyMaximumSpeed: lastHealthy?.maximumSpeed ?? null,
+      lastHealthyPhaseRange: lastHealthy
+        ? diagnosticRange(lastHealthy.minimumPhase, lastHealthy.maximumPhase)
+        : null,
+      lastHealthyTemperatureRange: lastHealthy
+        ? diagnosticRange(
+            lastHealthy.minimumTemperature,
+            lastHealthy.maximumTemperature,
+          )
+        : null,
+      thermalCflDiagnosticsEnabled: diagnostics.thermalCfl.enabled,
+      thermalCflTarget: diagnostics.thermalCfl.target,
+      temperatureSubstepsMode:
+        phase2Solver?.getTemperatureTransportSettings().substepsMode ?? null,
+      effectiveTemperatureSubsteps: diagnostics.thermalCfl.effectiveSubsteps,
+      temperatureSubstepDt: 1 / diagnostics.thermalCfl.effectiveSubsteps,
+      maximumRawDiffusionCfl: diagnostics.thermalCfl.maximumRawDiffusionCfl,
+      maximumRawAdvectionCfl: diagnostics.thermalCfl.maximumRawAdvectionCfl,
+      maximumRawTotalCfl: diagnostics.thermalCfl.maximumRawTotalCfl,
+      maximumEffectiveSubstepCfl:
+        diagnostics.thermalCfl.maximumEffectiveSubstepCfl,
+      cellsExceedingTargetBeforeSubsteps:
+        diagnostics.thermalCfl.cellsExceedingTargetBeforeSubsteps,
+      cellsExceedingTargetAfterSubsteps:
+        diagnostics.thermalCfl.cellsExceedingTargetAfterSubsteps,
+      observedRequiredSubsteps: diagnostics.thermalCfl.observedRequiredSubsteps,
+      cflNonFiniteInputCount: diagnostics.thermalCfl.cflNonFiniteInputCount,
+      cflIntervalTemperatureRange: diagnosticRange(
+        diagnostics.thermalCfl.intervalMinimumTemperature,
+        diagnostics.thermalCfl.intervalMaximumTemperature,
+      ),
+      cflNonFiniteTemperatureCellUpdates:
+        diagnostics.thermalCfl.nonFiniteTemperatureCellUpdates,
+      deprecatedLocalVelocityClamp: null,
       phaseMassDrift,
       displayFps: latestMetrics?.displayFps ?? null,
       submittedPhysicalStepsPerSecond:
@@ -1134,7 +1302,10 @@ const start = async (): Promise<void> => {
         phaseFieldGrid,
         liquidMotionInitialization,
       );
-      if (phase3Enabled) updatePhase3ThermalBoundary();
+      if (phase3Enabled) {
+        updatePhase3ThermalBoundary();
+        updateTemperatureCflGuard();
+      }
       if (phase3Enabled && searchParameters.get("paused") === "1") {
         phase3Paused = true;
         phase2Solver.setPaused(true);

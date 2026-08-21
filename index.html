@@ -27,440 +27,540 @@
         </div>
       </section>
 
-      <aside class="panel" aria-label="Probe diagnostics">
-        <header>
-          <p id="phase-label" class="eyebrow">Phase 0 diagnostics</p>
-          <h2 id="panel-title">Live workload</h2>
-        </header>
+      <aside id="parameter-panel" class="panel" aria-label="Probe diagnostics">
+        <button
+          id="panel-toggle"
+          class="panel-toggle"
+          type="button"
+          aria-controls="parameter-panel"
+          aria-expanded="true"
+          aria-label="Hide parameter panel"
+          title="Hide parameter panel"
+        ></button>
+        <div class="panel-scroll">
+          <header>
+            <p id="phase-label" class="eyebrow">Phase 0 diagnostics</p>
+            <h2 id="panel-title">Live workload</h2>
+          </header>
 
-        <dl class="metrics">
-          <div>
-            <dt>Display</dt>
-            <dd id="display-fps">—</dd>
-          </div>
-          <div>
-            <dt>Submitted steps</dt>
-            <dd id="steps-per-second">—</dd>
-          </div>
-          <div>
-            <dt>Submitted dispatches</dt>
-            <dd id="dispatches-per-second">—</dd>
-          </div>
-          <div>
-            <dt>GPU step</dt>
-            <dd id="gpu-step-time">—</dd>
-          </div>
-          <div>
-            <dt>GPU capacity</dt>
-            <dd id="gpu-capacity">—</dd>
-          </div>
-          <div id="time-scale-metric-row" hidden>
-            <dt>Time scale</dt>
-            <dd id="time-scale-metric">1×</dd>
-          </div>
-          <div id="target-steps-row" hidden>
-            <dt>Target physical steps</dt>
-            <dd id="target-steps">60.0 / s</dd>
-          </div>
-          <div id="requested-speed-row" hidden>
-            <dt>Requested speed</dt>
-            <dd id="requested-speed-status">Measuring</dd>
-          </div>
-          <div id="maximum-speed-row" hidden>
-            <dt>Maximum speed</dt>
-            <dd id="maximum-speed">—</dd>
-          </div>
-          <div id="non-finite-row" hidden>
-            <dt>Non-finite cells</dt>
-            <dd id="non-finite-count">—</dd>
-          </div>
-          <div id="temperature-range-row" hidden>
-            <dt>Temperature range</dt>
-            <dd id="temperature-range">—</dd>
-          </div>
-          <div id="average-density-row" hidden>
-            <dt>Average density</dt>
-            <dd id="average-density">—</dd>
-          </div>
-          <div id="total-momentum-row" hidden>
-            <dt>Total momentum</dt>
-            <dd id="total-momentum">—</dd>
-          </div>
-          <div id="phase-temperature-row" hidden>
-            <dt>Wax-like temperature</dt>
-            <dd id="phase-temperature">—</dd>
-          </div>
-          <div id="interface-height-row" hidden>
-            <dt>Maximum interface height</dt>
-            <dd id="interface-height">—</dd>
-          </div>
-          <div id="neck-width-row" hidden>
-            <dt>Neck width</dt>
-            <dd id="neck-width">—</dd>
-          </div>
-          <div id="separation-row" hidden>
-            <dt>Carrier separation</dt>
-            <dd id="separation">None</dd>
-          </div>
-          <div id="detached-mass-row" hidden>
-            <dt>Detached wax mass</dt>
-            <dd id="detached-mass">0</dd>
-          </div>
-          <div id="bottom-contact-angle-row" hidden>
-            <dt>Measured bottom contact angle</dt>
-            <dd id="bottom-contact-angle-metric">Unavailable</dd>
-          </div>
-          <div id="bottom-wax-mass-row" hidden>
-            <dt>Bottom-contact Wax mass</dt>
-            <dd id="bottom-wax-mass">Unavailable</dd>
-          </div>
-          <div id="validation-result-row" hidden>
-            <dt>Validation</dt>
-            <dd id="validation-result">Waiting</dd>
-          </div>
-        </dl>
-
-        <section id="scenario-control" class="details control-group" hidden>
-          <h3>Simulation</h3>
-          <label>
-            Case
-            <select id="scenario-select">
-              <option value="thermal-convection">Thermal convection</option>
-              <option value="uniform-rest">Uniform rest validation</option>
-              <option value="thermal-diffusion">
-                Thermal diffusion validation
-              </option>
-              <option value="controlled-buoyancy">
-                Controlled buoyancy validation
-              </option>
-              <option value="wall-bounceback">
-                Wall bounce-back validation
-              </option>
-            </select>
-          </label>
-          <button id="reset-state" type="button">Reset state only</button>
-          <button id="reset-simulation" type="button">
-            Reset parameters &amp; state
-          </button>
-        </section>
-
-        <section id="phase3-controls" class="details control-group" hidden>
-          <h3>Simulation timing</h3>
-          <label>
-            Time scale (Numerical / Sandbox)
-            <select id="time-scale">
-              <option value="0.25">0.25×</option>
-              <option value="0.5">0.5×</option>
-              <option value="1" selected>1×</option>
-              <option value="2">2×</option>
-              <option value="4">4×</option>
-              <option value="8">8×</option>
-              <option value="16">16×</option>
-              <option value="32">32×</option>
-              <option value="64">64×</option>
-            </select>
-          </label>
-          <p class="control-status">
-            Simulation speed. Runs more fixed-timestep physical steps per real
-            second. This does not increase the numerical timestep or change the
-            recipe physics.
-          </p>
-          <h3>Experimental numerical sandbox</h3>
-          <label>
-            Experimental parameter retiming
-            <select id="parameter-retiming">
-              <option value="1" selected>1× — Off / baseline</option>
-              <option value="2">2×</option>
-              <option value="4">4×</option>
-              <option value="8">8×</option>
-              <option value="16">16×</option>
-              <option value="32">32×</option>
-              <option value="64">64×</option>
-            </select>
-          </label>
-          <p class="control-status">
-            Applies an approximate similarity-based parameter transform. It does
-            not run additional solver steps and is not guaranteed to reproduce
-            the original trajectory at N× speed. High multipliers intentionally
-            exceed validated stability ranges.
-          </p>
-          <button id="apply-parameter-retiming" type="button">
-            Apply retiming &amp; reset state
-          </button>
-          <p id="retiming-applied-status" class="control-status">
-            Applied: 1× baseline
-          </p>
-          <table class="retiming-table">
-            <thead>
-              <tr>
-                <th>Parameter</th>
-                <th>Base</th>
-                <th>Retimed</th>
-              </tr>
-            </thead>
-            <tbody id="retiming-parameter-table"></tbody>
-          </table>
-          <ul id="retiming-warnings" class="retiming-warnings"></ul>
-          <p id="retiming-general-warning" class="control-status" hidden>
-            Experimental retiming intentionally exceeds validated stability
-            limits. Values are not clamped. The simulation may immediately
-            become non-finite.
-          </p>
-          <pre id="retiming-failure" class="retiming-failure" hidden></pre>
-          <h3>Initial condition</h3>
-          <dl>
+          <dl class="metrics">
             <div>
-              <dt>Wax layer height</dt>
-              <dd id="wax-layer-height">—</dd>
+              <dt>Display</dt>
+              <dd id="display-fps">—</dd>
             </div>
             <div>
-              <dt>Initial temperature</dt>
-              <dd id="initial-layer-temperature">—</dd>
+              <dt>Submitted steps</dt>
+              <dd id="steps-per-second">—</dd>
             </div>
             <div>
-              <dt>Interface center y</dt>
-              <dd id="initial-interface-center">—</dd>
+              <dt>Submitted dispatches</dt>
+              <dd id="dispatches-per-second">—</dd>
             </div>
             <div>
-              <dt>Diffuse width</dt>
-              <dd id="initial-interface-width">—</dd>
+              <dt>GPU step</dt>
+              <dd id="gpu-step-time">—</dd>
             </div>
             <div>
-              <dt>Initial phase mass</dt>
-              <dd id="initial-phase-mass">Pending diagnostics</dd>
+              <dt>GPU capacity</dt>
+              <dd id="gpu-capacity">—</dd>
+            </div>
+            <div id="time-scale-metric-row" hidden>
+              <dt>Time scale</dt>
+              <dd id="time-scale-metric">1×</dd>
+            </div>
+            <div id="target-steps-row" hidden>
+              <dt>Target physical steps</dt>
+              <dd id="target-steps">60.0 / s</dd>
+            </div>
+            <div id="requested-speed-row" hidden>
+              <dt>Requested speed</dt>
+              <dd id="requested-speed-status">Measuring</dd>
+            </div>
+            <div id="maximum-speed-row" hidden>
+              <dt>Maximum speed</dt>
+              <dd id="maximum-speed">—</dd>
+            </div>
+            <div id="non-finite-row" hidden>
+              <dt>Non-finite cells</dt>
+              <dd id="non-finite-count">—</dd>
+            </div>
+            <div id="temperature-range-row" hidden>
+              <dt>Temperature range</dt>
+              <dd id="temperature-range">—</dd>
+            </div>
+            <div id="average-density-row" hidden>
+              <dt>Average density</dt>
+              <dd id="average-density">—</dd>
+            </div>
+            <div id="total-momentum-row" hidden>
+              <dt>Total momentum</dt>
+              <dd id="total-momentum">—</dd>
+            </div>
+            <div id="phase-temperature-row" hidden>
+              <dt>Wax-like temperature</dt>
+              <dd id="phase-temperature">—</dd>
+            </div>
+            <div id="interface-height-row" hidden>
+              <dt>Maximum interface height</dt>
+              <dd id="interface-height">—</dd>
+            </div>
+            <div id="neck-width-row" hidden>
+              <dt>Neck width</dt>
+              <dd id="neck-width">—</dd>
+            </div>
+            <div id="separation-row" hidden>
+              <dt>Carrier separation</dt>
+              <dd id="separation">None</dd>
+            </div>
+            <div id="detached-mass-row" hidden>
+              <dt>Detached wax mass</dt>
+              <dd id="detached-mass">0</dd>
+            </div>
+            <div id="bottom-contact-angle-row" hidden>
+              <dt>Measured bottom contact angle</dt>
+              <dd id="bottom-contact-angle-metric">Unavailable</dd>
+            </div>
+            <div id="bottom-wax-mass-row" hidden>
+              <dt>Bottom-contact Wax mass</dt>
+              <dd id="bottom-wax-mass">Unavailable</dd>
+            </div>
+            <div id="validation-result-row" hidden>
+              <dt>Validation</dt>
+              <dd id="validation-result">Waiting</dd>
             </div>
           </dl>
-          <h3>Thermal boundary</h3>
-          <label>
-            Heater position
-            <input
-              id="heater-position"
-              type="range"
-              min="0.1"
-              max="0.9"
-              step="0.01"
-              value="0.5"
-            />
-            <output id="heater-position-value">50%</output>
-          </label>
-          <label>
-            Heater width
-            <input
-              id="heater-width"
-              type="range"
-              min="0.1"
-              max="0.9"
-              step="0.01"
-              value="0.7"
-            />
-            <output id="heater-width-value">70%</output>
-          </label>
-          <label>
-            Heat
-            <input
-              id="heater-temperature"
-              type="range"
-              min="0.6"
-              max="1"
-              step="0.01"
-              value="1"
-            />
-            <output id="heater-temperature-value">1.00</output>
-          </label>
-          <label>
-            Heater response time
-            <input
-              id="heater-response-time"
-              type="range"
-              min="0"
-              max="600"
-              step="5"
-              value="0"
-            />
-            <output id="heater-response-time-value">Fixed</output>
-          </label>
-          <label>
-            Side cooling
-            <input
-              id="side-temperature"
-              type="range"
-              min="0"
-              max="0.6"
-              step="0.01"
-              value="0.4"
-            />
-            <output id="side-temperature-value">0.40</output>
-          </label>
-          <label>
-            Cooling response time
-            <input
-              id="cooling-response-time"
-              type="range"
-              min="0"
-              max="600"
-              step="5"
-              value="0"
-            />
-            <output id="cooling-response-time-value">Fixed</output>
-          </label>
-          <label>
-            Carrier thermal diffusivity
-            <input
-              id="thermal-diffusivity"
-              type="range"
-              min="0.005"
-              max="0.2"
-              step="0.005"
-              value="0.02"
-            />
-            <output id="thermal-diffusivity-value">0.020</output>
-          </label>
-          <label>
-            Wax thermal diffusivity
-            <input
-              id="wax-thermal-diffusivity"
-              type="range"
-              min="0.005"
-              max="0.2"
-              step="0.005"
-              value="0.1"
-            />
-            <output id="wax-thermal-diffusivity-value">0.100</output>
-          </label>
-          <label>
-            Buoyancy strength
-            <input
-              id="buoyancy-strength"
-              type="range"
-              min="0.00005"
-              max="0.005"
-              step="0.00005"
-              value="0.0015"
-            />
-            <output id="buoyancy-strength-value">1.50e-3</output>
-          </label>
-          <label>
-            Surface tension
-            <input
-              id="surface-tension"
-              type="range"
-              min="0"
-              max="0.02"
-              step="0.0001"
-              value="0.02"
-            />
-            <output id="surface-tension-value">2.00e-2</output>
-          </label>
-          <label>
-            Bottom contact angle
-            <input
-              id="bottom-contact-angle"
-              type="range"
-              min="15"
-              max="165"
-              step="5"
-              value="15"
-            />
-            <output id="bottom-contact-angle-value">15° — Wax-wetting</output>
-          </label>
-          <p class="control-status">
-            Contact angle measured through the Wax-like phase. Lower angles make
-            Wax preferentially wet and spread along the bottom wall. This does
-            not add Wax mass.
-          </p>
-          <label>
-            Carrier relaxation time (τ)
-            <input
-              id="carrier-relaxation-time"
-              type="range"
-              min="0.51"
-              max="2"
-              step="0.01"
-              value="1"
-            />
-            <output id="carrier-relaxation-time-value">1.00</output>
-          </label>
-          <label>
-            Wax relaxation time (τ)
-            <input
-              id="wax-relaxation-time"
-              type="range"
-              min="0.51"
-              max="2"
-              step="0.01"
-              value="1.5"
-            />
-            <output id="wax-relaxation-time-value">1.50</output>
-          </label>
-          <label>
-            Pointer tool
-            <select id="pointer-tool">
-              <option value="none">Inspect only</option>
-              <option value="heat">Heat locally</option>
-              <option value="cool">Cool locally</option>
-            </select>
-          </label>
-          <p id="pointer-tool-status" class="control-status">
-            Select Heat or Cool, then drag on the liquid.
-          </p>
-          <div class="simulation-buttons">
-            <button id="pause-simulation" type="button">Pause</button>
-            <button id="step-simulation" type="button" disabled>
-              Single step
+
+          <section id="scenario-control" class="details control-group" hidden>
+            <h3>Simulation</h3>
+            <label>
+              Case
+              <select id="scenario-select">
+                <option value="thermal-convection">Thermal convection</option>
+                <option value="uniform-rest">Uniform rest validation</option>
+                <option value="thermal-diffusion">
+                  Thermal diffusion validation
+                </option>
+                <option value="controlled-buoyancy">
+                  Controlled buoyancy validation
+                </option>
+                <option value="wall-bounceback">
+                  Wall bounce-back validation
+                </option>
+              </select>
+            </label>
+            <button id="reset-state" type="button">Reset state only</button>
+            <button id="reset-simulation" type="button">
+              Reset parameters &amp; state
             </button>
-          </div>
-        </section>
+          </section>
 
-        <section class="details">
-          <h3>Workload</h3>
-          <dl>
-            <div>
-              <dt>Grid</dt>
-              <dd id="grid-size">—</dd>
+          <section id="phase3-controls" class="details control-group" hidden>
+            <h3>Simulation timing</h3>
+            <label>
+              Time scale (Numerical / Sandbox)
+              <select id="time-scale">
+                <option value="0.25">0.25×</option>
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+                <option value="8">8×</option>
+                <option value="16">16×</option>
+                <option value="32">32×</option>
+                <option value="64">64×</option>
+              </select>
+            </label>
+            <p class="control-status">
+              Simulation speed. Runs more fixed-timestep physical steps per real
+              second. This does not increase the numerical timestep or change
+              the recipe physics.
+            </p>
+            <h3>Experimental numerical sandbox</h3>
+            <label>
+              Thermal CFL diagnostics (observation only)
+              <select id="temperature-cfl-guard">
+                <option value="off" selected>Off</option>
+                <option value="on">On</option>
+              </select>
+            </label>
+            <label>
+              Temperature substeps
+              <select id="temperature-substeps">
+                <option value="auto" selected>
+                  Auto (retiming multiplier)
+                </option>
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="4">4</option>
+                <option value="8">8</option>
+                <option value="16">16</option>
+                <option value="32">32</option>
+                <option value="64">64</option>
+              </select>
+            </label>
+            <label>
+              CFL safety target
+              <input
+                id="temperature-cfl-target"
+                type="range"
+                min="0.5"
+                max="1"
+                step="0.01"
+                value="0.9"
+              />
+              <output id="temperature-cfl-target-value">0.90</output>
+            </label>
+            <p class="control-status">
+              Diagnostics only observe CFL and never alter simulation state.
+              Temperature substeps divide each fixed physical step for heat
+              transport only; LBM velocity, momentum, phase updates, and the
+              fixed physical timestep are unchanged.
+            </p>
+            <dl id="temperature-cfl-diagnostics">
+              <div>
+                <dt>Thermal CFL diagnostics</dt>
+                <dd id="temperature-cfl-state">Off</dd>
+              </div>
+              <div>
+                <dt>Effective temperature substeps</dt>
+                <dd id="temperature-substeps-effective">1 (dt 1.000)</dd>
+              </div>
+              <div>
+                <dt>Evaluated cell-updates</dt>
+                <dd id="temperature-cfl-evaluated">0</dd>
+              </div>
+              <div>
+                <dt>Raw maximum diffusion CFL</dt>
+                <dd id="temperature-cfl-raw-diffusion">Unavailable</dd>
+              </div>
+              <div>
+                <dt>Raw maximum advection CFL</dt>
+                <dd id="temperature-cfl-raw-advection">Unavailable</dd>
+              </div>
+              <div>
+                <dt>Worst raw total CFL</dt>
+                <dd id="temperature-cfl-worst">0.000</dd>
+              </div>
+              <div>
+                <dt>Effective substep CFL</dt>
+                <dd id="temperature-cfl-effective">Unavailable</dd>
+              </div>
+              <div>
+                <dt>Cells above target before / after</dt>
+                <dd id="temperature-cfl-exceeded">0 / 0</dd>
+              </div>
+              <div>
+                <dt>Observed required substeps</dt>
+                <dd id="temperature-cfl-required">Unavailable</dd>
+              </div>
+              <div>
+                <dt>Temperature range</dt>
+                <dd id="temperature-cfl-temperature-range">Unavailable</dd>
+              </div>
+              <div>
+                <dt>Non-finite temperature cells</dt>
+                <dd id="temperature-cfl-non-finite-temperature">0</dd>
+              </div>
+            </dl>
+            <p id="temperature-cfl-warning" class="control-status">
+              Diagnostics disabled; temperature substeps remain active.
+            </p>
+            <label>
+              Experimental parameter retiming
+              <select id="parameter-retiming">
+                <option value="1" selected>1× — Off / baseline</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+                <option value="8">8×</option>
+                <option value="16">16×</option>
+                <option value="32">32×</option>
+                <option value="64">64×</option>
+              </select>
+            </label>
+            <p class="control-status">
+              Applies an approximate similarity-based parameter transform. It
+              does not run additional solver steps and is not guaranteed to
+              reproduce the original trajectory at N× speed. High multipliers
+              intentionally exceed validated stability ranges.
+            </p>
+            <button id="apply-parameter-retiming" type="button">
+              Apply retiming &amp; reset state
+            </button>
+            <p id="retiming-applied-status" class="control-status">
+              Applied: 1× baseline
+            </p>
+            <table class="retiming-table">
+              <thead>
+                <tr>
+                  <th>Parameter</th>
+                  <th>Base</th>
+                  <th>Retimed</th>
+                </tr>
+              </thead>
+              <tbody id="retiming-parameter-table"></tbody>
+            </table>
+            <ul id="retiming-warnings" class="retiming-warnings"></ul>
+            <p id="retiming-general-warning" class="control-status" hidden>
+              Experimental retiming intentionally exceeds validated stability
+              limits. Values are not clamped. The simulation may immediately
+              become non-finite.
+            </p>
+            <pre id="retiming-failure" class="retiming-failure" hidden></pre>
+            <h3>Initial condition</h3>
+            <dl>
+              <div>
+                <dt>Wax layer height</dt>
+                <dd id="wax-layer-height">—</dd>
+              </div>
+              <div>
+                <dt>Initial temperature</dt>
+                <dd id="initial-layer-temperature">—</dd>
+              </div>
+              <div>
+                <dt>Interface center y</dt>
+                <dd id="initial-interface-center">—</dd>
+              </div>
+              <div>
+                <dt>Diffuse width</dt>
+                <dd id="initial-interface-width">—</dd>
+              </div>
+              <div>
+                <dt>Initial phase mass</dt>
+                <dd id="initial-phase-mass">Pending diagnostics</dd>
+              </div>
+            </dl>
+            <h3>Thermal boundary</h3>
+            <label>
+              Heater position
+              <input
+                id="heater-position"
+                type="range"
+                min="0.1"
+                max="0.9"
+                step="0.01"
+                value="0.5"
+              />
+              <output id="heater-position-value">50%</output>
+            </label>
+            <label>
+              Heater width
+              <input
+                id="heater-width"
+                type="range"
+                min="0.1"
+                max="0.9"
+                step="0.01"
+                value="0.7"
+              />
+              <output id="heater-width-value">70%</output>
+            </label>
+            <label>
+              Heat
+              <input
+                id="heater-temperature"
+                type="range"
+                min="0.6"
+                max="1"
+                step="0.01"
+                value="1"
+              />
+              <output id="heater-temperature-value">1.00</output>
+            </label>
+            <label>
+              Heater response time
+              <input
+                id="heater-response-time"
+                type="range"
+                min="0"
+                max="600"
+                step="5"
+                value="0"
+              />
+              <output id="heater-response-time-value">Fixed</output>
+            </label>
+            <label>
+              Side cooling
+              <input
+                id="side-temperature"
+                type="range"
+                min="0"
+                max="0.6"
+                step="0.01"
+                value="0.4"
+              />
+              <output id="side-temperature-value">0.40</output>
+            </label>
+            <label>
+              Cooling response time
+              <input
+                id="cooling-response-time"
+                type="range"
+                min="0"
+                max="600"
+                step="5"
+                value="0"
+              />
+              <output id="cooling-response-time-value">Fixed</output>
+            </label>
+            <label>
+              Carrier thermal diffusivity
+              <input
+                id="thermal-diffusivity"
+                type="range"
+                min="0.005"
+                max="0.2"
+                step="0.005"
+                value="0.02"
+              />
+              <output id="thermal-diffusivity-value">0.020</output>
+            </label>
+            <label>
+              Wax thermal diffusivity
+              <input
+                id="wax-thermal-diffusivity"
+                type="range"
+                min="0.005"
+                max="0.2"
+                step="0.005"
+                value="0.1"
+              />
+              <output id="wax-thermal-diffusivity-value">0.100</output>
+            </label>
+            <label>
+              Buoyancy strength
+              <input
+                id="buoyancy-strength"
+                type="range"
+                min="0.00005"
+                max="0.005"
+                step="0.00005"
+                value="0.0015"
+              />
+              <output id="buoyancy-strength-value">1.50e-3</output>
+            </label>
+            <label>
+              Surface tension
+              <input
+                id="surface-tension"
+                type="range"
+                min="0"
+                max="0.02"
+                step="0.0001"
+                value="0.02"
+              />
+              <output id="surface-tension-value">2.00e-2</output>
+            </label>
+            <label>
+              Bottom contact angle
+              <input
+                id="bottom-contact-angle"
+                type="range"
+                min="15"
+                max="165"
+                step="5"
+                value="15"
+              />
+              <output id="bottom-contact-angle-value">15° — Wax-wetting</output>
+            </label>
+            <p class="control-status">
+              Contact angle measured through the Wax-like phase. Lower angles
+              make Wax preferentially wet and spread along the bottom wall. This
+              does not add Wax mass.
+            </p>
+            <label>
+              Carrier relaxation time (τ)
+              <input
+                id="carrier-relaxation-time"
+                type="range"
+                min="0.51"
+                max="2"
+                step="0.01"
+                value="1"
+              />
+              <output id="carrier-relaxation-time-value">1.00</output>
+            </label>
+            <label>
+              Wax relaxation time (τ)
+              <input
+                id="wax-relaxation-time"
+                type="range"
+                min="0.51"
+                max="2"
+                step="0.01"
+                value="1.5"
+              />
+              <output id="wax-relaxation-time-value">1.50</output>
+            </label>
+            <label>
+              Pointer tool
+              <select id="pointer-tool">
+                <option value="none">Inspect only</option>
+                <option value="heat">Heat locally</option>
+                <option value="cool">Cool locally</option>
+              </select>
+            </label>
+            <p id="pointer-tool-status" class="control-status">
+              Select Heat or Cool, then drag on the liquid.
+            </p>
+            <div class="simulation-buttons">
+              <button id="pause-simulation" type="button">Pause</button>
+              <button id="step-simulation" type="button" disabled>
+                Single step
+              </button>
             </div>
-            <div>
-              <dt>Passes / step</dt>
-              <dd id="pass-count">—</dd>
-            </div>
-            <div>
-              <dt>Field memory</dt>
-              <dd id="field-memory">—</dd>
-            </div>
-            <div>
-              <dt>Timestamp queries</dt>
-              <dd id="timestamp-support">—</dd>
-            </div>
-          </dl>
-        </section>
+          </section>
 
-        <section id="view-control" class="details view-control" hidden>
-          <h3>Diagnostic view</h3>
-          <label>
-            Field
-            <select id="view-mode">
-              <option value="temperature">Temperature</option>
-              <option value="velocity">Velocity magnitude</option>
-            </select>
-          </label>
-        </section>
+          <section class="details">
+            <h3>Workload</h3>
+            <dl>
+              <div>
+                <dt>Grid</dt>
+                <dd id="grid-size">—</dd>
+              </div>
+              <div>
+                <dt>Passes / step</dt>
+                <dd id="pass-count">—</dd>
+              </div>
+              <div>
+                <dt>Field memory</dt>
+                <dd id="field-memory">—</dd>
+              </div>
+              <div>
+                <dt>Timestamp queries</dt>
+                <dd id="timestamp-support">—</dd>
+              </div>
+            </dl>
+          </section>
 
-        <section class="details">
-          <h3>Adapter</h3>
-          <dl id="adapter-details"></dl>
-        </section>
+          <section id="view-control" class="details view-control" hidden>
+            <h3>Diagnostic view</h3>
+            <label>
+              Field
+              <select id="view-mode">
+                <option value="temperature">Temperature</option>
+                <option value="velocity">Velocity magnitude</option>
+              </select>
+            </label>
+          </section>
 
-        <section class="report-actions">
-          <button id="download-report" type="button" disabled>
-            Download benchmark report
-          </button>
-          <p id="report-status">Waiting for measurement samples.</p>
-        </section>
+          <section class="details">
+            <h3>Adapter</h3>
+            <dl id="adapter-details"></dl>
+          </section>
 
-        <p id="runtime-note" class="note">
-          This is a representative bandwidth and rendering probe, not yet a
-          fluid solver. Submitted fixed-timestep work is distinct from measured
-          GPU capacity; the JSON report records both.
-        </p>
+          <section class="report-actions">
+            <button id="download-report" type="button" disabled>
+              Download benchmark report
+            </button>
+            <p id="report-status">Waiting for measurement samples.</p>
+          </section>
+
+          <p id="runtime-note" class="note">
+            This is a representative bandwidth and rendering probe, not yet a
+            fluid solver. Submitted fixed-timestep work is distinct from
+            measured GPU capacity; the JSON report records both.
+          </p>
+        </div>
       </aside>
     </main>
     <script type="module" src="/src/main.ts"></script>

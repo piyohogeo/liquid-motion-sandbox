@@ -32,11 +32,16 @@ body {
 }
 
 .app-shell {
+  --panel-width: clamp(19rem, 25vw, 25rem);
+
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(19rem, 25rem);
+  grid-template-columns: minmax(0, 1fr) var(--panel-width);
   width: 100%;
   height: 100dvh;
   min-height: 0;
+  overflow: hidden;
+  transition: grid-template-columns 180ms ease;
 }
 
 .stage {
@@ -110,16 +115,71 @@ h1 {
 }
 
 .panel {
+  position: relative;
   z-index: 2;
+  width: var(--panel-width);
+  height: 100%;
+  min-height: 0;
+  transition: transform 180ms ease;
+}
+
+.panel-scroll {
+  height: 100%;
+  min-height: 0;
   padding: clamp(1.5rem, 4vw, 3rem);
   border-left: 1px solid rgb(255 255 255 / 10%);
   background: rgb(10 9 19 / 88%);
   box-shadow: -1rem 0 4rem rgb(0 0 0 / 18%);
   backdrop-filter: blur(1.25rem);
-  height: 100%;
-  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.panel-toggle {
+  position: absolute;
+  z-index: 4;
+  top: 1rem;
+  left: -2.5rem;
+  display: grid;
+  width: 2.5rem;
+  height: 3rem;
+  padding: 0;
+  place-items: center;
+  color: #d0b6ff;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-right: 0;
+  border-radius: 0.65rem 0 0 0.65rem;
+  background: rgb(10 9 19 / 94%);
+  box-shadow: -0.5rem 0 1.5rem rgb(0 0 0 / 22%);
+  cursor: pointer;
+}
+
+.panel-toggle::before {
+  width: 0;
+  height: 0;
+  border-top: 0.42rem solid transparent;
+  border-bottom: 0.42rem solid transparent;
+  border-left: 0.58rem solid currentcolor;
+  content: "";
+}
+
+.panel-toggle:hover,
+.panel-toggle:focus-visible {
+  color: #f6f4ff;
+  background: rgb(31 24 48 / 98%);
+}
+
+.app-shell.panel-collapsed {
+  grid-template-columns: minmax(0, 1fr) 0;
+}
+
+.app-shell.panel-collapsed .panel-scroll {
+  visibility: hidden;
+}
+
+.app-shell.panel-collapsed .panel-toggle::before {
+  border-right: 0.58rem solid currentcolor;
+  border-left: 0;
 }
 
 .panel h2 {
@@ -362,6 +422,8 @@ dd {
 
 @media (max-width: 780px) {
   .app-shell {
+    --panel-width: 100%;
+
     grid-template-columns: 1fr;
     grid-template-rows: minmax(12rem, 45dvh) minmax(0, 55dvh);
   }
@@ -381,8 +443,43 @@ dd {
   }
 
   .panel {
+    width: 100%;
     height: 100%;
+    transform: none;
+  }
+
+  .panel-scroll {
     border-top: 1px solid rgb(255 255 255 / 10%);
     border-left: 0;
+  }
+
+  .panel-toggle {
+    top: -2.5rem;
+    right: 1rem;
+    left: auto;
+    width: 3rem;
+    height: 2.5rem;
+    border-right: 1px solid rgb(255 255 255 / 16%);
+    border-bottom: 0;
+    border-radius: 0.65rem 0.65rem 0 0;
+  }
+
+  .panel-toggle::before {
+    border-top: 0.58rem solid currentcolor;
+    border-right: 0.42rem solid transparent;
+    border-bottom: 0;
+    border-left: 0.42rem solid transparent;
+  }
+
+  .app-shell.panel-collapsed {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) 0;
+  }
+
+  .app-shell.panel-collapsed .panel-toggle::before {
+    border-top: 0;
+    border-right: 0.42rem solid transparent;
+    border-bottom: 0.58rem solid currentcolor;
+    border-left: 0.42rem solid transparent;
   }
 }
