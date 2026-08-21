@@ -40,6 +40,7 @@ const testPhase3Controls =
 const cycleThermalDiffusivity = process.env.LIQUID_MOTION_CYCLE_DIFFUSIVITY;
 const cycleBuoyancyStrength = process.env.LIQUID_MOTION_CYCLE_BUOYANCY;
 const cycleHeaterWidth = process.env.LIQUID_MOTION_CYCLE_HEATER_WIDTH;
+const cycleSideTemperature = process.env.LIQUID_MOTION_CYCLE_SIDE_TEMPERATURE;
 const cycleWaxRelaxationTime =
   process.env.LIQUID_MOTION_CYCLE_WAX_RELAXATION_TIME;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
@@ -245,6 +246,10 @@ try {
       heaterWidth:
         cycleHeaterWidth === undefined ? null : Number(cycleHeaterWidth),
       layout: cycleLayout,
+      sideTemperature:
+        cycleSideTemperature === undefined
+          ? null
+          : Number(cycleSideTemperature),
     };
     if (cycleHeaterWidth !== undefined) {
       await page
@@ -255,6 +260,11 @@ try {
       await page
         .locator("#wax-relaxation-time")
         .fill(String(Number(cycleWaxRelaxationTime)));
+    }
+    if (cycleSideTemperature !== undefined) {
+      await page
+        .locator("#side-temperature")
+        .fill(String(Number(cycleSideTemperature)));
     }
     phase3CycleCandidate.waxRelaxationTime =
       cycleWaxRelaxationTime === undefined
