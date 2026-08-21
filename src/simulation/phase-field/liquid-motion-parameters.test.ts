@@ -6,6 +6,17 @@ import {
 } from "./liquid-motion-parameters";
 
 describe("liquid-motion cycle parameters", () => {
+  it("uses the provisional Phase 3 defaults", () => {
+    expect(DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS).toEqual({
+      thermalDiffusivity: 0.02,
+      waxThermalDiffusivity: 0.1,
+      buoyancyStrength: 0.0015,
+      surfaceTension: 0.02,
+      carrierRelaxationTime: 1,
+      waxRelaxationTime: 1.5,
+    });
+  });
+
   it("accepts the default and bounded exploration candidates", () => {
     expect(() =>
       validateLiquidMotionCycleParameters(

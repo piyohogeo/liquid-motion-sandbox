@@ -9,18 +9,29 @@ import {
 } from "./liquid-motion-boundary";
 
 describe("liquid-motion thermal boundary", () => {
+  it("uses the provisional Phase 3 geometry and temperatures", () => {
+    expect(DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY).toMatchObject({
+      heaterCenterX: 0.5,
+      heaterWidth: 0.7,
+      heaterTemperature: 1,
+      heaterResponseTime: 0,
+      sideTemperature: 0.4,
+      coolingResponseTime: 0,
+    });
+  });
+
   it("cools the top and side walls", () => {
     const boundary = DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY;
     expect(boundaryTemperatureAt(5, 0, 11, 21, boundary)).toBe(0);
-    expect(boundaryTemperatureAt(0, 10, 11, 21, boundary)).toBe(0.05);
-    expect(boundaryTemperatureAt(10, 10, 11, 21, boundary)).toBe(0.05);
+    expect(boundaryTemperatureAt(0, 10, 11, 21, boundary)).toBe(0.4);
+    expect(boundaryTemperatureAt(10, 10, 11, 21, boundary)).toBe(0.4);
   });
 
   it("heats only the configured bottom segment", () => {
     const boundary = DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY;
     expect(boundaryTemperatureAt(5, 20, 11, 21, boundary)).toBe(1);
-    expect(boundaryTemperatureAt(0, 20, 11, 21, boundary)).toBe(0.05);
-    expect(boundaryTemperatureAt(10, 20, 11, 21, boundary)).toBe(0.05);
+    expect(boundaryTemperatureAt(0, 20, 11, 21, boundary)).toBe(0.4);
+    expect(boundaryTemperatureAt(10, 20, 11, 21, boundary)).toBe(0.4);
     expect(boundaryTemperatureAt(5, 10, 11, 21, boundary)).toBeNull();
   });
 
@@ -31,7 +42,7 @@ describe("liquid-motion thermal boundary", () => {
       heaterWidth: 0.2,
     };
     expect(boundaryTemperatureAt(2, 20, 11, 21, boundary)).toBe(1);
-    expect(boundaryTemperatureAt(5, 20, 11, 21, boundary)).toBe(0.05);
+    expect(boundaryTemperatureAt(5, 20, 11, 21, boundary)).toBe(0.4);
   });
 
   it("derives timestep-independent relaxation from response time", () => {

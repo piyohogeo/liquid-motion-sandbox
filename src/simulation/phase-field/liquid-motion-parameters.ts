@@ -9,12 +9,12 @@ export interface LiquidMotionCycleParameters {
 
 export const DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS: LiquidMotionCycleParameters =
   {
-    thermalDiffusivity: 0.08,
-    waxThermalDiffusivity: 0.08,
-    buoyancyStrength: 0.0003,
-    surfaceTension: 0.0005,
-    carrierRelaxationTime: 0.8,
-    waxRelaxationTime: 1.1,
+    thermalDiffusivity: 0.02,
+    waxThermalDiffusivity: 0.1,
+    buoyancyStrength: 0.0015,
+    surfaceTension: 0.02,
+    carrierRelaxationTime: 1,
+    waxRelaxationTime: 1.5,
   };
 
 export const validateLiquidMotionCycleParameters = (

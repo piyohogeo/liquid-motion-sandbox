@@ -1,3 +1,5 @@
+import { createBottomWettingPhaseSamplerWgsl } from "../phase-field/bottom-wetting-boundary";
+
 export const phaseTemperatureTransportShader = /* wgsl */ `
 struct FlowUniforms {
   grid: vec2<u32>,
@@ -32,7 +34,7 @@ struct MaterialUniforms {
   normalEpsilon: f32,
   boundaryMode: u32,
   dispersedThermalDiffusivity: f32,
-  padding1: u32,
+  bottomContactAngleCotangent: f32,
   padding2: u32,
 }
 
@@ -204,7 +206,7 @@ struct MaterialUniforms {
   normalEpsilon: f32,
   boundaryMode: u32,
   padding0: u32,
-  padding1: u32,
+  bottomContactAngleCotangent: f32,
   padding2: u32,
 }
 
@@ -225,18 +227,12 @@ const weights = array<f32, 9>(
   1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0,
 );
 
-fn resolve(position: vec2<i32>) -> vec2<u32> {
-  let dimensions = vec2<i32>(flow.grid);
-  if (material.boundaryMode == 1u) {
-    return vec2<u32>(clamp(position, vec2<i32>(0), dimensions - 1));
-  }
-  return vec2<u32>((position + dimensions) % dimensions);
-}
-
-fn phaseAt(position: vec2<i32>) -> f32 {
-  let resolved = resolve(position);
-  return phase[resolved.y * flow.grid.x + resolved.x];
-}
+${createBottomWettingPhaseSamplerWgsl({
+  gridExpression: "flow.grid",
+  boundaryModeExpression: "material.boundaryMode",
+  cotangentExpression: "material.bottomContactAngleCotangent",
+  phaseArrayName: "phase",
+})}
 
 fn gradientAt(position: vec2<i32>) -> vec2<f32> {
   return 0.5 * vec2<f32>(
@@ -331,7 +327,7 @@ struct PhaseUniforms {
   interfaceWidth: f32,
   normalEpsilon: f32,
   boundaryMode: u32,
-  padding: u32,
+  bottomContactAngleCotangent: f32,
 }
 
 @group(0) @binding(0) var<storage, read> source: array<f32>;
@@ -340,22 +336,17 @@ struct PhaseUniforms {
 @group(0) @binding(3) var<storage, read> distributions: array<f32>;
 @group(0) @binding(4) var<storage, read_write> compensation: array<f32>;
 
-fn resolve(position: vec2<i32>) -> vec2<u32> {
-  let dimensions = vec2<i32>(params.grid);
-  if (params.boundaryMode == 1u) {
-    return vec2<u32>(clamp(position, vec2<i32>(0), dimensions - 1));
-  }
-  return vec2<u32>((position + dimensions) % dimensions);
-}
-
 fn indexAt(position: vec2<i32>) -> u32 {
-  let resolved = resolve(position);
+  let resolved = resolvedPhasePosition(position);
   return resolved.y * params.grid.x + resolved.x;
 }
 
-fn phaseAt(position: vec2<i32>) -> f32 {
-  return source[indexAt(position)];
-}
+${createBottomWettingPhaseSamplerWgsl({
+  gridExpression: "params.grid",
+  boundaryModeExpression: "params.boundaryMode",
+  cotangentExpression: "params.bottomContactAngleCotangent",
+  phaseArrayName: "source",
+})}
 
 fn normalAt(position: vec2<i32>) -> vec2<f32> {
   let gradient = 0.5 * vec2<f32>(
@@ -435,7 +426,7 @@ struct PhaseUniforms {
   interfaceWidth: f32,
   normalEpsilon: f32,
   boundaryMode: u32,
-  padding: u32,
+  bottomContactAngleCotangent: f32,
 }
 
 struct DiagnosticOutput {
@@ -452,6 +443,11 @@ struct DiagnosticOutput {
   outsideCellCount: atomic<u32>,
   midpointPhaseBits: atomic<u32>,
   phaseTemperatureSumBits: atomic<u32>,
+  bottomContactAngleMilliDegreesSum: atomic<u32>,
+  bottomContactAngleSampleCount: atomic<u32>,
+  bottomPhaseMassFixed: atomic<u32>,
+  minimumTemperatureOrdered: atomic<u32>,
+  maximumTemperatureOrdered: atomic<u32>,
 }
 
 struct RowDiagnostic {
@@ -502,6 +498,8 @@ var<workgroup> insideCount: array<u32, 64>;
 var<workgroup> outsideCount: array<u32, 64>;
 var<workgroup> invalidCount: array<u32, 64>;
 var<workgroup> phaseTemperature: array<f32, 64>;
+var<workgroup> minimumTemperature: array<f32, 64>;
+var<workgroup> maximumTemperature: array<f32, 64>;
 
 @compute @workgroup_size(8, 8)
 fn main(
@@ -547,6 +545,8 @@ fn main(
     value * temperatureValue,
     inside && !invalid,
   );
+  minimumTemperature[localIndex] = select(3.0e38, temperatureValue, inside && !invalid);
+  maximumTemperature[localIndex] = select(-3.0e38, temperatureValue, inside && !invalid);
   if (inside && !invalid) {
     if (value >= 0.5) {
       atomicAdd(&rows[id.y].waxDominantCellCount, 1u);
@@ -555,6 +555,32 @@ fn main(
       &rows[id.y].phaseMassFixed,
       u32(round(clamp(value, 0.0, 1.0) * 65535.0)),
     );
+    if (id.y == params.grid.y - 1u) {
+      atomicAdd(
+        &output.bottomPhaseMassFixed,
+        u32(round(clamp(value, 0.0, 1.0) * 65535.0)),
+      );
+      let westX = select(id.x - 1u, 0u, id.x == 0u);
+      let eastX = min(id.x + 1u, params.grid.x - 1u);
+      let west = phase[id.y * params.grid.x + westX];
+      let east = phase[id.y * params.grid.x + eastX];
+      let tangent = 0.5 * (east - west);
+      let north = phase[(id.y - 1u) * params.grid.x + id.x];
+      let measuredOutwardGradient = value - north;
+      let gradientMagnitude = length(vec2<f32>(tangent, measuredOutwardGradient));
+      if (value > 0.05 && value < 0.95 && gradientMagnitude > params.normalEpsilon) {
+        let measuredAngle = degrees(acos(clamp(
+          -measuredOutwardGradient / gradientMagnitude,
+          -1.0,
+          1.0,
+        )));
+        atomicAdd(
+          &output.bottomContactAngleMilliDegreesSum,
+          u32(round(measuredAngle * 1000.0)),
+        );
+        atomicAdd(&output.bottomContactAngleSampleCount, 1u);
+      }
+    }
   }
   workgroupBarrier();
 
@@ -573,6 +599,8 @@ fn main(
       outsideCount[localIndex] += outsideCount[other];
       invalidCount[localIndex] += invalidCount[other];
       phaseTemperature[localIndex] += phaseTemperature[other];
+      minimumTemperature[localIndex] = min(minimumTemperature[localIndex], minimumTemperature[other]);
+      maximumTemperature[localIndex] = max(maximumTemperature[localIndex], maximumTemperature[other]);
     }
     workgroupBarrier();
   }
@@ -590,6 +618,8 @@ fn main(
     atomicAdd(&output.insideCellCount, insideCount[0]);
     atomicAdd(&output.outsideCellCount, outsideCount[0]);
     atomicAddFloat(&output.phaseTemperatureSumBits, phaseTemperature[0]);
+    atomicMin(&output.minimumTemperatureOrdered, orderedFloatBits(minimumTemperature[0]));
+    atomicMax(&output.maximumTemperatureOrdered, orderedFloatBits(maximumTemperature[0]));
   }
   if (inside && id.x == params.grid.x / 2u && id.y == params.grid.y / 2u) {
     atomicStore(&output.midpointPhaseBits, bitcast<u32>(value));

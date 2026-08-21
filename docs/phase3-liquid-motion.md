@@ -11,6 +11,28 @@ A–T are retained as historical measurements of the former blob initialization;
 they are not evidence for, and are not silently selectable by, the current
 default.
 
+## Current provisional Sandbox defaults
+
+As of 2026-08-22, the screenshot-selected Phase 3 defaults are heater center
+`0.50`, heater width `0.70`, heater temperature `1.00`, fixed heater response,
+side cooling `0.40`, fixed cooling response, carrier thermal diffusivity
+`0.020`, Wax thermal diffusivity `0.100`, buoyancy `1.50e-3`, surface tension
+`2.00e-2`, bottom contact angle `15 degrees`, carrier relaxation time `1.00`,
+and Wax relaxation time `1.50`. The horizontal layer remains `16%` of domain
+height with initial temperature `0.55` and a six-Low-cell normalized diffuse
+width. Time scale and parameter retiming remain at `1x`.
+
+These values are provisional Sandbox defaults copied from the supplied running
+UI, not a calibrated Physical recipe. The observed screenshot shows detachment
+and rise, but it is not a reproducible validation of reattachment, subsequent
+detachment, sustained cycling, mass drift, or long-run finite stability.
+
+A five-second Low-tier smoke of the new defaults reached step 332 at 59.9 FPS
+and 59.9 submitted steps/s. It reported zero non-finite cells, maximum speed
+`1.638e-3`, phase range `[0, 1.000141]`, phase-mass drift `-1.082e-5`, and no
+console, page, request, or WebGPU validation errors. This only establishes a
+short playable start; Normal-tier and long-run cycle behavior remain pending.
+
 ## Horizontal bottom-layer initialization
 
 `?solver=phase3` now starts with wax-like phase connected across the complete
@@ -173,7 +195,7 @@ temperature `0.0`, and side temperature `0.05`. Bottom cells outside the heater
 use the side-cooling temperature. These values are explicit boundary settings;
 they do not model a bulb, glass conduction, or spectral radiation.
 The current Side cooling control and solver validation accept the normalized
-range `[0, 0.6]` without changing the `0.05` default.
+range `[0, 0.6]`; the provisional screenshot-selected default is `0.40`.
 
 The temperature pass applies the boundary before advection and diffusion. It is
 followed by phase-dependent density/viscosity and force evaluation, D2Q9
@@ -356,7 +378,8 @@ bulk thermal diffusion.
 ## Carrier and wax momentum-timescale controls
 
 Carrier D2Q9 relaxation time is an independent Phase 3 numerical control with
-default `tau = 0.8`, corresponding to lattice kinematic viscosity `0.10`. It has
+provisional default `tau = 1.0`, corresponding to lattice kinematic viscosity
+`1 / 6`. It has
 the same validated `[0.51, 2.0]` range as the wax control and writes the carrier
 endpoint of the phase-interpolated collision uniform without resetting the live
 fields. It is not mislabeled as a calibrated carrier material viscosity.
@@ -364,7 +387,7 @@ fields. It is not mislabeled as a calibrated carrier material viscosity.
 Phase 3 now exposes the wax-side D2Q9 relaxation time `tau` as a bounded
 numerical control, rather than labeling it as a directly predictive material
 viscosity. The range `[0.51, 2.0]` corresponds to positive lattice kinematic viscosity
-`(tau - 0.5) / 3`; the provisional default remains `tau = 1.1`, or `0.20` in
+`(tau - 0.5) / 3`; the provisional default is `tau = 1.5`, or `1 / 3` in
 lattice units. Updating the control rewrites only the material uniform and does
 not reset the live phase, temperature, or momentum fields.
 
@@ -377,11 +400,99 @@ The independent-control browser check set carrier `tau = 0.9` and wax
 `tau = 1.5`, verified both displayed values, and retained a finite, passing
 four-pass Phase 3 workload.
 
-Surface tension is now an independent Phase 3 control with default `0.0005`
-and bounded lattice-unit range `[0, 0.02]`. It writes the capillary-force
+Surface tension is now an independent Phase 3 control with provisional default
+`0.02` and bounded lattice-unit range `[0, 0.02]`. It writes the capillary-force
 coefficient in the material uniform without resetting live fields. Phase 2
 droplet, coalescence, Laplace-pressure, and controlled rise/fall validations
 retain their fixed `0.0005` reference value.
+
+## Bottom Wax wetting and contact angle
+
+Phase 3 now has a bottom-only geometric contact-angle boundary. Contact angle
+is measured through the Wax-like `phi = 1` phase: 90 degrees is neutral, values
+below 90 degrees are Wax-wetting, and values above 90 degrees are
+Wax-non-wetting. Grid coordinates increase downward, so the bottom outward
+normal is `(0, +1)` while `grad(phi)` points from carrier into Wax. With bottom
+tangential derivative `g_t`, the imposed outward derivative is
+
+```text
+g_n = -cot(theta) * abs(g_t)
+phi_ghost(k) = phi_wall + k * g_n
+```
+
+for an outside ghost sample `k` lattice cells below the bottom row. A shared
+WGSL sampler generates this convention for both the Allen-Cahn interface normal
+and the collision pass curvature/capillary force. The Allen-Cahn bottom face
+continues to return zero complete phase flux, so the boundary does not inject
+Wax. Top and side ghost samples remain clamped neutral. Heater and non-heater
+bottom segments receive the same condition; temperature boundaries and D2Q9
+bounce-back are unchanged. No extra GPU pass or full-field readback was added.
+
+The `Bottom contact angle` physical wall control accepts 15 through 165 degrees
+in 5-degree increments and updates both uniforms without resetting phase,
+temperature, momentum, or simulation step. `Reset state only` preserves it.
+The full page reset returns to the provisional 15-degree Wax-wetting value.
+This direct exploration choice supersedes the earlier 90-degree compatibility
+default, but reattachment followed by natural reheating and detachment is still
+unverified. A future recipe codec should store it with physical wall settings;
+no interim storage format was introduced.
+
+CPU tests fix the sign convention, exact 90-degree neutral sampling, 45/135
+gradient directions, unchanged top/side ghosts, zero wall flux, unchanged
+uniform `phi = 0` and `phi = 1`, non-mutating sampling, interface-width sign
+independence, and rejection of non-finite or out-of-range angles.
+
+### Sessile-droplet GPU validation
+
+`?solver=phase3&case=sessile-droplet` initializes a radius-60 Low-cell
+90-degree semicircle touching the bottom wall, with zero gravity, zero
+buoyancy, uniform temperature 0.5, surface tension `5e-4`, and no-slip flow
+walls. Compact diagnostics sum bottom-row `phi` and estimate contact angle from
+the actual interior one-sided wall-normal gradient and centered tangential
+gradient at bottom cells with `0.05 < phi < 0.95`. This is independent of the
+imposed ghost derivative. The short relaxation acceptance is resolution-aware:
+angle error at most 25 degrees and absolute relative mass drift at most `5e-4`.
+
+Three-second runs (about 215 fixed steps) on the development NVIDIA Ampere
+adapter produced:
+
+| Tier | Target | Measured | Error | Mass drift | Bottom phi | Max speed | GPU ms/step |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Low | 30° | 50.7° | 20.7° | `-3.309e-4` | 118.126 | `1.879e-4` | 0.13 |
+| Low | 45° | 68.7° | 23.7° | `-1.100e-4` | 119.247 | `1.313e-4` | 0.13 |
+| Low | 60° | 77.7° | 17.7° | `-5.252e-5` | 119.591 | `8.614e-5` | 0.13 |
+| Low | 90° | 90.5° | 0.5° | `-1.448e-6` | 119.999 | `4.820e-6` | 0.20 |
+| Low | 135° | 113.8° | 21.2° | `1.274e-4` | 120.859 | `1.356e-4` | 0.13 |
+| Normal | 30° | 50.6° | 20.6° | `-8.382e-5` | 238.127 | `1.914e-4` | 0.33 |
+| Normal | 45° | 66.8° | 21.8° | `-3.291e-5` | 239.139 | `1.396e-4` | 0.33 |
+| Normal | 60° | 77.5° | 17.5° | `-1.351e-5` | 239.593 | `8.968e-5` | 0.39 |
+| Normal | 90° | 90.3° | 0.3° | `-7.180e-7` | 239.999 | `3.592e-6` | 0.39 |
+| Normal | 135° | 113.6° | 21.4° | `3.165e-5` | 240.860 | `1.323e-4` | 0.33 |
+
+All ten runs used four passes, sustained approximately 59.9 display FPS and
+59.9 physical steps/s, reported 12 MiB of Low or 46 MiB of Normal primary
+GPU-resident fields, kept phase within `[0, 1.000002]`, and reported zero
+non-finite, console, page, request, or WebGPU validation errors. Lower target
+angles move the measured shape toward Wax-wetting and higher targets move it in
+the opposite direction, but about 200 steps are not a fully relaxed fit.
+
+A 45-degree Low run accelerated to about 21,000 fixed steps reached measured
+44.9 degrees with maximum speed `3.485e-4` and finite phase range
+`[0, 1.000003]`, but relative mass drift reached `-4.920e-3`; it therefore
+fails the documented conservation limit. This is an unresolved long-time
+numerical limitation, not an accepted wetting calibration.
+
+The existing wall-no-flux, uniform-rest, capillary-droplet, Laplace-pressure,
+coalescence, controlled-rise, and controlled-fall GPU cases all remained Pass
+with zero non-finite cells. A 45-degree flat-layer Phase 3 smoke test also
+passed at Low and Normal: both sustained 59.9 FPS/steps per second, used four
+passes, and reported drift `-1.232e-6` / `-1.101e-5`, respectively.
+
+The reported heater-bridge state was not reproduced as a deterministic case in
+this checkpoint. Falling-Wax reattachment, removal of a long-lived heater
+cavity, and subsequent natural reheating/detachment therefore remain
+unverified. No bridge removal, hidden adhesion, forced merge, or pre-shaped
+Phase 3 default was introduced to manufacture that result.
 
 ## Fixed simulation viewport and scrolling controls
 
@@ -412,9 +523,9 @@ bounded for 54,028 steps with worst mass drift `4.104e-5`, but cooling through
 the density crossover was delayed to 353 seconds and the highest centroid was
 delayed to 741 seconds. Its peak rise increased to 12.406 cells and it recovered
 only 1.240 cells by the end. Raising wax relaxation time therefore does not
-shorten heater return; `tau = 1.1` remains the provisional default. The control
-is retained as an explicit numerical sandbox parameter, while Candidate F is
-rejected for the default cycle.
+shorten heater return; `tau = 1.1` was the provisional default for that
+historical comparison. The control is retained as an explicit numerical
+sandbox parameter, while Candidate F is rejected for the default cycle.
 
 ## Side-wall initial-layout exploration
 
@@ -487,8 +598,8 @@ scripted thermal cycle.
 ## Phase-dependent thermal diffusion
 
 Carrier and wax-like thermal diffusivity are now independent bounded numerical
-controls over `[0.005, 0.2]`. Both default to `0.08`, preserving the previous
-default trajectory. The controls represent effective lattice diffusivities;
+controls over `[0.005, 0.2]`. The provisional defaults are carrier `0.02` and
+Wax `0.10`. The controls represent effective lattice diffusivities;
 they do not claim separately calibrated thermal conductivity or volumetric heat
 capacity for a three-dimensional lamp.
 
@@ -723,6 +834,77 @@ Pause suppresses this warning. A GPU shortfall never changes timestep,
 parameters, recipe, quality, or recording behavior silently. Stability and
 trajectory comparisons across scales must use equal simulation step/time, not
 equal wall-clock duration.
+
+## Experimental parameter retiming
+
+Parameter retiming is an explicit Experimental / Numerical / Sandbox control,
+separate from the fixed-step Time scale above. It changes coefficients used by
+each fixed solver step and does not execute additional steps. It is an
+approximate instability/exploration tool: it does not promise an `N`-times
+trajectory, dynamic similarity, or event times scaled by `1 / N`. The default
+and Physical recipe remain at `1x`.
+
+The UI accepts only `1x`, `2x`, `4x`, `8x`, `16x`, `32x`, and `64x`. For a
+selected `N`, a pure CPU function derives the GPU-facing values from unchanged
+base controls on every application:
+
+```text
+tauCarrier' = 0.5 + N * (tauCarrier - 0.5)
+tauWax' = 0.5 + N * (tauWax - 0.5)
+alphaCarrier' = N * alphaCarrier
+alphaWax' = N * alphaWax
+mobility' = N * mobility
+buoyancy' = N^2 * buoyancy
+surfaceTension' = N^2 * surfaceTension
+heaterResponse' = heaterResponse / N
+coolingResponse' = coolingResponse / N
+```
+
+A fixed response encoded as zero remains exactly zero. Solver timestep,
+FixedStepClock, grid and dispatch count, interface width, density/temperature
+curves, reference density, expansion coefficients, boundary temperatures and
+geometry, layer geometry and mass, contact angle, Time scale, and pointer-tool
+parameters are unchanged. The internal base mobility is `0.1` and is shown in
+the comparison table even though it has no ordinary slider.
+
+Normal DOM and solver validation still constrain base values. Derived values
+are checked only for finiteness and float32 representability; ordinary upper
+bounds are intentionally warning thresholds rather than clamps. The UI lists
+thermal-diffusion, mobility, LBM relaxation, buoyancy, and surface-tension
+range violations independently. It also warns when Time scale and retiming are
+both above `1x`, without presenting their product as an exact speed.
+
+Changing the selection only previews derived values. `Apply retiming & reset
+state` commits the multiplier, recreates the initial phase and temperature,
+and resets momentum/distributions while preserving all base controls. This
+prevents a coefficient change from being silently applied to an incompatible
+live state. `Reset state only` retains the applied multiplier; the full reset
+reload restores base defaults and `1x`. Repeated selections never accumulate,
+and `2x -> 64x -> 1x` returns exactly to the original base.
+
+The existing compact reduction now includes temperature extrema in addition
+to phase extrema, phase mass, maximum speed, and non-finite count. On the first
+non-finite result the solver automatically pauses without resetting or
+clamping. The UI retains a JSON-like experiment record containing multiplier,
+base and derived parameters, detection step, non-finite count, maximum speed,
+phase and temperature ranges, phase-mass drift, and latest presentation/step
+rates. WebGPU device loss remains a separate unrecoverable-device message.
+Future recipe serialization must store the base and multiplier, never derived
+values as the source of truth.
+
+A short Low-tier headless Chrome smoke verified that `1x` was an identity,
+`2x` initialized and advanced with the displayed derived values, and the
+Time-scale-plus-retiming warning appeared when both controls were `2x`. The
+`64x` preview and applied table retained the deliberately out-of-range values
+carrier/Wax `alpha = 1.28/6.4`, `buoyancy = 6.144`, surface tension `81.92`,
+carrier `tau = 32.5`, Wax `tau = 64.5`, and mobility `6.4`; none were clamped.
+This candidate became non-finite at step 32 (92,109 cells in the first detected
+sample) and automatically paused. The retained snapshot recorded maximum speed
+about `4.92e-1`, temperature range `[0.55, 0.55]`, and phase-mass drift `-1`.
+A state reset followed by applying `1x` restored the exact base table and zero
+non-finite cells. No console, page, request, or WebGPU validation errors were
+observed. This deliberately demonstrates a stability boundary, not 64-times
+physical speed.
 
 ### Time-scale browser measurements
 

@@ -7,12 +7,25 @@ import {
   type LiquidMotionCycleParameters,
 } from "../phase-field/liquid-motion-parameters";
 import {
+  deriveRetimedParameters,
+  validateRetimingMultiplier,
+  type RetimedParameters,
+  type RetimingBaseParameters,
+  type RetimingMultiplier,
+} from "../phase-field/parameter-retiming";
+import {
   createHorizontalWaxLayer,
   DEFAULT_HORIZONTAL_WAX_LAYER,
   validateHorizontalWaxLayerParameters,
   type HorizontalWaxLayerParameters,
 } from "../phase-field/horizontal-layer";
 import { analyzeCompactInterfaceRows } from "../phase-field/interface-diagnostics";
+import {
+  bottomContactAngleCotangent,
+  DEFAULT_BOTTOM_WETTING_BOUNDARY,
+  validateBottomWettingBoundary,
+  type BottomWettingBoundary,
+} from "../phase-field/bottom-wetting-boundary";
 import {
   DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
   validateLiquidMotionThermalBoundary,
@@ -36,8 +49,9 @@ export const PHASE_FIELD_PASSES_PER_STEP = 4;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
 export const PHASE_FIELD_FIXED_TIMESTEP_SECONDS = 1 / 60;
 export const PHASE3_MAX_STEPS_PER_FRAME = 128;
-const DIAGNOSTIC_BYTES = 52;
+const DIAGNOSTIC_BYTES = 72;
 const ROW_DIAGNOSTIC_BYTES = 8;
+export const DEFAULT_PHASE_FIELD_MOBILITY = 0.1;
 
 export type PhaseFieldScenario =
   | "droplet-relaxation"
@@ -50,6 +64,7 @@ export type PhaseFieldScenario =
   | "laplace-droplet"
   | "controlled-rise"
   | "controlled-fall"
+  | "sessile-droplet"
   | "liquid-motion";
 
 export interface PhaseFieldDiagnostics {
@@ -70,11 +85,19 @@ export interface PhaseFieldDiagnostics {
   neckWidthFraction: number | null;
   separationRowY: number | null;
   detachedWaxMass: number | null;
+  measuredBottomContactAngleDegrees: number | null;
+  bottomWaxMass: number | null;
+  minimumTemperature: number | null;
+  maximumTemperature: number | null;
   simulationStep: number;
 }
 
 export interface PhaseFieldCallbacks extends ProbeCallbacks {
   onPhaseDiagnostics(diagnostics: PhaseFieldDiagnostics): void;
+  onPhaseInstability(
+    diagnostics: PhaseFieldDiagnostics,
+    parameters: RetimedParameters,
+  ): void;
 }
 
 export interface PhaseFieldGridSize {
@@ -131,6 +154,7 @@ export class PhaseFieldSolver {
   private framesSinceMetrics = 0;
   private stepsSinceMetrics = 0;
   private simulationStep = 0;
+  private stateGeneration = 0;
   private gpuStepMilliseconds: number | null = null;
   private timestampReadPending = false;
   private diagnosticReadPending = false;
@@ -146,6 +170,11 @@ export class PhaseFieldSolver {
   private cycleParameters: LiquidMotionCycleParameters = {
     ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
   };
+  private bottomWettingBoundary: BottomWettingBoundary = {
+    ...DEFAULT_BOTTOM_WETTING_BOUNDARY,
+  };
+  private retimingMultiplier: RetimingMultiplier = 1;
+  private instabilityReported = false;
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -159,7 +188,9 @@ export class PhaseFieldSolver {
     this.clock = new FixedStepClock({
       timestepSeconds: PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
       maxStepsPerFrame:
-        scenario === "liquid-motion" ? PHASE3_MAX_STEPS_PER_FRAME : 3,
+        scenario === "liquid-motion" || scenario === "sessile-droplet"
+          ? PHASE3_MAX_STEPS_PER_FRAME
+          : 3,
       maxFrameDeltaSeconds: 0.1,
     });
     const context = canvas.getContext("webgpu");
@@ -477,6 +508,7 @@ export class PhaseFieldSolver {
   }
 
   resetState(): void {
+    this.stateGeneration += 1;
     this.phaseSourceIndex = 0;
     this.temperatureSourceIndex = 0;
     this.simulationStep = 0;
@@ -487,6 +519,7 @@ export class PhaseFieldSolver {
     this.initialPhaseCenterX = 0;
     this.initialPhaseCenterY = 0;
     this.pendingSingleStep = false;
+    this.instabilityReported = false;
     this.initialize();
     this.metricsStartedAt = performance.now();
     this.clock.reset(this.metricsStartedAt);
@@ -508,9 +541,35 @@ export class PhaseFieldSolver {
     this.writeMaterialUniforms();
   }
 
+  setBottomContactAngle(contactAngleDegrees: number): void {
+    const next = { contactAngleDegrees };
+    validateBottomWettingBoundary(next);
+    this.bottomWettingBoundary = next;
+    this.writePhaseUniforms();
+    this.writeMaterialUniforms();
+  }
+
   setTimeScale(timeScale: number): void {
     this.clock.setTimeScale(timeScale, performance.now());
     this.requestedRateMonitor.reset();
+  }
+
+  applyParameterRetimingAndReset(multiplier: number): RetimedParameters {
+    validateRetimingMultiplier(multiplier);
+    const derived = deriveRetimedParameters(
+      this.getRetimingBaseParameters(),
+      multiplier,
+    );
+    this.retimingMultiplier = multiplier;
+    this.resetState();
+    return derived;
+  }
+
+  getRetimedParameters(): RetimedParameters {
+    return deriveRetimedParameters(
+      this.getRetimingBaseParameters(),
+      this.retimingMultiplier,
+    );
   }
 
   setPaused(paused: boolean): void {
@@ -593,10 +652,12 @@ export class PhaseFieldSolver {
         }
         const centerX = (this.scenario === "wall-no-flux" ? 26 : 128) * scaleX;
         const centerY =
-          this.scenario === "controlled-rise" ||
-          this.scenario === "controlled-fall"
-            ? 300 * scaleY
-            : 256 * scaleY;
+          this.scenario === "sessile-droplet"
+            ? this.grid.height - 1
+            : this.scenario === "controlled-rise" ||
+                this.scenario === "controlled-fall"
+              ? 300 * scaleY
+              : 256 * scaleY;
         const dx = x - centerX;
         const dy = y - centerY;
         const angle = Math.atan2(dy, dx);
@@ -606,6 +667,7 @@ export class PhaseFieldSolver {
             : 76 * radiusScale * (1 + 0.12 * Math.cos(3 * angle));
         const baseRadius =
           this.scenario === "laplace-droplet" ||
+          this.scenario === "sessile-droplet" ||
           this.scenario === "controlled-rise" ||
           this.scenario === "controlled-fall"
             ? 60 * radiusScale
@@ -680,33 +742,7 @@ export class PhaseFieldSolver {
     for (const buffer of this.temperatureBuffers) {
       this.device.queue.writeBuffer(buffer, 0, temperature);
     }
-    const uniforms = new ArrayBuffer(32);
-    const view = new DataView(uniforms);
-    view.setUint32(0, this.grid.width, true);
-    view.setUint32(4, this.grid.height, true);
-    view.setFloat32(8, 0.05, true);
-    view.setFloat32(12, 0.1, true);
-    view.setFloat32(
-      16,
-      this.scenario === "liquid-motion"
-        ? this.liquidMotionInitialization.diffuseInterfaceWidthFraction *
-            this.grid.height
-        : 6,
-      true,
-    );
-    view.setFloat32(20, 1e-6, true);
-    view.setUint32(
-      24,
-      this.scenario === "wall-no-flux" ||
-        this.scenario === "thermal-flow-advection" ||
-        this.scenario === "liquid-motion" ||
-        this.scenario === "controlled-rise" ||
-        this.scenario === "controlled-fall"
-        ? 1
-        : 0,
-      true,
-    );
-    this.device.queue.writeBuffer(this.phaseUniformBuffer, 0, uniforms);
+    this.writePhaseUniforms();
     this.writeFlowUniforms();
     this.writeMaterialUniforms();
 
@@ -902,7 +938,11 @@ export class PhaseFieldSolver {
     this.device.queue.submit([encoder.finish()]);
     if (timestampRead) void this.readTimestamp(timestampRead, stepCount);
     if (diagnosticRead)
-      void this.readDiagnostics(diagnosticRead, this.simulationStep);
+      void this.readDiagnostics(
+        diagnosticRead,
+        this.simulationStep,
+        this.stateGeneration,
+      );
   }
 
   private async readTimestamp(
@@ -929,9 +969,14 @@ export class PhaseFieldSolver {
   private async readDiagnostics(
     buffer: GPUBuffer,
     simulationStep: number,
+    stateGeneration: number,
   ): Promise<void> {
     try {
       await buffer.mapAsync(GPUMapMode.READ);
+      if (stateGeneration !== this.stateGeneration) {
+        buffer.unmap();
+        return;
+      }
       const values = new Uint32Array(buffer.getMappedRange());
       const phaseMass = this.bitsToFloat(values[3] ?? 0);
       const phaseMomentX = this.bitsToFloat(values[4] ?? 0);
@@ -941,7 +986,7 @@ export class PhaseFieldSolver {
         this.grid.width,
         this.grid.height,
       );
-      this.callbacks.onPhaseDiagnostics({
+      const diagnostics: PhaseFieldDiagnostics = {
         nonFiniteCellCount: values[0] ?? 0,
         minimumPhase: this.orderedBitsToFloat(values[1] ?? 0),
         maximumPhase: this.orderedBitsToFloat(values[2] ?? 0),
@@ -959,9 +1004,30 @@ export class PhaseFieldSolver {
           phaseMass === 0
             ? null
             : this.bitsToFloat(values[12] ?? 0) / phaseMass,
+        measuredBottomContactAngleDegrees:
+          (values[14] ?? 0) === 0
+            ? null
+            : (values[13] ?? 0) / (values[14] ?? 1) / 1000,
+        bottomWaxMass: (values[15] ?? 0) / 65535,
+        minimumTemperature: this.orderedBitsToFloat(values[16] ?? 0),
+        maximumTemperature: this.orderedBitsToFloat(values[17] ?? 0),
         ...interfaceDiagnostics,
         simulationStep,
-      });
+      };
+      this.callbacks.onPhaseDiagnostics(diagnostics);
+      if (
+        this.retimingMultiplier > 1 &&
+        diagnostics.nonFiniteCellCount !== null &&
+        diagnostics.nonFiniteCellCount > 0 &&
+        !this.instabilityReported
+      ) {
+        this.instabilityReported = true;
+        this.setPaused(true);
+        this.callbacks.onPhaseInstability(
+          diagnostics,
+          this.getRetimedParameters(),
+        );
+      }
       buffer.unmap();
     } catch {
       this.callbacks.onPhaseDiagnostics({
@@ -982,6 +1048,10 @@ export class PhaseFieldSolver {
         neckWidthFraction: null,
         separationRowY: null,
         detachedWaxMass: null,
+        measuredBottomContactAngleDegrees: null,
+        bottomWaxMass: null,
+        minimumTemperature: null,
+        maximumTemperature: null,
         simulationStep,
       });
     } finally {
@@ -991,9 +1061,11 @@ export class PhaseFieldSolver {
   }
 
   private resetDiagnostics(): void {
-    const reset = new Uint32Array(13);
+    const reset = new Uint32Array(DIAGNOSTIC_BYTES / 4);
     reset[1] = this.orderedFloatBits(3e38);
     reset[2] = this.orderedFloatBits(-3e38);
+    reset[16] = this.orderedFloatBits(3e38);
+    reset[17] = this.orderedFloatBits(-3e38);
     this.device.queue.writeBuffer(this.diagnosticBuffer, 0, reset);
     this.device.queue.writeBuffer(
       this.rowDiagnosticBuffer,
@@ -1041,24 +1113,25 @@ export class PhaseFieldSolver {
       this.scenario === "thermal-flow-advection" ||
       this.scenario === "liquid-motion";
     const thermalBoundary = this.thermalBoundary;
+    const retimed = this.getRetimedParameters();
     view.setUint32(0, this.grid.width, true);
     view.setUint32(4, this.grid.height, true);
     view.setFloat32(8, 1, true);
     view.setFloat32(
       12,
       this.scenario === "liquid-motion"
-        ? this.cycleParameters.thermalDiffusivity
+        ? retimed.carrierThermalDiffusivity
         : 0.02,
       true,
     );
-    view.setFloat32(16, this.cycleParameters.carrierRelaxationTime, true);
+    view.setFloat32(16, retimed.carrierRelaxationTime, true);
     view.setFloat32(20, 0.5, true);
     view.setFloat32(24, 0.18, true);
     view.setFloat32(
       28,
       thermalFlow
         ? this.scenario === "liquid-motion"
-          ? this.cycleParameters.buoyancyStrength
+          ? retimed.buoyancyStrength
           : 0.0002
         : 0,
       true,
@@ -1077,6 +1150,7 @@ export class PhaseFieldSolver {
     view.setUint32(
       44,
       this.scenario === "wall-no-flux" ||
+        this.scenario === "sessile-droplet" ||
         this.scenario === "controlled-rise" ||
         this.scenario === "controlled-fall"
         ? 4
@@ -1098,8 +1172,8 @@ export class PhaseFieldSolver {
     view.setFloat32(48, thermalBoundary.heaterCenterX, true);
     view.setFloat32(52, thermalBoundary.heaterWidth, true);
     view.setFloat32(56, thermalBoundary.sideTemperature, true);
-    view.setFloat32(60, thermalBoundary.heaterResponseTime, true);
-    view.setFloat32(64, thermalBoundary.coolingResponseTime, true);
+    view.setFloat32(60, retimed.heaterResponseTime, true);
+    view.setFloat32(64, retimed.coolingResponseTime, true);
     this.device.queue.writeBuffer(this.flowUniformBuffer, 0, data);
   }
 
@@ -1111,12 +1185,14 @@ export class PhaseFieldSolver {
     view.setFloat32(8, 0.05, true);
     view.setFloat32(12, 0.25, true);
     view.setFloat32(16, 0.8, true);
-    view.setFloat32(20, this.cycleParameters.waxRelaxationTime, true);
+    const retimed = this.getRetimedParameters();
+    view.setFloat32(20, retimed.waxRelaxationTime, true);
     view.setFloat32(
       24,
       this.scenario === "liquid-motion"
-        ? this.cycleParameters.surfaceTension
+        ? retimed.surfaceTension
         : this.scenario === "capillary-droplet" ||
+            this.scenario === "sessile-droplet" ||
             this.scenario === "thermal-flow-advection" ||
             this.scenario === "coalescence" ||
             this.scenario === "laplace-droplet" ||
@@ -1129,23 +1205,91 @@ export class PhaseFieldSolver {
     view.setFloat32(28, 1e-6, true);
     view.setUint32(
       32,
-      this.scenario === "wall-no-flux" ||
-        this.scenario === "thermal-flow-advection" ||
-        this.scenario === "liquid-motion" ||
-        this.scenario === "controlled-rise" ||
-        this.scenario === "controlled-fall"
-        ? 1
-        : 0,
+      this.scenario === "liquid-motion"
+        ? 2
+        : this.scenario === "sessile-droplet"
+          ? 2
+          : this.scenario === "wall-no-flux" ||
+              this.scenario === "thermal-flow-advection" ||
+              this.scenario === "controlled-rise" ||
+              this.scenario === "controlled-fall"
+            ? 1
+            : 0,
       true,
     );
     view.setFloat32(
       36,
-      this.scenario === "liquid-motion"
-        ? this.cycleParameters.waxThermalDiffusivity
-        : 0.02,
+      this.scenario === "liquid-motion" ? retimed.waxThermalDiffusivity : 0.02,
+      true,
+    );
+    view.setFloat32(
+      40,
+      bottomContactAngleCotangent(
+        this.bottomWettingBoundary.contactAngleDegrees,
+      ),
       true,
     );
     this.device.queue.writeBuffer(this.materialUniformBuffer, 0, data);
+  }
+
+  private writePhaseUniforms(): void {
+    const uniforms = new ArrayBuffer(32);
+    const view = new DataView(uniforms);
+    view.setUint32(0, this.grid.width, true);
+    view.setUint32(4, this.grid.height, true);
+    view.setFloat32(8, 0.05, true);
+    view.setFloat32(
+      12,
+      this.scenario === "liquid-motion"
+        ? this.getRetimedParameters().mobility
+        : DEFAULT_PHASE_FIELD_MOBILITY,
+      true,
+    );
+    view.setFloat32(
+      16,
+      this.scenario === "liquid-motion"
+        ? this.liquidMotionInitialization.diffuseInterfaceWidthFraction *
+            this.grid.height
+        : 6,
+      true,
+    );
+    view.setFloat32(20, 1e-6, true);
+    view.setUint32(
+      24,
+      this.scenario === "liquid-motion"
+        ? 2
+        : this.scenario === "sessile-droplet"
+          ? 2
+          : this.scenario === "wall-no-flux" ||
+              this.scenario === "thermal-flow-advection" ||
+              this.scenario === "controlled-rise" ||
+              this.scenario === "controlled-fall"
+            ? 1
+            : 0,
+      true,
+    );
+    view.setFloat32(
+      28,
+      bottomContactAngleCotangent(
+        this.bottomWettingBoundary.contactAngleDegrees,
+      ),
+      true,
+    );
+    this.device.queue.writeBuffer(this.phaseUniformBuffer, 0, uniforms);
+  }
+
+  private getRetimingBaseParameters(): RetimingBaseParameters {
+    return {
+      carrierRelaxationTime: this.cycleParameters.carrierRelaxationTime,
+      waxRelaxationTime: this.cycleParameters.waxRelaxationTime,
+      carrierThermalDiffusivity: this.cycleParameters.thermalDiffusivity,
+      waxThermalDiffusivity: this.cycleParameters.waxThermalDiffusivity,
+      buoyancyStrength: this.cycleParameters.buoyancyStrength,
+      surfaceTension: this.cycleParameters.surfaceTension,
+      mobility: DEFAULT_PHASE_FIELD_MOBILITY,
+      heaterResponseTime: this.thermalBoundary.heaterResponseTime,
+      coolingResponseTime: this.thermalBoundary.coolingResponseTime,
+    };
   }
 
   private pressureJump(values: Uint32Array): number | null {

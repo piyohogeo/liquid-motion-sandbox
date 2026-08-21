@@ -106,6 +106,14 @@
             <dt>Detached wax mass</dt>
             <dd id="detached-mass">0</dd>
           </div>
+          <div id="bottom-contact-angle-row" hidden>
+            <dt>Measured bottom contact angle</dt>
+            <dd id="bottom-contact-angle-metric">Unavailable</dd>
+          </div>
+          <div id="bottom-wax-mass-row" hidden>
+            <dt>Bottom-contact Wax mass</dt>
+            <dd id="bottom-wax-mass">Unavailable</dd>
+          </div>
           <div id="validation-result-row" hidden>
             <dt>Validation</dt>
             <dd id="validation-result">Waiting</dd>
@@ -157,6 +165,48 @@
             second. This does not increase the numerical timestep or change the
             recipe physics.
           </p>
+          <h3>Experimental numerical sandbox</h3>
+          <label>
+            Experimental parameter retiming
+            <select id="parameter-retiming">
+              <option value="1" selected>1× — Off / baseline</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+              <option value="8">8×</option>
+              <option value="16">16×</option>
+              <option value="32">32×</option>
+              <option value="64">64×</option>
+            </select>
+          </label>
+          <p class="control-status">
+            Applies an approximate similarity-based parameter transform. It does
+            not run additional solver steps and is not guaranteed to reproduce
+            the original trajectory at N× speed. High multipliers intentionally
+            exceed validated stability ranges.
+          </p>
+          <button id="apply-parameter-retiming" type="button">
+            Apply retiming &amp; reset state
+          </button>
+          <p id="retiming-applied-status" class="control-status">
+            Applied: 1× baseline
+          </p>
+          <table class="retiming-table">
+            <thead>
+              <tr>
+                <th>Parameter</th>
+                <th>Base</th>
+                <th>Retimed</th>
+              </tr>
+            </thead>
+            <tbody id="retiming-parameter-table"></tbody>
+          </table>
+          <ul id="retiming-warnings" class="retiming-warnings"></ul>
+          <p id="retiming-general-warning" class="control-status" hidden>
+            Experimental retiming intentionally exceeds validated stability
+            limits. Values are not clamped. The simulation may immediately
+            become non-finite.
+          </p>
+          <pre id="retiming-failure" class="retiming-failure" hidden></pre>
           <h3>Initial condition</h3>
           <dl>
             <div>
@@ -201,9 +251,9 @@
               min="0.1"
               max="0.9"
               step="0.01"
-              value="0.8"
+              value="0.7"
             />
-            <output id="heater-width-value">80%</output>
+            <output id="heater-width-value">70%</output>
           </label>
           <label>
             Heat
@@ -237,9 +287,9 @@
               min="0"
               max="0.6"
               step="0.01"
-              value="0.05"
+              value="0.4"
             />
-            <output id="side-temperature-value">0.05</output>
+            <output id="side-temperature-value">0.40</output>
           </label>
           <label>
             Cooling response time
@@ -261,9 +311,9 @@
               min="0.005"
               max="0.2"
               step="0.005"
-              value="0.08"
+              value="0.02"
             />
-            <output id="thermal-diffusivity-value">0.080</output>
+            <output id="thermal-diffusivity-value">0.020</output>
           </label>
           <label>
             Wax thermal diffusivity
@@ -273,9 +323,9 @@
               min="0.005"
               max="0.2"
               step="0.005"
-              value="0.08"
+              value="0.1"
             />
-            <output id="wax-thermal-diffusivity-value">0.080</output>
+            <output id="wax-thermal-diffusivity-value">0.100</output>
           </label>
           <label>
             Buoyancy strength
@@ -285,9 +335,9 @@
               min="0.00005"
               max="0.005"
               step="0.00005"
-              value="0.0003"
+              value="0.0015"
             />
-            <output id="buoyancy-strength-value">3.00e-4</output>
+            <output id="buoyancy-strength-value">1.50e-3</output>
           </label>
           <label>
             Surface tension
@@ -297,10 +347,27 @@
               min="0"
               max="0.02"
               step="0.0001"
-              value="0.0005"
+              value="0.02"
             />
-            <output id="surface-tension-value">5.00e-4</output>
+            <output id="surface-tension-value">2.00e-2</output>
           </label>
+          <label>
+            Bottom contact angle
+            <input
+              id="bottom-contact-angle"
+              type="range"
+              min="15"
+              max="165"
+              step="5"
+              value="15"
+            />
+            <output id="bottom-contact-angle-value">15° — Wax-wetting</output>
+          </label>
+          <p class="control-status">
+            Contact angle measured through the Wax-like phase. Lower angles make
+            Wax preferentially wet and spread along the bottom wall. This does
+            not add Wax mass.
+          </p>
           <label>
             Carrier relaxation time (τ)
             <input
@@ -309,9 +376,9 @@
               min="0.51"
               max="2"
               step="0.01"
-              value="0.8"
+              value="1"
             />
-            <output id="carrier-relaxation-time-value">0.80</output>
+            <output id="carrier-relaxation-time-value">1.00</output>
           </label>
           <label>
             Wax relaxation time (τ)
@@ -321,9 +388,9 @@
               min="0.51"
               max="2"
               step="0.01"
-              value="1.1"
+              value="1.5"
             />
-            <output id="wax-relaxation-time-value">1.10</output>
+            <output id="wax-relaxation-time-value">1.50</output>
           </label>
           <label>
             Pointer tool

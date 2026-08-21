@@ -11,11 +11,11 @@ export interface LiquidMotionThermalBoundary {
 export const DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY: LiquidMotionThermalBoundary =
   {
     heaterCenterX: 0.5,
-    heaterWidth: 0.8,
+    heaterWidth: 0.7,
     heaterTemperature: 1,
     heaterResponseTime: 0,
     topTemperature: 0,
-    sideTemperature: 0.05,
+    sideTemperature: 0.4,
     coolingResponseTime: 0,
   };
 

@@ -183,6 +183,13 @@ a 6-cell interface and Normal uses a 12-cell interface while preserving the
 same normalized geometry. These values, including finite and bounded checks,
 are validated before the WebGPU adapter/device and field buffers are requested.
 
+The provisional Phase 3 Sandbox recipe uses heater center `0.50`, heater width
+`0.70`, heater temperature `1.00`, fixed heater/cooling response, side
+temperature `0.40`, carrier/Wax thermal diffusivity `0.020/0.100`, buoyancy
+`1.50e-3`, surface tension `2.00e-2`, carrier/Wax relaxation time `1.00/1.50`,
+and bottom contact angle `15 degrees`. These are exploration defaults rather
+than a calibrated Physical recipe or a Phase 3 completion claim.
+
 Default Physical and Sandbox motion must emerge from the disclosed thermal,
 density, momentum, capillary, and phase-field equations. Scripted motion,
 hidden upward forces, timed splitting or phase cutting, shape-producing clamps,
@@ -190,6 +197,35 @@ periodically switched or wax-following heaters, and pre-shaped detachments are
 not allowed. Any future assisted term must be named, independently switchable,
 shown with its equation in the UI, and serialized separately; it is not part of
 the default exploration path.
+
+### 5.9 Bottom Wax wetting boundary
+
+Phase 3 may apply a geometric contact-angle condition to the bottom phase
+boundary only. The angle is measured through the Wax-like `phi = 1` phase:
+`90 degrees` is neutral, lower angles are Wax-wetting, and higher angles are
+Wax-non-wetting. Grid `y` increases downward, the bottom outward wall normal is
+`n_wall = (0, +1)`, and the phase normal points from carrier toward Wax.
+
+For bottom-wall tangential derivative `g_t`, the ghost normal derivative is
+
+```text
+g_n = d(phi)/d(n_wall) = -cot(theta) * abs(g_t).
+```
+
+The corresponding linear ghost extension is used by both the centered
+interface normal in conservative Allen-Cahn and the curvature/capillary force.
+The complete conservative phase flux across the bottom face remains exactly
+zero. At `theta = 90 degrees`, `cot(theta)` is stored as exactly zero and the
+sampler reproduces the previous clamped neutral ghost. Top and side phase
+boundaries retain that neutral treatment. Thermal boundaries and hydrodynamic
+no-slip/bounce-back are independent and unchanged.
+
+The exposed Phase 3 wall setting is bounded to `15..165 degrees` in 5-degree
+UI increments. The provisional Sandbox default is `15 degrees`, selected for
+the current exploration recipe. Reattachment and subsequent natural detachment
+at this angle remain unverified, so it is not yet an accepted Physical default.
+The condition does not overwrite `phi`, add phase mass, apply adhesion/body
+forces, or track Wax position.
 
 ## 6. Modes
 
@@ -405,6 +441,36 @@ warning requires repeated shortfalls rather than one sample. If the requested
 rate cannot be maintained, the application reports the limitation and does not
 silently increase timestep, modify coefficients, change quality, or alter the
 recipe. The same rule applies during recording.
+
+Phase 3 also exposes **Experimental parameter retiming**, an approximate
+Numerical/Sandbox transform that is separate from Time scale. Time scale runs
+more unchanged fixed steps per wall-clock second; retiming keeps the number of
+steps unchanged and derives per-step coefficients from immutable user-facing
+base parameters. It does not guarantee `N`-times speed, trajectory similarity,
+or event times divided by `N`. Physical mode and the default recipe use `1x`.
+
+For multiplier `N` in `1, 2, 4, 8, 16, 32, 64`, carrier and Wax lattice
+viscosities are retimed through `tau' = 0.5 + N * (tau - 0.5)`, both thermal
+diffusivities and conservative Allen-Cahn mobility are multiplied by `N`,
+buoyancy and surface tension are multiplied by `N^2`, and finite heater and
+cooling response times are divided by `N`. A fixed response time of zero stays
+zero. Timestep, clock, grid, interface width, material density curves,
+temperatures, geometry, initial phase mass, contact angle, Time scale, and
+pointer tools are unchanged.
+
+The ordinary parameter controls retain their validated ranges and display the
+base values. Derived experimental values are recalculated from that base on
+every selection, shown separately, and are never accumulated or silently
+clamped to normal stability bounds. Non-finite or float32-unrepresentable
+inputs are rejected. Applying a multiplier resets phase, temperature, and
+momentum fields before the derived coefficients become active; returning to
+`1x` restores the base exactly. Time scale and retiming may be combined, but
+the UI warns when both exceed `1x` and never labels their product as an exact
+effective speed. Compact GPU non-finite detection automatically pauses a
+failed experiment without resetting or clamping it, preserving the multiplier,
+base and derived values, failure step, and latest field diagnostics for
+inspection. A future shared recipe stores the multiplier and base values, not
+derived values as canonical data.
 
 ### 9.4 Candidate quality tiers
 

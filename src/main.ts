@@ -7,6 +7,7 @@ import {
   PHASE_FIELD_PASSES_PER_STEP,
   PHASE_FIELD_WIDTH,
   PHASE_FIELD_WORKGROUP_SIZE,
+  DEFAULT_PHASE_FIELD_MOBILITY,
   PhaseFieldSolver,
   type PhaseFieldDiagnostics,
   type PhaseFieldScenario,
@@ -15,6 +16,14 @@ import {
   DEFAULT_HORIZONTAL_WAX_LAYER,
   horizontalWaxLayerParametersFromSearch,
 } from "./simulation/phase-field/horizontal-layer";
+import {
+  deriveRetimedParameters,
+  retimingWarnings,
+  validateRetimingMultiplier,
+  type RetimedParameters,
+  type RetimingBaseParameters,
+  type RetimingMultiplier,
+} from "./simulation/phase-field/parameter-retiming";
 import {
   PASSES_PER_STEP,
   PROBE_HEIGHT,
@@ -74,6 +83,23 @@ const resetState = requiredElement<HTMLButtonElement>("reset-state");
 const resetSimulation = requiredElement<HTMLButtonElement>("reset-simulation");
 const phase3Controls = requiredElement<HTMLElement>("phase3-controls");
 const timeScale = requiredElement<HTMLSelectElement>("time-scale");
+const parameterRetiming =
+  requiredElement<HTMLSelectElement>("parameter-retiming");
+const applyParameterRetiming = requiredElement<HTMLButtonElement>(
+  "apply-parameter-retiming",
+);
+const retimingAppliedStatus = requiredElement<HTMLElement>(
+  "retiming-applied-status",
+);
+const retimingParameterTable = requiredElement<HTMLTableSectionElement>(
+  "retiming-parameter-table",
+);
+const retimingWarningsList =
+  requiredElement<HTMLUListElement>("retiming-warnings");
+const retimingGeneralWarning = requiredElement<HTMLElement>(
+  "retiming-general-warning",
+);
+const retimingFailure = requiredElement<HTMLElement>("retiming-failure");
 const heaterPosition = requiredElement<HTMLInputElement>("heater-position");
 const heaterWidth = requiredElement<HTMLInputElement>("heater-width");
 const heaterTemperature =
@@ -93,6 +119,9 @@ const waxThermalDiffusivity = requiredElement<HTMLInputElement>(
 );
 const buoyancyStrength = requiredElement<HTMLInputElement>("buoyancy-strength");
 const surfaceTension = requiredElement<HTMLInputElement>("surface-tension");
+const bottomContactAngle = requiredElement<HTMLInputElement>(
+  "bottom-contact-angle",
+);
 const carrierRelaxationTime = requiredElement<HTMLInputElement>(
   "carrier-relaxation-time",
 );
@@ -143,7 +172,9 @@ const singlePhaseScenario: SinglePhaseScenario =
           ? "wall-bounceback"
           : "thermal-convection";
 const phaseFieldScenario: PhaseFieldScenario = phase3Enabled
-  ? "liquid-motion"
+  ? requestedCase === "sessile-droplet"
+    ? "sessile-droplet"
+    : "liquid-motion"
   : phase2Enabled && requestedCase === "uniform-rest"
     ? "uniform-rest"
     : phase2Enabled && requestedCase === "controlled-advection"
@@ -192,6 +223,87 @@ let phase0Probe: WebGpuProbe | null = null;
 let phase1Solver: SinglePhaseThermalSolver | null = null;
 let phase2Solver: PhaseFieldSolver | null = null;
 let phase3Paused = false;
+let appliedRetimingMultiplier: RetimingMultiplier = 1;
+let latestMetrics: ProbeMetrics | null = null;
+
+const readRetimingBaseParameters = (): RetimingBaseParameters => ({
+  carrierRelaxationTime: Number(carrierRelaxationTime.value),
+  waxRelaxationTime: Number(waxRelaxationTime.value),
+  carrierThermalDiffusivity: Number(thermalDiffusivity.value),
+  waxThermalDiffusivity: Number(waxThermalDiffusivity.value),
+  buoyancyStrength: Number(buoyancyStrength.value),
+  surfaceTension: Number(surfaceTension.value),
+  mobility: DEFAULT_PHASE_FIELD_MOBILITY,
+  heaterResponseTime: Number(heaterResponseTime.value),
+  coolingResponseTime: Number(coolingResponseTime.value),
+});
+
+const selectedRetimingMultiplier = (): RetimingMultiplier => {
+  const value = Number(parameterRetiming.value);
+  validateRetimingMultiplier(value);
+  return value;
+};
+
+const retimingValue = (value: number, responseTime = false): string =>
+  responseTime && value === 0
+    ? "Fixed"
+    : Math.abs(value) >= 0.001 && Math.abs(value) < 100
+      ? value.toPrecision(5)
+      : value.toExponential(4);
+
+const retimingWarningLabels = {
+  "thermal-diffusion": "thermal diffusion explicit stability limit exceeded",
+  "phase-field-mobility": "phase-field mobility stability limit exceeded",
+  "lbm-relaxation": "LBM relaxation time outside validated range",
+  buoyancy: "buoyancy outside validated range",
+  "surface-tension": "surface tension outside validated range",
+} as const;
+
+const renderRetimingPreview = (): RetimedParameters => {
+  const base = readRetimingBaseParameters();
+  const derived = deriveRetimedParameters(base, selectedRetimingMultiplier());
+  const rows: Array<[string, keyof RetimingBaseParameters, boolean?]> = [
+    ["Carrier diffusivity", "carrierThermalDiffusivity"],
+    ["Wax diffusivity", "waxThermalDiffusivity"],
+    ["Buoyancy", "buoyancyStrength"],
+    ["Surface tension", "surfaceTension"],
+    ["Carrier τ", "carrierRelaxationTime"],
+    ["Wax τ", "waxRelaxationTime"],
+    ["Mobility", "mobility"],
+    ["Heater response", "heaterResponseTime", true],
+    ["Cooling response", "coolingResponseTime", true],
+  ];
+  retimingParameterTable.replaceChildren(
+    ...rows.map(([label, key, responseTime]) => {
+      const row = document.createElement("tr");
+      const name = document.createElement("td");
+      const baseCell = document.createElement("td");
+      const derivedCell = document.createElement("td");
+      name.textContent = label;
+      baseCell.textContent = retimingValue(base[key], responseTime);
+      derivedCell.textContent = retimingValue(derived[key], responseTime);
+      row.append(name, baseCell, derivedCell);
+      return row;
+    }),
+  );
+  const warningLabels: string[] = retimingWarnings(derived).map(
+    (warning) => retimingWarningLabels[warning],
+  );
+  if (Number(timeScale.value) > 1 && derived.multiplier > 1) {
+    warningLabels.push("both Time scale and Parameter retiming are active");
+  }
+  retimingWarningsList.replaceChildren(
+    ...warningLabels.map((warning) => {
+      const item = document.createElement("li");
+      item.textContent = warning;
+      return item;
+    }),
+  );
+  retimingGeneralWarning.hidden = warningLabels.length === 0;
+  applyParameterRetiming.disabled =
+    derived.multiplier === appliedRetimingMultiplier;
+  return derived;
+};
 
 if (phase2Enabled) {
   if (sideLayoutEnabled) {
@@ -222,8 +334,12 @@ if (phase2Enabled) {
     : "Diffuse interface";
   scenarioControl.hidden = false;
   phase3Controls.hidden = !phase3Enabled;
+  if (phase3Enabled) renderRetimingPreview();
   const phaseScenarios: Array<[PhaseFieldScenario, string]> = phase3Enabled
-    ? [["liquid-motion", "Default liquid motion"]]
+    ? [
+        ["liquid-motion", "Default liquid motion"],
+        ["sessile-droplet", "Bottom sessile droplet validation"],
+      ]
     : [
         ["droplet-relaxation", "Droplet relaxation"],
         ["uniform-rest", "Uniform rest comparison"],
@@ -262,6 +378,8 @@ if (phase2Enabled) {
   requiredElement("neck-width-row").hidden = !phase3Enabled;
   requiredElement("separation-row").hidden = !phase3Enabled;
   requiredElement("detached-mass-row").hidden = !phase3Enabled;
+  requiredElement("bottom-contact-angle-row").hidden = !phase3Enabled;
+  requiredElement("bottom-wax-mass-row").hidden = !phase3Enabled;
   requiredElement("total-momentum-row").querySelector("dt")!.textContent =
     phaseFieldScenario === "liquid-motion"
       ? "Vertical shift"
@@ -281,25 +399,27 @@ if (phase2Enabled) {
       ? sideLayoutEnabled
         ? "Side-layout candidate: the pool and localized bottom heater start near a cooled side wall to shorten the boundary heat-transfer distance without changing the coupled equations."
         : "A localized bottom heater and cooled top and side walls drive the wax-like phase through its density crossover. Motion comes only from the coupled thermal, capillary, phase-field, and momentum equations."
-      : phaseFieldScenario === "coalescence"
-        ? "Two diffuse droplets touch at phi = 0.5. Conservative interface dynamics and capillary flow must grow a connected neck without blob objects."
-        : phaseFieldScenario === "laplace-droplet"
-          ? "A circular zero-gravity droplet measures the D2Q9 pressure difference between phi > 0.9 and phi < 0.1 regions for comparison with sigma / radius."
-          : phaseFieldScenario === "controlled-rise"
-            ? "A warm dispersed droplet is lighter than the carrier and must move upward under the phase-dependent buoyancy force."
-            : phaseFieldScenario === "controlled-fall"
-              ? "A cool dispersed droplet is heavier than the carrier and must move downward under the phase-dependent buoyancy force."
-              : phaseFieldScenario === "capillary-droplet"
-                ? "A diffuse droplet drives the D2Q9 momentum field through phase-field curvature force at zero gravity. Maximum speed exposes parasitic-current stability."
-                : phaseFieldScenario === "thermal-flow-advection"
-                  ? "Temperature transport, D2Q9 collision and streaming run before the conservative Allen–Cahn pass. The phase field is advected by the resulting time-varying thermal-buoyancy flow."
-                  : phaseFieldScenario === "controlled-advection"
-                    ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
-                    : phaseFieldScenario === "wall-no-flux"
-                      ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
-                      : phaseFieldScenario === "uniform-rest"
-                        ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
-                        : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
+      : phaseFieldScenario === "sessile-droplet"
+        ? "A zero-gravity, uniform-temperature Wax droplet intersects the bottom wall. Compact GPU diagnostics measure the prescribed wall-gradient contact angle, bottom-contact mass, total mass drift, phase range, and parasitic speed."
+        : phaseFieldScenario === "coalescence"
+          ? "Two diffuse droplets touch at phi = 0.5. Conservative interface dynamics and capillary flow must grow a connected neck without blob objects."
+          : phaseFieldScenario === "laplace-droplet"
+            ? "A circular zero-gravity droplet measures the D2Q9 pressure difference between phi > 0.9 and phi < 0.1 regions for comparison with sigma / radius."
+            : phaseFieldScenario === "controlled-rise"
+              ? "A warm dispersed droplet is lighter than the carrier and must move upward under the phase-dependent buoyancy force."
+              : phaseFieldScenario === "controlled-fall"
+                ? "A cool dispersed droplet is heavier than the carrier and must move downward under the phase-dependent buoyancy force."
+                : phaseFieldScenario === "capillary-droplet"
+                  ? "A diffuse droplet drives the D2Q9 momentum field through phase-field curvature force at zero gravity. Maximum speed exposes parasitic-current stability."
+                  : phaseFieldScenario === "thermal-flow-advection"
+                    ? "Temperature transport, D2Q9 collision and streaming run before the conservative Allen–Cahn pass. The phase field is advected by the resulting time-varying thermal-buoyancy flow."
+                    : phaseFieldScenario === "controlled-advection"
+                      ? "A conservative Allen–Cahn field reads a controlled velocity from equilibrium D2Q9 populations. The measured phase centroid is compared with the CPU reference displacement."
+                      : phaseFieldScenario === "wall-no-flux"
+                        ? "A diffuse droplet intersects the left wall while every boundary face enforces zero phase flux. Compact diagnostics check mass conservation and boundedness."
+                        : phaseFieldScenario === "uniform-rest"
+                          ? "The GPU pass is compared with the exact CPU uniform-rest result: phi must remain 0.37 with zero velocity."
+                          : "A distorted diffuse droplet is regularized by a conservative Allen–Cahn pass with periodic boundaries. The phase field remains GPU-resident; only compact diagnostics are read back.";
 }
 
 if (phase1Enabled) {
@@ -401,6 +521,7 @@ const renderInfo = (info: ProbeInfo): void => {
 };
 
 const renderMetrics = (metrics: ProbeMetrics): void => {
+  latestMetrics = metrics;
   if (!phase1Enabled && !phase2Enabled) benchmarkRecorder.record(metrics);
   displayFps.textContent = `${metrics.displayFps.toFixed(1)} FPS`;
   stepsPerSecond.textContent = `${metrics.submittedStepsPerSecond.toFixed(1)} / s`;
@@ -513,6 +634,14 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
       diagnostics.detachedWaxMass === null
         ? "Unavailable"
         : diagnostics.detachedWaxMass.toFixed(2);
+    requiredElement("bottom-contact-angle-metric").textContent =
+      diagnostics.measuredBottomContactAngleDegrees === null
+        ? "Unavailable"
+        : `${diagnostics.measuredBottomContactAngleDegrees.toFixed(1)}°`;
+    requiredElement("bottom-wax-mass").textContent =
+      diagnostics.bottomWaxMass === null
+        ? "Unavailable"
+        : diagnostics.bottomWaxMass.toFixed(3);
   }
   const phaseBoundTolerance =
     phaseFieldScenario === "thermal-flow-advection" ||
@@ -522,10 +651,12 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
       ? 5e-4
       : 1e-4;
   const phaseMassDriftTolerance =
-    phaseFieldScenario === "thermal-flow-advection" ||
-    phaseFieldScenario === "liquid-motion"
-      ? 2e-4
-      : 5e-5;
+    phaseFieldScenario === "sessile-droplet"
+      ? 5e-4
+      : phaseFieldScenario === "thermal-flow-advection" ||
+          phaseFieldScenario === "liquid-motion"
+        ? 2e-4
+        : 5e-5;
   const commonPass =
     diagnostics.nonFiniteCellCount === 0 &&
     diagnostics.minimumPhase !== null &&
@@ -558,6 +689,13 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
       (verticalShift !== null && verticalShift < -1e-4)) &&
     (phaseFieldScenario !== "controlled-fall" ||
       (verticalShift !== null && verticalShift > 1e-4));
+  const sessilePass =
+    phaseFieldScenario !== "sessile-droplet" ||
+    (diagnostics.measuredBottomContactAngleDegrees !== null &&
+      Math.abs(
+        diagnostics.measuredBottomContactAngleDegrees -
+          Number(bottomContactAngle.value),
+      ) <= 25);
   const passed =
     commonPass &&
     uniformPass &&
@@ -565,7 +703,8 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     capillaryPass &&
     coalescencePass &&
     laplacePass &&
-    riseFallPass;
+    riseFallPass &&
+    sessilePass;
   validationResult.textContent = `${passed ? "Pass" : "Fail"} · step ${diagnostics.simulationStep.toLocaleString()}`;
   validationResult.dataset.state = passed ? "healthy" : "error";
 };
@@ -766,6 +905,8 @@ resetState.addEventListener("click", () => {
   if (phase1Enabled || phase2Enabled)
     validationResult.textContent = "State reset · step 0";
   status.textContent = "Simulation state reset. Current parameters preserved.";
+  retimingFailure.hidden = true;
+  retimingFailure.textContent = "";
 });
 
 timeScale.addEventListener("change", () => {
@@ -775,6 +916,7 @@ timeScale.addEventListener("change", () => {
   targetSteps.textContent = `${(value * 60).toFixed(1)} / s`;
   requestedSpeedStatus.textContent = "Measuring";
   requestedSpeedStatus.dataset.state = "";
+  renderRetimingPreview();
 });
 
 const updatePhase3ThermalBoundary = (): void => {
@@ -834,6 +976,17 @@ const updatePhase3ThermalBoundary = (): void => {
     carrierRelaxationTime: carrierRelaxationTimeValue,
     waxRelaxationTime: waxRelaxationTimeValue,
   });
+  const contactAngleDegrees = Number(bottomContactAngle.value);
+  const wettingLabel =
+    contactAngleDegrees < 90
+      ? "Wax-wetting"
+      : contactAngleDegrees > 90
+        ? "Wax-non-wetting"
+        : "Neutral";
+  requiredElement<HTMLOutputElement>("bottom-contact-angle-value").value =
+    `${contactAngleDegrees}° — ${wettingLabel}`;
+  phase2Solver?.setBottomContactAngle(contactAngleDegrees);
+  if (phase3Enabled) renderRetimingPreview();
 };
 
 for (const control of [
@@ -847,11 +1000,34 @@ for (const control of [
   waxThermalDiffusivity,
   buoyancyStrength,
   surfaceTension,
+  bottomContactAngle,
   carrierRelaxationTime,
   waxRelaxationTime,
 ]) {
   control.addEventListener("input", updatePhase3ThermalBoundary);
 }
+
+parameterRetiming.addEventListener("change", () => {
+  const multiplier = selectedRetimingMultiplier();
+  retimingAppliedStatus.textContent =
+    multiplier === appliedRetimingMultiplier
+      ? `Applied: ${multiplier}×${multiplier === 1 ? " baseline" : " experimental"}`
+      : `Pending: ${multiplier}×. Apply resets simulation fields.`;
+  renderRetimingPreview();
+});
+
+applyParameterRetiming.addEventListener("click", () => {
+  if (!phase2Solver) return;
+  const multiplier = selectedRetimingMultiplier();
+  phase2Solver.applyParameterRetimingAndReset(multiplier);
+  appliedRetimingMultiplier = multiplier;
+  retimingAppliedStatus.textContent = `Applied: ${multiplier}×${multiplier === 1 ? " baseline" : " experimental"}`;
+  retimingFailure.hidden = true;
+  retimingFailure.textContent = "";
+  validationResult.textContent = "State reset · step 0";
+  status.textContent = `Applied ${multiplier}× experimental parameter retiming and reset state. Fixed timestep unchanged.`;
+  renderRetimingPreview();
+});
 
 pauseSimulation.addEventListener("click", () => {
   phase3Paused = !phase3Paused;
@@ -878,6 +1054,47 @@ const applyPointerTemperatureTool = (event: PointerEvent): void => {
   pointerToolStatus.textContent = `${tool === "heat" ? "Heated" : "Cooled"} locally at ${Math.round(normalizedX * 100)}%, ${Math.round(normalizedY * 100)}%.`;
 };
 
+const renderPhaseInstability = (
+  diagnostics: PhaseFieldDiagnostics,
+  derivedParameters: RetimedParameters,
+): void => {
+  phase3Paused = true;
+  pauseSimulation.textContent = "Resume";
+  pauseSimulation.setAttribute("aria-pressed", "true");
+  stepSimulation.disabled = false;
+  const phaseMassDrift =
+    diagnostics.phaseMass === null || diagnostics.initialPhaseMass === 0
+      ? null
+      : (diagnostics.phaseMass - diagnostics.initialPhaseMass) /
+        diagnostics.initialPhaseMass;
+  retimingFailure.textContent = JSON.stringify(
+    {
+      reason: "GPU non-finite diagnostics triggered automatic pause",
+      retimingMultiplier: derivedParameters.multiplier,
+      baseParameters: readRetimingBaseParameters(),
+      derivedParameters,
+      simulationStepAtFailure: diagnostics.simulationStep,
+      nonFiniteCount: diagnostics.nonFiniteCellCount,
+      maximumSpeed: diagnostics.maximumSpeed,
+      phaseRange: [diagnostics.minimumPhase, diagnostics.maximumPhase],
+      temperatureRange: [
+        diagnostics.minimumTemperature,
+        diagnostics.maximumTemperature,
+      ],
+      phaseMassDrift,
+      displayFps: latestMetrics?.displayFps ?? null,
+      submittedPhysicalStepsPerSecond:
+        latestMetrics?.submittedStepsPerSecond ?? null,
+      browserOrWebGpuErrors: [],
+    },
+    null,
+    2,
+  );
+  retimingFailure.hidden = false;
+  status.textContent =
+    "Simulation automatically paused after GPU non-finite detection. Parameters remain visible; reset state to try another multiplier.";
+};
+
 canvas.addEventListener("pointerdown", (event) => {
   if (pointerTool.value === "none") return;
   canvas.setPointerCapture(event.pointerId);
@@ -902,6 +1119,7 @@ const start = async (): Promise<void> => {
     onMetrics: renderMetrics,
     onDiagnostics: renderDiagnostics,
     onPhaseDiagnostics: renderPhaseDiagnostics,
+    onPhaseInstability: renderPhaseInstability,
     onDeviceLost: (message: string) =>
       showUnsupported(
         `The GPU device was lost. Reload to restart the simulation. ${message}`,

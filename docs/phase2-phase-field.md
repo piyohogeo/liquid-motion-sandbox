@@ -25,7 +25,8 @@ face fluxes are shared.
 - Cell-centered `phi` and velocity on a uniform rectangular grid.
 - Periodic boundaries in both directions for the isolated Phase 2 reference
   cases. The wall reference case uses zero flux at each domain face and clamped
-  ghost gradients; contact-angle wetting remains a later, separate treatment.
+  ghost gradients. Phase 2 remains neutral; Phase 3 now owns the separate
+  bottom-only contact-angle treatment.
 - Forward Euler time integration into a separate ping-pong field.
 - First-order upwind advection at faces using the averaged face velocity.
 - Centered cell gradients for the interface normal, with a small magnitude
@@ -91,7 +92,7 @@ translation.
 
 The wall case resolves neighbor samples by clamping at the domain edge and sets
 the complete normal face flux to zero. This is neutral no-flux behavior. A
-contact-angle or preferential-wetting boundary requires a later explicit model
+contact-angle or preferential-wetting boundary requires a separate explicit model
 and must not be inferred from this condition.
 
 Development GPU checks at 256 x 512 produced:

@@ -218,6 +218,47 @@ dd {
   line-height: 1.5;
 }
 
+.retiming-table {
+  width: 100%;
+  margin-top: 1rem;
+  border-collapse: collapse;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.retiming-table th,
+.retiming-table td {
+  padding: 0.45rem 0.25rem;
+  border-bottom: 1px solid rgb(255 255 255 / 9%);
+  text-align: right;
+}
+
+.retiming-table th:first-child,
+.retiming-table td:first-child {
+  color: rgb(246 244 255 / 60%);
+  text-align: left;
+}
+
+.retiming-warnings {
+  margin: 0.8rem 0 0;
+  padding-left: 1.2rem;
+  color: #ffb0b8;
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.retiming-failure {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 0.75rem;
+  border: 1px solid rgb(255 143 156 / 35%);
+  border-radius: 0.5rem;
+  color: #ffb0b8;
+  background: rgb(45 9 18 / 45%);
+  font-size: 0.65rem;
+  white-space: pre-wrap;
+}
+
 .view-control select,
 .control-group select {
   width: 100%;

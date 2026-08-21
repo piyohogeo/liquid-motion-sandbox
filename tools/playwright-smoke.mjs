@@ -52,6 +52,8 @@ const cycleCoolingResponseTime =
 const cycleWaxRelaxationTime =
   process.env.LIQUID_MOTION_CYCLE_WAX_RELAXATION_TIME;
 const requestedTimeScale = process.env.LIQUID_MOTION_TIME_SCALE;
+const requestedBottomContactAngle =
+  process.env.LIQUID_MOTION_BOTTOM_CONTACT_ANGLE;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
 const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
@@ -115,6 +117,7 @@ if (
     "laplace-droplet",
     "controlled-rise",
     "controlled-fall",
+    "sessile-droplet",
     "liquid-motion",
   ].includes(switchScenario)
 ) {
@@ -165,6 +168,10 @@ const normalizeSample = (elapsedMilliseconds, raw) => {
     neckWidthFraction: phase3Enabled ? numericPercent(raw.neckWidth) : null,
     separationRowY: phase3Enabled ? numericPercent(raw.separation) : null,
     detachedWaxMass: phase3Enabled ? numericPrefix(raw.detachedMass) : null,
+    measuredBottomContactAngleDegrees: phase3Enabled
+      ? numericPrefix(raw.bottomContactAngle)
+      : null,
+    bottomWaxMass: phase3Enabled ? numericPrefix(raw.bottomWaxMass) : null,
   };
 };
 
@@ -235,6 +242,8 @@ try {
         neckWidth: text("#neck-width"),
         separation: text("#separation"),
         detachedMass: text("#detached-mass"),
+        bottomContactAngle: text("#bottom-contact-angle-metric"),
+        bottomWaxMass: text("#bottom-wax-mass"),
       };
     });
   let resetState = null;
@@ -364,6 +373,7 @@ try {
     await page.locator("#wax-thermal-diffusivity").fill("0.12");
     await page.locator("#buoyancy-strength").fill("0.0003");
     await page.locator("#surface-tension").fill("0.001");
+    await page.locator("#bottom-contact-angle").fill("45");
     await page.locator("#carrier-relaxation-time").fill("0.9");
     await page.locator("#wax-relaxation-time").fill("1.5");
     phase3ControlsTested = await page.evaluate(() => ({
@@ -396,6 +406,14 @@ try {
         ?.textContent,
       surfaceTensionMaximum: document
         .querySelector("#surface-tension")
+        ?.getAttribute("max"),
+      bottomContactAngle: document.querySelector("#bottom-contact-angle-value")
+        ?.textContent,
+      bottomContactAngleMinimum: document
+        .querySelector("#bottom-contact-angle")
+        ?.getAttribute("min"),
+      bottomContactAngleMaximum: document
+        .querySelector("#bottom-contact-angle")
         ?.getAttribute("max"),
       carrierRelaxationTime: document.querySelector(
         "#carrier-relaxation-time-value",
@@ -433,6 +451,8 @@ try {
       heaterTemperature: document.querySelector("#heater-temperature")?.value,
       buoyancyStrength: document.querySelector("#buoyancy-strength")?.value,
       surfaceTension: document.querySelector("#surface-tension")?.value,
+      bottomContactAngle: document.querySelector("#bottom-contact-angle")
+        ?.value,
       carrierRelaxationTime: document.querySelector("#carrier-relaxation-time")
         ?.value,
       waxRelaxationTime: document.querySelector("#wax-relaxation-time")?.value,
@@ -454,6 +474,8 @@ try {
       heaterTemperature: document.querySelector("#heater-temperature")?.value,
       buoyancyStrength: document.querySelector("#buoyancy-strength")?.value,
       surfaceTension: document.querySelector("#surface-tension")?.value,
+      bottomContactAngle: document.querySelector("#bottom-contact-angle")
+        ?.value,
       carrierRelaxationTime: document.querySelector("#carrier-relaxation-time")
         ?.value,
       waxRelaxationTime: document.querySelector("#wax-relaxation-time")?.value,
@@ -539,6 +561,11 @@ try {
       initialMassUnchanged: initialMassAfter === initialMassBefore,
     };
   }
+  if (phase3Enabled && requestedBottomContactAngle !== undefined) {
+    await page
+      .locator("#bottom-contact-angle")
+      .fill(String(Number(requestedBottomContactAngle)));
+  }
   const captureSample = () =>
     page.evaluate(() => {
       const text = (selector) =>
@@ -561,6 +588,8 @@ try {
         neckWidth: text("#neck-width"),
         separation: text("#separation"),
         detachedMass: text("#detached-mass"),
+        bottomContactAngle: text("#bottom-contact-angle-metric"),
+        bottomWaxMass: text("#bottom-wax-mass"),
         validation: text("#validation-result"),
       };
     });
@@ -665,6 +694,8 @@ try {
         neckWidth: text("#neck-width"),
         separation: text("#separation"),
         detachedMass: text("#detached-mass"),
+        bottomContactAngle: text("#bottom-contact-angle-metric"),
+        bottomWaxMass: text("#bottom-wax-mass"),
       },
       adapter: Object.fromEntries(
         adapterRows.map(({ label, value }) => [label, value]),
@@ -782,6 +813,9 @@ try {
       (phase3ControlsTested?.surfaceTension !== "1.00e-3" ||
         phase3ControlsTested?.sideTemperatureMaximum !== "0.6" ||
         phase3ControlsTested?.surfaceTensionMaximum !== "0.02" ||
+        phase3ControlsTested?.bottomContactAngle !== "45° — Wax-wetting" ||
+        phase3ControlsTested?.bottomContactAngleMinimum !== "15" ||
+        phase3ControlsTested?.bottomContactAngleMaximum !== "165" ||
         phase3ControlsTested?.buoyancyMaximum !== "0.005" ||
         phase3ControlsTested?.carrierRelaxationMinimum !== "0.51" ||
         phase3ControlsTested?.waxRelaxationMinimum !== "0.51" ||
