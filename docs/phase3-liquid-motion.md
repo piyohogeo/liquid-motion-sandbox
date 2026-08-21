@@ -445,14 +445,33 @@ temperature `0.4447`. It completed 54,022 steps with worst mass drift
 again failed, this time from two display-only samples at 53.9 and 43.9 FPS.
 Both samples retained 59.9 submitted steps/s and 0.13 ms reported GPU step
 time. Because the all-samples display threshold failed in two independent
-runs, Candidate Q is not promoted and the planned response-time `130` run is
-deferred rather than bypassing the acceptance gate.
+runs, Candidate Q is not promoted. The response-time `130` run proceeds only
+as an upper-bound physics exploration; it does not bypass or change the failed
+formal performance result.
 
 The phase-cycle analyzer now reports minimum, first percentile, fifth
 percentile, and below-threshold sample count separately for display FPS and
 submitted simulation steps. The existing all-samples acceptance expression is
 unchanged; the additional statistics distinguish presentation scheduling
 outliers from simulation-throughput loss without changing a result to pass.
+
+Candidate T raised cooling response time to `130`. In 15 minutes it heated
+through after 83.8 seconds, peaked at `0.6609`, cooled through after 365.5
+seconds, and reached its highest centroid at `-8.797` cells after 757.7
+seconds. It recovered 1.159 cells downward with a longest run of 49 samples
+and ended at temperature `0.4561`. The run completed 54,029 steps with maximum
+speed `2.342e-2`, worst mass drift `1.706e-6`, zero non-finite cells, and no
+browser errors.
+
+Candidate T satisfies the thermal and motion parts of the first reversal and
+raises final temperature by `0.0114` over Candidate Q, but only 142 seconds
+remain after its highest point in the 15-minute window. Formal performance is
+false because three display samples fell below 55 FPS, with a minimum of 44.5;
+display p1 and p5 remained 59.9 FPS. Submitted simulation steps had minimum,
+p1, and p5 of 59.9/s with zero below-threshold samples. The minimum temperature
+still occurs at the final sample and no second heating crossover is present.
+Response time `130` is therefore not promoted, although it has not yet crossed
+the physics-only upper bound for a first reversal.
 
 Candidate R selected cooling response time `40` inside that bracket. Its
 five-minute screen heated through after 85.6 seconds, peaked at `0.6444`, and
