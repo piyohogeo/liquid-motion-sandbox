@@ -330,6 +330,41 @@ candidate should separate carrier and wax-like thermal diffusivity, a physical
 material distinction already anticipated by the design, rather than adding a
 scripted thermal cycle.
 
+## Phase-dependent thermal diffusion
+
+Carrier and wax-like thermal diffusivity are now independent bounded numerical
+controls over `[0.005, 0.2]`. Both default to `0.08`, preserving the previous
+default trajectory. The controls represent effective lattice diffusivities;
+they do not claim separately calibrated thermal conductivity or volumetric heat
+capacity for a three-dimensional lamp.
+
+The temperature pass interpolates cell diffusivity from the continuous phase
+field, then uses the arithmetic mean of the two adjacent cell values at every
+face. The diffusion term is evaluated as the divergence of those face fluxes.
+This makes flux across a shared face equal and opposite and preserves mean
+temperature on a periodic domain. The explicit stability check is governed by
+the larger material diffusivity. CPU reference tests verify equivalence to the
+constant-diffusivity stencil for uniform material, mean conservation across a
+discontinuous phase field, phase bounds, and the maximum-diffusivity stability
+limit.
+
+Headless Playwright verified the new GPU bind-group path and live controls with
+carrier diffusivity `0.04` and wax diffusivity `0.12`: 59.9 submitted steps/s,
+0.13 ms reported GPU time per step, zero non-finite cells, and no console,
+page, request, or WebGPU errors. The change adds no pass or per-cell GPU field.
+
+Candidate L retained Candidate K's side-far geometry, side temperature `0.15`,
+45% heater width, `3e-4` buoyancy, carrier diffusivity `0.08`, and wax
+relaxation time `1.1`, while raising only wax diffusivity to `0.20`. It heated
+through the density crossover after 58.5 seconds and peaked at `0.6431`, but
+did not cool back through within five minutes; final temperature was `0.6135`.
+The run completed 18,020 steps at 60.0 submitted steps/s with 0.13 ms reported
+GPU step time, zero non-finite cells, worst phase-mass drift `9.958e-7`, and no
+browser errors. Faster wax diffusion strengthened heater-to-wax heat transfer
+as well as cooling and therefore did not shorten heater return. Candidate L is
+rejected for the sustained default, while the independent control and
+conservative formulation are retained.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
