@@ -207,6 +207,18 @@ but still does not satisfy the sustained-cycle exit. The cycle analyzer now
 reports both crossover directions and requires a second heating crossover plus
 a measured second rise before setting `sustainedCycleAccepted`.
 
+A subsequent 30-minute Candidate D run reached 108,017 physical steps. The
+temperature bottomed at `0.4260` after about 19.1 minutes and then increased to
+only `0.4624` by the end, so no second heating crossover occurred. The centroid
+descended from `-11.399` to `+18.878` cells, demonstrating return toward and
+past its initial heater-side position, but reheating remained much too slow for
+the intended playable cycle. Worst phase-mass drift also grew to `6.714e-4`,
+outside the `2e-4` sustained-run bound. Fields remained finite and bounded,
+with one transient 43.9 FPS / 49.9 steps/s scheduling sample among otherwise
+59.9/s observations and no browser errors. Candidate D is therefore rejected
+as the final Phase 3 default; the next candidate must shorten the thermal
+timescale and improve long-run mass retention.
+
 ## Normal-tier runtime path
 
 The phase-field solver now accepts a runtime grid size instead of allocating
