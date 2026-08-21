@@ -419,9 +419,23 @@ cooling response time `100`. It heated through after 83.8 seconds, peaked at
 `0.6562`, and remained at `0.6392` after five minutes without cooling through
 the crossover. It completed 18,021 steps at 59.9 steps/s with 0.13 ms reported
 GPU step time, maximum speed `2.224e-2`, worst mass drift `9.958e-7`, zero
-non-finite cells, and no browser errors. Response time `100` is too weakly
-cooled; the next bracket is between Candidate P's equivalent `19.5` and `100`
-before another long acceptance run.
+non-finite cells, and no browser errors.
+
+The 15-minute Candidate Q extension heated through after 83.6 seconds, peaked
+at `0.6561`, cooled through after 352.6 seconds, and reached its highest
+centroid at `-7.848` cells after 705.6 seconds. It then recovered 2.139 cells
+downward over a longest run of 100 samples. The run completed 54,026 steps
+with final temperature `0.4447`, maximum speed `2.324e-2`, worst mass drift
+`1.604e-6`, zero non-finite cells, and no browser errors. Submitted simulation
+rate remained at least 59.9 steps/s and reported GPU step time was 0.13 ms.
+
+Candidate Q satisfies the thermal and motion parts of the first reversal and
+raises final temperature by `0.0101` over Candidate S. Its formal analyzer
+result remains false because one display-only sample at 405 seconds fell to
+52.2 FPS, below the all-samples 55 FPS threshold; submitted steps remained
+59.9/s in that sample and every other display sample met the threshold. The
+acceptance rule is not relaxed for this result. The minimum temperature still
+occurs at the final sample and no second heating crossover is present.
 
 Candidate R selected cooling response time `40` inside that bracket. Its
 five-minute screen heated through after 85.6 seconds, peaked at `0.6444`, and
