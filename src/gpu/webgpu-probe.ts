@@ -240,6 +240,16 @@ export class WebGpuProbe {
     cancelAnimationFrame(this.animationFrame);
   }
 
+  resetState(): void {
+    this.sourceIndex = 0;
+    this.framesSinceMetrics = 0;
+    this.stepsSinceMetrics = 0;
+    this.gpuStepMilliseconds = null;
+    void this.initialize();
+    this.metricsStartedAt = performance.now();
+    this.stepClock.reset(this.metricsStartedAt);
+  }
+
   private destroy(): void {
     this.stop();
     for (const field of this.fieldBuffers) {

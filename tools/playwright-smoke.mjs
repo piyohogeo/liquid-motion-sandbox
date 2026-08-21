@@ -280,6 +280,7 @@ try {
   }
   let phase3ControlsTested = null;
   let phase3PauseStepTested = null;
+  let stateOnlyResetTested = null;
   let phase3PointerToolsTested = null;
   let phase3CycleCandidate = null;
   let timeScaleChangeTested = null;
@@ -419,6 +420,49 @@ try {
     const pausedBefore = await readValidationStep();
     await page.waitForTimeout(750);
     const pausedAfter = await readValidationStep();
+    const parametersBeforeStateReset = await page.evaluate(() => ({
+      timeScale: document.querySelector("#time-scale")?.value,
+      heaterPosition: document.querySelector("#heater-position")?.value,
+      heaterWidth: document.querySelector("#heater-width")?.value,
+      heaterTemperature: document.querySelector("#heater-temperature")?.value,
+      buoyancyStrength: document.querySelector("#buoyancy-strength")?.value,
+      surfaceTension: document.querySelector("#surface-tension")?.value,
+      carrierRelaxationTime: document.querySelector("#carrier-relaxation-time")
+        ?.value,
+      waxRelaxationTime: document.querySelector("#wax-relaxation-time")?.value,
+      initialPhaseMass: document.querySelector("#initial-phase-mass")
+        ?.textContent,
+    }));
+    await page.locator("#reset-state").click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#validation-result")?.textContent ===
+        "State reset · step 0",
+      undefined,
+      { timeout: 5_000 },
+    );
+    const parametersAfterStateReset = await page.evaluate(() => ({
+      timeScale: document.querySelector("#time-scale")?.value,
+      heaterPosition: document.querySelector("#heater-position")?.value,
+      heaterWidth: document.querySelector("#heater-width")?.value,
+      heaterTemperature: document.querySelector("#heater-temperature")?.value,
+      buoyancyStrength: document.querySelector("#buoyancy-strength")?.value,
+      surfaceTension: document.querySelector("#surface-tension")?.value,
+      carrierRelaxationTime: document.querySelector("#carrier-relaxation-time")
+        ?.value,
+      waxRelaxationTime: document.querySelector("#wax-relaxation-time")?.value,
+      initialPhaseMass: document.querySelector("#initial-phase-mass")
+        ?.textContent,
+    }));
+    stateOnlyResetTested = {
+      resetToStepZero: (await readValidationStep()) === 0,
+      parametersPreserved:
+        JSON.stringify(parametersAfterStateReset) ===
+        JSON.stringify(parametersBeforeStateReset),
+      before: parametersBeforeStateReset,
+      after: parametersAfterStateReset,
+    };
+    const singleStepBase = await readValidationStep();
     await page.locator("#step-simulation").click();
     await page.waitForFunction(
       (previousStep) => {
@@ -428,7 +472,7 @@ try {
         const match = validation?.match(/step\s+(\d+)/);
         return match ? Number(match[1]) === Number(previousStep) + 1 : false;
       },
-      pausedAfter,
+      singleStepBase,
       { timeout: 5_000 },
     );
     const stepped = await readValidationStep();
@@ -437,7 +481,8 @@ try {
       pausedAfter,
       stepped,
       held: pausedBefore === pausedAfter,
-      advancedExactlyOnce: pausedAfter !== null && stepped === pausedAfter + 1,
+      advancedExactlyOnce:
+        singleStepBase !== null && stepped === singleStepBase + 1,
       timeScale: Number(await page.locator("#time-scale").inputValue()),
     };
     await page.locator("#pause-simulation").click();
@@ -684,6 +729,7 @@ try {
     switchTested: switchScenario,
     phase3ControlsTested,
     phase3PauseStepTested,
+    stateOnlyResetTested,
     phase3PointerToolsTested,
     phase3CycleCandidate,
     timeScaleChangeTested,
@@ -717,6 +763,10 @@ try {
       (!phase3PauseStepTested?.held ||
         !phase3PauseStepTested?.advancedExactlyOnce ||
         phase3PauseStepTested?.timeScale !== 8)) ||
+    (phase3Enabled &&
+      testPhase3Controls &&
+      (!stateOnlyResetTested?.resetToStepZero ||
+        !stateOnlyResetTested?.parametersPreserved)) ||
     (phase3Enabled &&
       testPhase3Controls &&
       (!phase3PointerToolsTested?.heatApplied ||

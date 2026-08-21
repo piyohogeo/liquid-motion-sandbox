@@ -70,6 +70,7 @@ const viewControl = requiredElement<HTMLElement>("view-control");
 const viewMode = requiredElement<HTMLSelectElement>("view-mode");
 const scenarioControl = requiredElement<HTMLElement>("scenario-control");
 const scenarioSelect = requiredElement<HTMLSelectElement>("scenario-select");
+const resetState = requiredElement<HTMLButtonElement>("reset-state");
 const resetSimulation = requiredElement<HTMLButtonElement>("reset-simulation");
 const phase3Controls = requiredElement<HTMLElement>("phase3-controls");
 const timeScale = requiredElement<HTMLSelectElement>("time-scale");
@@ -187,6 +188,7 @@ requiredElement("stage").style.setProperty(
   `${runtime.width} / ${runtime.height}`,
 );
 let probeInfo: ProbeInfo | null = null;
+let phase0Probe: WebGpuProbe | null = null;
 let phase1Solver: SinglePhaseThermalSolver | null = null;
 let phase2Solver: PhaseFieldSolver | null = null;
 let phase3Paused = false;
@@ -757,6 +759,14 @@ scenarioSelect.addEventListener("change", () => {
   location.search = parameters.toString();
 });
 resetSimulation.addEventListener("click", () => location.reload());
+resetState.addEventListener("click", () => {
+  phase0Probe?.resetState();
+  phase1Solver?.resetState();
+  phase2Solver?.resetState();
+  if (phase1Enabled || phase2Enabled)
+    validationResult.textContent = "State reset · step 0";
+  status.textContent = "Simulation state reset. Current parameters preserved.";
+});
 
 timeScale.addEventListener("change", () => {
   const value = Number(timeScale.value);
@@ -925,8 +935,8 @@ const start = async (): Promise<void> => {
       );
       phase1Solver.start();
     } else {
-      const probe = await WebGpuProbe.create(canvas, callbacks);
-      probe.start();
+      phase0Probe = await WebGpuProbe.create(canvas, callbacks);
+      phase0Probe.start();
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -695,7 +695,15 @@ temperature, momentum, or simulation-step count. Pause returns zero automatic
 steps at every scale and keeps rendering/diagnostics active. Single-step while
 paused is exactly one fixed step. Resume resets accumulated stopped time, and a
 pending single step is a boolean request rather than a scale-dependent count.
-Reset reloads the default `1x` setting.
+A full parameter-and-state reset reloads the default `1x` setting.
+
+The Simulation controls distinguish two reset operations. `Reset state only`
+rewrites phase, temperature, momentum distributions, and phase compensation to
+the selected case's initial fields, resets the simulation step and compact
+diagnostic baselines, and clears wall-clock backlog. It preserves every live
+thermal/material parameter, Time scale, and Pause state. `Reset parameters &
+state` reloads the page and therefore restores parameters from the current URL
+or their defaults.
 
 Diagnostics separately display presentation FPS, submitted physical steps/s,
 selected time scale, target physical steps/s (`60 * scale`), GPU time per fixed

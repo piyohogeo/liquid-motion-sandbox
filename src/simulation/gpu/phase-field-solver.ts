@@ -476,6 +476,23 @@ export class PhaseFieldSolver {
     cancelAnimationFrame(this.animationFrame);
   }
 
+  resetState(): void {
+    this.phaseSourceIndex = 0;
+    this.temperatureSourceIndex = 0;
+    this.simulationStep = 0;
+    this.framesSinceMetrics = 0;
+    this.stepsSinceMetrics = 0;
+    this.gpuStepMilliseconds = null;
+    this.initialPhaseMass = 0;
+    this.initialPhaseCenterX = 0;
+    this.initialPhaseCenterY = 0;
+    this.pendingSingleStep = false;
+    this.initialize();
+    this.metricsStartedAt = performance.now();
+    this.clock.reset(this.metricsStartedAt);
+    this.requestedRateMonitor.reset();
+  }
+
   setThermalBoundary(update: Partial<LiquidMotionThermalBoundary>): void {
     const next = { ...this.thermalBoundary, ...update };
     validateLiquidMotionThermalBoundary(next);

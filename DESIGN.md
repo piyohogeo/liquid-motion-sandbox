@@ -258,7 +258,9 @@ Initial tools:
 - Heat/cool locally
 - Push/stir with a pointer gesture
 - Pause and single-step
-- Reset current recipe and seed
+- Reset simulation fields to the current recipe's initial state while preserving
+  all current parameters, time scale, and pause state
+- Reset parameters and state by reloading the current recipe/URL defaults
 - Reroll seed while preserving parameters
 - Tilt or temporarily reverse gravity
 

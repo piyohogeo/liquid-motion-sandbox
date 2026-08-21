@@ -332,6 +332,17 @@ export class SinglePhaseThermalSolver {
     cancelAnimationFrame(this.animationFrame);
   }
 
+  resetState(): void {
+    this.temperatureSourceIndex = 0;
+    this.simulationStep = 0;
+    this.framesSinceMetrics = 0;
+    this.stepsSinceMetrics = 0;
+    this.gpuStepMilliseconds = null;
+    this.initialize();
+    this.metricsStartedAt = performance.now();
+    this.stepClock.reset(this.metricsStartedAt);
+  }
+
   private initialize(): void {
     const cellCount = SINGLE_PHASE_WIDTH * SINGLE_PHASE_HEIGHT;
     const temperature = new Float32Array(cellCount);
