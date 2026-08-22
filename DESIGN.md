@@ -564,16 +564,20 @@ recipes migrate to observation enabled plus Auto substeps; the removed local
 velocity limiter is never restored. Versions 1 through 3 migrate to the Legacy
 wetting compatibility model.
 
-### 9.4 Candidate quality tiers
+### 9.4 Supported quality tier
 
-| Tier   |        Grid | Intended hardware           |
-| ------ | ----------: | --------------------------- |
-| Low    |   256 × 512 | Integrated/mobile candidate |
-| Normal |  512 × 1024 | Default desktop             |
-| High   |  768 × 1536 | Mid/high-end discrete GPU   |
-| Ultra  | 1024 × 2048 | RTX-class GPU               |
+Only the Low grid is currently supported. Normal and higher tiers are deferred
+as future work and are not selectable.
 
-These are hypotheses until measured. The primary target is 512 × 1024, 60 FPS presentation, and at least 30 physical steps/s on RTX 3080 Ti/3090-class hardware.
+| Tier   |        Grid | Status              |
+| ------ | ----------: | ------------------- |
+| Low    |   256 × 512 | Supported (primary) |
+| Normal |  512 × 1024 | Deferred            |
+| High   |  768 × 1536 | Deferred            |
+| Ultra  | 1024 × 2048 | Deferred            |
+
+The supported target is the 256 × 512 Low grid, 60 FPS presentation, and at
+least 60 physical steps/s on the development adapter.
 
 ## 10. Recipe sharing
 
@@ -710,15 +714,17 @@ Every performance report records:
 - active overlays and capture state; and
 - recording codec, requested FPS, and observed FPS when recording.
 
-Initial Normal-tier target:
+Initial Low-tier target:
 
-- 512 × 1024 grid;
+- 256 × 512 grid;
 - stable operation for at least 30 minutes;
 - 60 FPS presentation in a visible, unthrottled window;
-- at least 30 physical steps/s on RTX 3080 Ti/3090;
+- at least 60 physical steps/s on the development adapter;
 - bounded phase-mass drift;
 - no NaN or exploding velocities inside documented defaults; and
 - real-time 60 FPS recording, or an explicitly reported 30 FPS fallback if browser encoding is the limiting factor.
+
+Normal (512 × 1024) and higher tiers are deferred as future work.
 
 ## 15. Development phases
 

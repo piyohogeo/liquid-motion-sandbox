@@ -1037,15 +1037,15 @@ still occurs at the final sample and it does not reheat through the crossover.
 It is the current temperature-retaining first-reversal upper candidate, not a
 sustained-cycle acceptance result.
 
-## Normal-tier runtime path
+## Supported grid tier
 
-The phase-field solver now accepts a runtime grid size instead of allocating
-and dispatching against Low-tier constants. `?solver=phase3&quality=normal`
-selects the 512 x 1024 Normal tier; omitting `quality=normal` retains the
-256 x 512 Low tier used for cycle tuning. Initial geometry is scaled with the
-grid so both tiers represent the same normalized geometry. The current
-horizontal-layer initialization additionally scales Allen–Cahn interface width
-as a domain-height fraction, as documented above.
+The phase-field solver accepts a runtime grid size instead of allocating and
+dispatching against hard-coded constants, but only the `256 x 512` Low tier is
+currently supported and selectable. The former `?quality=normal` path selecting
+`512 x 1024` is removed; Normal and higher tiers are deferred as future work.
+Initial geometry is scaled with the grid so the same normalized geometry is
+represented, and the horizontal-layer initialization scales Allen–Cahn
+interface width as a domain-height fraction, as documented above.
 
 ## Fixed-step time scale
 

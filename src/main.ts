@@ -2,8 +2,6 @@ import "./styles.css";
 import { BenchmarkRecorder } from "./diagnostics/benchmark-report";
 import {
   PHASE_FIELD_HEIGHT,
-  PHASE_FIELD_NORMAL_HEIGHT,
-  PHASE_FIELD_NORMAL_WIDTH,
   PHASE_FIELD_PASSES_PER_STEP,
   PHASE_FIELD_WIDTH,
   PHASE_FIELD_WORKGROUP_SIZE,
@@ -210,7 +208,6 @@ const pointerToolStatus = requiredElement<HTMLElement>("pointer-tool-status");
 const benchmarkRecorder = new BenchmarkRecorder();
 const searchParameters = new URLSearchParams(location.search);
 const requestedSolver = searchParameters.get("solver");
-const requestedQuality = searchParameters.get("quality");
 const requestedLayout = searchParameters.get("layout");
 const phase1Enabled = requestedSolver === "phase1";
 const phase3Enabled = requestedSolver === "phase3";
@@ -228,10 +225,10 @@ const initialHeaterCenterX =
       : sideLayoutEnabled
         ? 0.375
         : 0.5;
-const phaseFieldGrid =
-  requestedQuality === "normal"
-    ? { width: PHASE_FIELD_NORMAL_WIDTH, height: PHASE_FIELD_NORMAL_HEIGHT }
-    : { width: PHASE_FIELD_WIDTH, height: PHASE_FIELD_HEIGHT };
+const phaseFieldGrid = {
+  width: PHASE_FIELD_WIDTH,
+  height: PHASE_FIELD_HEIGHT,
+};
 const requestedCase = searchParameters.get("case");
 const liquidMotionInitialization = phase3Enabled
   ? horizontalWaxLayerParametersFromSearch(searchParameters)
