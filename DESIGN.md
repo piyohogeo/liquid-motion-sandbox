@@ -564,6 +564,116 @@ recipes migrate to observation enabled plus Auto substeps; the removed local
 velocity limiter is never restored. Versions 1 through 3 migrate to the Legacy
 wetting compatibility model.
 
+### Future mixed-precision storage probe
+
+The canonical solver currently stores and computes D2Q9 distributions, phase,
+temperature, phase compensation, mass-projection reductions, and diagnostics in
+f32. A future performance probe may consider a mixed-precision path that stores
+only the D2Q9 distribution buffers in f16.
+
+Candidate path:
+
+- D2Q9 distribution storage: f16
+- distribution load conversion: f16 → f32
+- density, momentum, and velocity reconstruction: f32
+- equilibrium distribution computation: f32
+- collision arithmetic: f32
+- distribution store conversion: f32 → f16
+- phase field: stays f32
+- temperature: stays f32
+- phase compensation: stays f32
+- curvature, normal, and surface tension: stay f32
+- mass projection and hierarchical reductions: stay f32
+- diagnostics and uniforms: stay f32
+
+Rationale: at Normal 512 × 1024 the two D2Q9 distribution buffers account for
+`2 buffers × 512 × 1024 × 9 values × 4 bytes ≈ 36 MiB` of the roughly 46 MiB of
+primary GPU-resident fields. Storing distributions as f16 would reduce the
+distribution portion to about 18 MiB and the primary fields to roughly 28 MiB.
+This is a memory-capacity and bandwidth reduction candidate, not a guarantee of
+speed. Expected speedups must not be stated before the solver is measured as
+bandwidth-bound, and f16 arithmetic or Tensor Core theoretical peaks must not be
+presented as effective performance for this stencil solver.
+
+Precision concerns:
+
+- f16 has a quantization step of about 1e-3 near 1.
+- LBM velocity is reconstructed from differences of several distributions, so
+  quantization error may surface as velocity noise or parasitic currents.
+- Collision subtracts nearly equal values, so long-run density and momentum
+  drift may appear.
+- Apparent viscosity, detachment times, floor contact, reconnection, and blob
+  shapes may differ from the f32 path.
+- Errors invisible in short tests may accumulate over millions of steps.
+- phase, temperature, and mass projection remain f32 in the first candidate
+  because f16 would bury small diffusion updates and ~1e-5 mass corrections.
+
+WebGPU requirements:
+
+- WGSL f16 is the optional `shader-f16` feature.
+- The adapter/device must be feature-detected for `shader-f16`.
+- Unsupported environments keep the canonical f32 path.
+- f16 availability alone must not auto-enable the path.
+- If f16 materially changes trajectories or results, it must be exposed as an
+  Experimental / Numerical setting and recorded in the diagnostic report as a
+  precision mode.
+- f32 remains the canonical basis for Physical mode and validation.
+
+BF16:
+
+- Current standard WGSL has no bf16 scalar type or WebGPU feature, so bf16 is
+  not an implementation candidate.
+- Re-evaluate only if WGSL/WebGPU later standardizes and ships it.
+- BF16 has lower mantissa precision than f16, so even if it becomes available,
+  its LBM distribution difference accuracy must be independently validated.
+
+Mandatory probes before adoption:
+
+Compare canonical f32 against D2Q9-storage-only f16 from the same initial
+state, seed, recipe, and fixed dt.
+
+Measure:
+
+- GPU ms per fixed step
+- physical simulation steps/s
+- display FPS
+- GPU field memory
+- effective bandwidth or estimated bytes/step
+- phase mass drift
+- density range
+- phase range
+- temperature range
+- maximum speed
+- non-finite count
+- WebGPU validation errors
+- bottom-film mass transfer
+- simulation step of detachment, rise, and reconnection
+- floating blob mass and shape change
+
+Test durations:
+
+- short same-step comparison
+- 1 million steps
+- if possible, 5 million or more steps of durability comparison
+- Normal 512 × 1024
+- Time scale x1 playability measurement
+- Time scale x64 throughput measurement
+
+Adoption conditions:
+
+- measured, meaningful GPU step time or steps/s improvement
+- no increase in non-finite values or WebGPU errors
+- phase mass, density, temperature, and maximum speed remain within accepted
+  ranges
+- no critical regression in detachment, floor contact, bottom film, or
+  reconnection
+- f32 fallback is preserved
+- the precision mode remains in the diagnostic report
+
+If numerical tolerances are not yet defined, adoption must not be decided with
+f16-favorable thresholds invented for the occasion. Record the measurements and
+keep the adoption decision as an open technical decision.
+
 ### 9.4 Supported quality tier
 
 Only the Low grid is currently supported. Normal and higher tiers are deferred
@@ -819,6 +929,8 @@ Exit: another user can replay a shared recipe, and the author can capture and do
 ## 16. Open technical decisions
 
 - Storage buffers versus storage textures for D2Q9 distributions.
+- Canonical f32 versus optional D2Q9-storage-only f16 mixed precision,
+  including portability, long-run LBM accuracy, and measured bandwidth benefit.
 - Thermal LBM versus finite-difference/finite-volume temperature transport.
 - BGK, TRT, or MRT collision model for the first stable release.
 - Exact conservative Allen–Cahn discretization and force coupling.
@@ -832,6 +944,7 @@ Resolve these through the smallest relevant probe and measured evidence. Record 
 ## 17. References
 
 - WebGPU specification: <https://www.w3.org/TR/webgpu/>
+- WGSL specification: <https://www.w3.org/TR/WGSL/>
 - Chrome WebGPU overview: <https://developer.chrome.com/docs/web-platform/webgpu/overview>
 - LBM_Saclay multiphase documentation: <https://cea-lbm-saclay.github.io/LBM_Saclay_Documentation/>
 - FluidX3D: <https://github.com/ProjectPhysX/FluidX3D>
