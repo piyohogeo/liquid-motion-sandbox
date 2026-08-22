@@ -39,7 +39,7 @@ export type Phase3Recipe = Phase3RecipeV8;
 
 export const DEFAULT_PHASE3_RECIPE: Phase3Recipe = {
   version: 8,
-  bottomWettingModel: "legacy",
+  bottomWettingModel: "legacy-projection-bottom-film",
   thermalCflDiagnosticsEnabled:
     DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.diagnosticsEnabled,
   thermalCflTarget: DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.cflTarget,

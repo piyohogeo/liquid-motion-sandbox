@@ -25,7 +25,9 @@ const ramp = new Float64Array([
 describe("bottom Wax wetting boundary", () => {
   it("uses the provisional 15 degree Phase 3 default", () => {
     expect(DEFAULT_BOTTOM_WETTING_BOUNDARY.contactAngleDegrees).toBe(15);
-    expect(DEFAULT_BOTTOM_WETTING_BOUNDARY.model).toBe("legacy");
+    expect(DEFAULT_BOTTOM_WETTING_BOUNDARY.model).toBe(
+      "legacy-projection-bottom-film",
+    );
   });
 
   it("defines neutral and wall-free-energy modes as impermeable", () => {

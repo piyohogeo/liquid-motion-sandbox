@@ -3,9 +3,10 @@ export type WaxMassProjectionInterval = "off" | 8 | 16;
 export const WAX_MASS_PROJECTION_INTERVAL_OPTIONS: readonly WaxMassProjectionInterval[] =
   ["off", 8, 16];
 
-// Wall free-energy defaults to an 8-step projection cadence. Legacy wetting
-// never runs the projection regardless of this value.
-export const DEFAULT_WAX_MASS_PROJECTION_INTERVAL: WaxMassProjectionInterval = 8;
+// The provisional default projection cadence is 16 fixed steps, used by the
+// Assisted Mass projection + bottom Wax path and by wall free-energy recipes
+// that omit the interval. Legacy wetting never runs the projection.
+export const DEFAULT_WAX_MASS_PROJECTION_INTERVAL: WaxMassProjectionInterval = 16;
 
 // Below this interface-weight sum the projection is skipped, matching the
 // shader-side `weight > epsilon` guard.

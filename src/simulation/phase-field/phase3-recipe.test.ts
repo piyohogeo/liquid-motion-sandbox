@@ -63,6 +63,13 @@ describe("Phase 3 versioned recipe", () => {
     expect(decodePhase3Recipe(encodePhase3Recipe(recipe))).toEqual(recipe);
   });
 
+  it("uses the Assisted bottom Wax film at 16 steps as the provisional default", () => {
+    expect(DEFAULT_PHASE3_RECIPE.bottomWettingModel).toBe(
+      "legacy-projection-bottom-film",
+    );
+    expect(DEFAULT_PHASE3_RECIPE.waxMassProjectionInterval).toBe(16);
+  });
+
   it("migrates the old recipe to guard OFF and the default target", () => {
     expect(decodePhase3Recipe('{"version":1}')).toEqual(DEFAULT_PHASE3_RECIPE);
   });
@@ -80,7 +87,7 @@ describe("Phase 3 versioned recipe", () => {
       temperatureSubstepsMode: "auto",
       manualTemperatureSubsteps: 1,
       temperatureTransportScheme: "upwind",
-      waxMassProjectionInterval: 8,
+      waxMassProjectionInterval: 16,
     });
   });
 
@@ -89,10 +96,19 @@ describe("Phase 3 versioned recipe", () => {
       decodePhase3Recipe(
         '{"version":3,"thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1}',
       ),
-    ).toEqual(DEFAULT_PHASE3_RECIPE);
+    ).toEqual({
+      version: 8,
+      bottomWettingModel: "legacy",
+      thermalCflDiagnosticsEnabled: false,
+      thermalCflTarget: 0.9,
+      temperatureSubstepsMode: "auto",
+      manualTemperatureSubsteps: 1,
+      temperatureTransportScheme: "upwind",
+      waxMassProjectionInterval: 16,
+    });
   });
 
-  it("migrates v4 recipes to the default 8-step projection interval", () => {
+  it("migrates v4 recipes to the default 16-step projection interval", () => {
     expect(
       decodePhase3Recipe(
         '{"version":4,"bottomWettingModel":"wall-free-energy","thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1}',
@@ -105,7 +121,7 @@ describe("Phase 3 versioned recipe", () => {
       temperatureSubstepsMode: "auto",
       manualTemperatureSubsteps: 1,
       temperatureTransportScheme: "upwind",
-      waxMassProjectionInterval: 8,
+      waxMassProjectionInterval: 16,
     });
   });
 

@@ -1267,7 +1267,7 @@ const updateBottomWettingModel = (announce = true): void => {
   const filmText =
     "Assisted/Sandbox bottom Wax film. A two-cell pinned Wax core is maintained at the bottom wall while total mass is conserved by non-locally transferring Wax between the interface and the bottom film. It is not local conservation, momentum-consistent mass flux, a contact-angle boundary, or bottom adhesion.";
   const legacyStatus =
-    "Default compatibility path. It preserves the previously playable floor-contact behavior and lower pass count, but is not a strict impermeable or mass-conserving wall.";
+    "Legacy compatibility path. It preserves the previously playable floor-contact behavior and lower pass count, but is not a strict impermeable or mass-conserving wall.";
   requiredElement("bottom-wetting-model-status").textContent =
     model === "legacy"
       ? legacyStatus

@@ -410,9 +410,11 @@ retain their fixed `0.0005` reference value.
 
 ## Bottom Wax wetting and contact angle
 
-Phase 3 exposes two named bottom-only contact-angle boundaries. The default is
-`Legacy wetting — Playable compatibility`; `Wall free energy — Experimental,
-mass-compensated` retains the new formulation for explicit comparison. Contact angle
+Phase 3 exposes named bottom-only contact-angle boundaries. The provisional
+default is `Mass projection + bottom Wax — Assisted` at a 16-step Wax mass
+projection cadence; `Legacy wetting — Playable compatibility` remains the
+compatibility path and `Wall free energy — Experimental, mass-compensated`
+retains the new formulation for explicit comparison. Contact angle
 is measured through the Wax-like `phi = 1` phase: 90 degrees is neutral, values
 below 90 degrees are Wax-wetting, and values above 90 degrees are
 Wax-non-wetting. Grid coordinates increase downward, so the bottom outward
@@ -1490,3 +1492,8 @@ flat 16% layer, default parameters) showed the pinned core retained `phi = 1`
 with 100% bottom coverage, bounded phase, zero non-finite cells, and no WebGPU
 validation errors. Normal-tier comparisons at Time scale x64 and Parameter
 retiming x1/x2 remain pending on the target hardware.
+
+As of 2026-08-22 this Assisted path is the provisional Phase 3 default at a
+16-step projection cadence. It remains labelled Assisted/Sandbox rather than
+Physical, and the long-run mass-drift and Normal-tier implications of using it
+as the default remain pending measurement.

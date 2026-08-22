@@ -69,7 +69,7 @@ export const MIN_BOTTOM_CONTACT_ANGLE_DEGREES = 5;
 export const MAX_BOTTOM_CONTACT_ANGLE_DEGREES = 165;
 export const DEFAULT_BOTTOM_WETTING_BOUNDARY: BottomWettingBoundary = {
   contactAngleDegrees: 15,
-  model: "legacy",
+  model: "legacy-projection-bottom-film",
 };
 
 export const validateBottomWettingBoundary = (

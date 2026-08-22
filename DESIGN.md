@@ -202,8 +202,11 @@ the default exploration path.
 
 ### 5.9 Bottom Wax wetting boundary
 
-Phase 3 exposes two named bottom-only contact-angle boundary models. The product
-default is **Legacy wetting — Playable compatibility**. It restores the
+Phase 3 exposes named bottom-only contact-angle boundary models. The provisional
+product default is **Mass projection + bottom Wax — Assisted**
+(`legacy-projection-bottom-film`) at a 16-step Wax mass projection cadence.
+**Legacy wetting — Playable compatibility** remains available as a compatibility
+path. Legacy restores the
 previously observed floor-contact behavior and four-pass baseline while the
 replacement model is investigated. Legacy uses the geometric ghost gradient
 
@@ -264,10 +267,12 @@ the current exploration recipe. Reattachment and subsequent natural detachment
 at this angle remain unverified, so it is not yet an accepted Physical default.
 Neither model overwrites `phi`, applies an adhesion/body force, or tracks Wax
 position. Changing models preserves the current simulation state. Reset state
-only preserves the selection; Reset parameters & state restores Legacy.
-Recipe version 4 serializes `bottomWettingModel`; versions 1 through 3 migrate
-to Legacy so existing playable recipes do not silently acquire the
-experimental boundary.
+only preserves the selection; Reset parameters & state restores the provisional
+default. Recipe version 8 serializes `bottomWettingModel`,
+`waxMassProjectionInterval`, and `temperatureTransportScheme`. Versions 2 and 3
+migrate to Legacy so existing playable recipes do not silently acquire the
+Assisted or experimental boundary; version 1, which predates the boundary
+schema, follows the current provisional default.
 
 ## 6. Modes
 
@@ -294,7 +299,8 @@ experimental boundary.
   interface at a fixed simulation-step cadence. It is a numerical stabilization
   (a bottom minimum-film constraint), not local conservation, not a
   momentum-consistent mass flux, not a contact-angle boundary, and not bottom
-  adhesion. It is opt-in and does not change the default behavior.
+  adhesion. It is the provisional product default (16-step cadence) and remains
+  independently switchable and serialized.
 
 ### Visual
 

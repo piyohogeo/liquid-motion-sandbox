@@ -499,13 +499,13 @@
             <label>
               Bottom wetting model
               <select id="bottom-wetting-model">
-                <option value="legacy" selected>
+                <option value="legacy">
                   Legacy wetting — Playable compatibility
                 </option>
                 <option value="legacy-projection">
                   Legacy + mass projection — Experimental
                 </option>
-                <option value="legacy-projection-bottom-film">
+                <option value="legacy-projection-bottom-film" selected>
                   Mass projection + bottom Wax — Assisted
                 </option>
                 <option value="wall-free-energy">
@@ -514,16 +514,14 @@
               </select>
             </label>
             <p id="bottom-wetting-model-status" class="control-status">
-              Default compatibility path. It preserves the previously playable
-              floor-contact behavior and lower pass count, but is not a strict
-              impermeable or mass-conserving wall.
+              Assisted / Sandbox bottom Wax film with periodic mass projection.
             </p>
             <label>
               Wax mass projection interval
               <select id="wax-mass-projection-interval">
                 <option value="off">Off</option>
-                <option value="8" selected>8 steps</option>
-                <option value="16">16 steps</option>
+                <option value="8">8 steps</option>
+                <option value="16" selected>16 steps</option>
               </select>
             </label>
             <p class="control-status">
