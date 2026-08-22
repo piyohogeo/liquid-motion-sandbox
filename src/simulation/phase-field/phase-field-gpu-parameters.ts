@@ -1,5 +1,8 @@
 import type { RetimedParameters } from "./parameter-retiming";
-import { PHASE_BOUNDARY_MODE } from "./bottom-wetting-boundary";
+import {
+  PHASE_BOUNDARY_MODE,
+  type BottomWettingModel,
+} from "./bottom-wetting-boundary";
 
 export interface PhaseFieldGpuParameters extends RetimedParameters {}
 
@@ -13,7 +16,8 @@ export interface PhaseFieldUniformInputs {
   heaterCenterX: number;
   heaterWidth: number;
   sideTemperature: number;
-  bottomContactAngleCotangent: number;
+  bottomWettingCoefficient: number;
+  bottomWettingModel: BottomWettingModel;
   interfaceWidthCells: number;
 }
 
@@ -81,6 +85,12 @@ export const createPhaseFieldUniformData = (
   const thermalFlow =
     inputs.scenario === "thermal-flow-advection" ||
     inputs.scenario === "liquid-motion";
+  const wettingBoundaryMode =
+    inputs.scenario === "sessile-droplet" ||
+    (inputs.scenario === "liquid-motion" &&
+      inputs.bottomWettingModel === "wall-free-energy")
+      ? PHASE_BOUNDARY_MODE.bottomWallFreeEnergy
+      : PHASE_BOUNDARY_MODE.bottomWettingLegacy;
 
   const flow = new ArrayBuffer(80);
   const flowView = new DataView(flow);
@@ -132,7 +142,7 @@ export const createPhaseFieldUniformData = (
   materialView.setUint32(
     32,
     inputs.scenario === "liquid-motion" || inputs.scenario === "sessile-droplet"
-      ? PHASE_BOUNDARY_MODE.bottomWetting
+      ? wettingBoundaryMode
       : inputs.scenario === "wall-no-flux" ||
           inputs.scenario === "thermal-flow-advection" ||
           inputs.scenario === "controlled-rise" ||
@@ -142,7 +152,7 @@ export const createPhaseFieldUniformData = (
     true,
   );
   materialView.setFloat32(36, gpu.waxThermalDiffusivity, true);
-  materialView.setFloat32(40, inputs.bottomContactAngleCotangent, true);
+  materialView.setFloat32(40, inputs.bottomWettingCoefficient, true);
 
   const phase = new ArrayBuffer(32);
   const phaseView = new DataView(phase);
@@ -155,7 +165,7 @@ export const createPhaseFieldUniformData = (
   phaseView.setUint32(
     24,
     inputs.scenario === "liquid-motion" || inputs.scenario === "sessile-droplet"
-      ? PHASE_BOUNDARY_MODE.bottomWetting
+      ? wettingBoundaryMode
       : inputs.scenario === "wall-no-flux" ||
           inputs.scenario === "thermal-flow-advection" ||
           inputs.scenario === "controlled-rise" ||
@@ -164,7 +174,7 @@ export const createPhaseFieldUniformData = (
         : PHASE_BOUNDARY_MODE.periodic,
     true,
   );
-  phaseView.setFloat32(28, inputs.bottomContactAngleCotangent, true);
+  phaseView.setFloat32(28, inputs.bottomWettingCoefficient, true);
 
   return { flow, material, phase, gpuParameters: gpu };
 };

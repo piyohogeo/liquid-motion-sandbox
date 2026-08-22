@@ -3,8 +3,15 @@ import { chromium } from "playwright";
 const baseUrl = process.env.LIQUID_MOTION_URL ?? "http://127.0.0.1:5173/";
 const flatTimeScale = process.env.FLAT_TIME_SCALE ?? "1";
 const flatTargetStep = Number(process.env.FLAT_TARGET_STEP ?? 600);
+const sessileTargetStep = Number(process.env.SESSILE_TARGET_STEP ?? 512);
 const skipSessile = process.env.SKIP_SESSILE === "1";
+const skipFlat = process.env.SKIP_FLAT === "1";
 const thermalCflDiagnostics = process.env.THERMAL_CFL_DIAGNOSTICS ?? "off";
+const validationQuality = process.env.VALIDATION_QUALITY ?? "low";
+const flatWettingModel = process.env.WETTING_MODEL ?? "legacy";
+const flatMultipliers = (process.env.FLAT_MULTIPLIERS ?? "1,2,4")
+  .split(",")
+  .map(Number);
 const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHANNEL ?? "chrome",
   headless: true,
@@ -66,6 +73,10 @@ const readMetrics = async (page) => ({
   displayFps: await page.locator("#display-fps").textContent(),
   physicalStepsPerSecond: await page.locator("#steps-per-second").textContent(),
   gpuStepTime: await page.locator("#gpu-step-time").textContent(),
+  passesPerStep: await page.locator("#pass-count").textContent(),
+  bottomWettingModel: await page
+    .locator("#bottom-wetting-model-metric")
+    .textContent(),
 });
 
 const runSessile = async (angle) => {
@@ -73,22 +84,27 @@ const runSessile = async (angle) => {
     viewport: { width: 1440, height: 1000 },
   });
   instrument(page);
-  await page.goto(`${baseUrl}?solver=phase3&quality=low&case=sessile-droplet`, {
-    waitUntil: "networkidle",
-    timeout: 30_000,
-  });
+  await page.goto(
+    `${baseUrl}?solver=phase3&quality=${validationQuality}&case=sessile-droplet`,
+    {
+      waitUntil: "networkidle",
+      timeout: 30_000,
+    },
+  );
   await waitForReady(page);
   await setRange(page, "#bottom-contact-angle", angle);
   await page.locator("#reset-state").click();
   await page.locator("#time-scale").selectOption("64");
   await page.waitForFunction(
-    () => {
+    (targetStep) => {
       const text =
         document.querySelector("#validation-result")?.textContent ?? "";
       return (
-        Number(text.replaceAll(",", "").match(/step\s+(\d+)/)?.[1] ?? -1) >= 512
+        Number(text.replaceAll(",", "").match(/step\s+(\d+)/)?.[1] ?? -1) >=
+        targetStep
       );
     },
+    sessileTargetStep,
     { timeout: 30_000 },
   );
   const result = { targetAngle: angle, ...(await readMetrics(page)) };
@@ -101,11 +117,14 @@ const runFlatLayer = async ({ multiplier, lowForce = false }) => {
     viewport: { width: 1440, height: 1000 },
   });
   instrument(page);
-  await page.goto(`${baseUrl}?solver=phase3&quality=low`, {
+  await page.goto(`${baseUrl}?solver=phase3&quality=${validationQuality}`, {
     waitUntil: "networkidle",
     timeout: 30_000,
   });
   await waitForReady(page);
+  const stepBeforeModelChange = await readStep(page);
+  await page.locator("#bottom-wetting-model").selectOption(flatWettingModel);
+  const stepAfterModelChange = await readStep(page);
   await setRange(page, "#bottom-contact-angle", 15);
   if (lowForce) {
     await setRange(page, "#surface-tension", 0.005);
@@ -140,6 +159,9 @@ const runFlatLayer = async ({ multiplier, lowForce = false }) => {
   const result = {
     multiplier,
     lowForce,
+    modelSwitchPreservedState:
+      stepAfterModelChange >= stepBeforeModelChange &&
+      !(stepBeforeModelChange > 0 && stepAfterModelChange === 0),
     detached,
     firstDetachmentStep,
     recontacted,
@@ -157,9 +179,12 @@ try {
       sessile.push(await runSessile(angle));
   }
   const flatLayer = [];
-  for (const multiplier of [1, 2, 4])
-    flatLayer.push(await runFlatLayer({ multiplier }));
-  flatLayer.push(await runFlatLayer({ multiplier: 4, lowForce: true }));
+  if (!skipFlat) {
+    for (const multiplier of flatMultipliers)
+      flatLayer.push(await runFlatLayer({ multiplier }));
+    if (flatMultipliers.includes(4))
+      flatLayer.push(await runFlatLayer({ multiplier: 4, lowForce: true }));
+  }
   const result = { sessile, flatLayer, errors };
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   if (

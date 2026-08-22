@@ -1,4 +1,7 @@
-import { createBottomWettingPhaseSamplerWgsl } from "../phase-field/bottom-wetting-boundary";
+import {
+  createBottomWettingPhaseSamplerWgsl,
+  PHASE_BOUNDARY_MODE,
+} from "../phase-field/bottom-wetting-boundary";
 
 export const temperatureAdvectionCflPrepassShader = /* wgsl */ `
 struct FlowUniforms {
@@ -15,7 +18,7 @@ struct MaterialUniforms {
   carrierThermalExpansion: f32, dispersedThermalExpansion: f32,
   carrierRelaxationTime: f32, dispersedRelaxationTime: f32,
   surfaceTension: f32, normalEpsilon: f32, boundaryMode: u32,
-  dispersedThermalDiffusivity: f32, bottomContactAngleCotangent: f32,
+  dispersedThermalDiffusivity: f32, bottomWettingCoefficient: f32,
   padding2: u32,
 }
 
@@ -206,7 +209,7 @@ struct MaterialUniforms {
   normalEpsilon: f32,
   boundaryMode: u32,
   dispersedThermalDiffusivity: f32,
-  bottomContactAngleCotangent: f32,
+  bottomWettingCoefficient: f32,
   padding2: u32,
 }
 
@@ -385,7 +388,7 @@ struct MaterialUniforms {
   normalEpsilon: f32,
   boundaryMode: u32,
   padding0: u32,
-  bottomContactAngleCotangent: f32,
+  bottomWettingCoefficient: f32,
   padding2: u32,
 }
 
@@ -409,7 +412,7 @@ const weights = array<f32, 9>(
 ${createBottomWettingPhaseSamplerWgsl({
   gridExpression: "flow.grid",
   boundaryModeExpression: "material.boundaryMode",
-  cotangentExpression: "material.bottomContactAngleCotangent",
+  wettingCoefficientExpression: "material.bottomWettingCoefficient",
   phaseArrayName: "phase",
 })}
 
@@ -506,14 +509,23 @@ struct PhaseUniforms {
   interfaceWidth: f32,
   normalEpsilon: f32,
   boundaryMode: u32,
-  bottomContactAngleCotangent: f32,
+  bottomWettingCoefficient: f32,
 }
+
+struct WettingMassReduction {
+  rawIncrementFixed: atomic<i32>,
+  weightFixed: atomic<u32>,
+}
+
+const WETTING_INCREMENT_SCALE: f32 = 16777216.0;
+const WETTING_WEIGHT_SCALE: f32 = 4096.0;
 
 @group(0) @binding(0) var<storage, read> source: array<f32>;
 @group(0) @binding(1) var<storage, read_write> destination: array<f32>;
 @group(0) @binding(2) var<uniform> params: PhaseUniforms;
 @group(0) @binding(3) var<storage, read> distributions: array<f32>;
 @group(0) @binding(4) var<storage, read_write> compensation: array<f32>;
+@group(0) @binding(5) var<storage, read_write> wettingMass: WettingMassReduction;
 
 fn indexAt(position: vec2<i32>) -> u32 {
   let resolved = resolvedPhasePosition(position);
@@ -523,7 +535,7 @@ fn indexAt(position: vec2<i32>) -> u32 {
 ${createBottomWettingPhaseSamplerWgsl({
   gridExpression: "params.grid",
   boundaryModeExpression: "params.boundaryMode",
-  cotangentExpression: "params.bottomContactAngleCotangent",
+  wettingCoefficientExpression: "params.bottomWettingCoefficient",
   phaseArrayName: "source",
 })}
 
@@ -559,7 +571,7 @@ fn velocityAt(position: vec2<i32>) -> vec2<f32> {
 }
 
 fn regularizationFlux(a: vec2<i32>, b: vec2<i32>, axis: u32) -> f32 {
-  if (crossesNeutralNoFluxPhaseBoundary(a, b)) {
+  if (crossesImpermeablePhaseBoundary(a, b)) {
     return 0.0;
   }
   let gradient = phaseAt(b) - phaseAt(a);
@@ -567,7 +579,12 @@ fn regularizationFlux(a: vec2<i32>, b: vec2<i32>, axis: u32) -> f32 {
   let faceCompression = 0.5 * (compressionAt(a) + compressionAt(b));
   let normalComponent = select(faceNormal.x, faceNormal.y, axis == 1u);
   let faceVelocityVector = 0.5 * (velocityAt(a) + velocityAt(b));
-  let faceVelocity = select(faceVelocityVector.x, faceVelocityVector.y, axis == 1u);
+  let sampledFaceVelocity = select(faceVelocityVector.x, faceVelocityVector.y, axis == 1u);
+  let faceVelocity = select(
+    sampledFaceVelocity,
+    0.0,
+    crossesBottomWallFreeEnergyBoundary(a, b),
+  );
   let upwindPhase = select(phaseAt(b), phaseAt(a), faceVelocity >= 0.0);
   return faceVelocity * upwindPhase -
     params.mobility * (gradient - faceCompression * normalComponent);
@@ -590,6 +607,86 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let updated = phaseAt(cell) + correctedIncrement;
   compensation[index] = (updated - phaseAt(cell)) - correctedIncrement;
   destination[index] = updated;
+  if (params.boundaryMode == PHASE_BOUNDARY_BOTTOM_WALL_FREE_ENERGY) {
+    if (id.y == params.grid.y - 1u) {
+      let bottomWallIncrement = -params.timestep * south;
+      atomicAdd(
+        &wettingMass.rawIncrementFixed,
+        i32(round(bottomWallIncrement * WETTING_INCREMENT_SCALE)),
+      );
+    }
+    let phaseValue = phaseAt(cell);
+    let weight = max(0.0, 4.0 * phaseValue * (1.0 - phaseValue));
+    atomicAdd(
+      &wettingMass.weightFixed,
+      u32(round(weight * WETTING_WEIGHT_SCALE)),
+    );
+  }
+}
+`;
+
+export const bottomWettingMassResetShader = /* wgsl */ `
+struct WettingMassReduction {
+  rawIncrementFixed: atomic<i32>,
+  weightFixed: atomic<u32>,
+}
+
+@group(0) @binding(0) var<storage, read_write> wettingMass: WettingMassReduction;
+
+@compute @workgroup_size(1)
+fn main() {
+  atomicStore(&wettingMass.rawIncrementFixed, 0);
+  atomicStore(&wettingMass.weightFixed, 0u);
+}
+`;
+
+export const bottomWettingMassCorrectionShader = /* wgsl */ `
+struct PhaseUniforms {
+  grid: vec2<u32>,
+  timestep: f32,
+  mobility: f32,
+  interfaceWidth: f32,
+  normalEpsilon: f32,
+  boundaryMode: u32,
+  bottomWettingCoefficient: f32,
+}
+
+struct WettingMassReduction {
+  rawIncrementFixed: atomic<i32>,
+  weightFixed: atomic<u32>,
+}
+
+const WETTING_INCREMENT_SCALE: f32 = 16777216.0;
+const WETTING_WEIGHT_SCALE: f32 = 4096.0;
+
+@group(0) @binding(0) var<storage, read> source: array<f32>;
+@group(0) @binding(1) var<storage, read_write> destination: array<f32>;
+@group(0) @binding(2) var<storage, read_write> compensation: array<f32>;
+@group(0) @binding(3) var<uniform> params: PhaseUniforms;
+@group(0) @binding(4) var<storage, read_write> wettingMass: WettingMassReduction;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= params.grid.x || id.y >= params.grid.y ||
+      params.boundaryMode != ${PHASE_BOUNDARY_MODE.bottomWallFreeEnergy}u) {
+    return;
+  }
+  let weightSum = f32(atomicLoad(&wettingMass.weightFixed)) /
+    WETTING_WEIGHT_SCALE;
+  if (weightSum <= 0.0) {
+    return;
+  }
+  let massChange = f32(atomicLoad(&wettingMass.rawIncrementFixed)) /
+    WETTING_INCREMENT_SCALE;
+  let index = id.y * params.grid.x + id.x;
+  let sourcePhase = source[index];
+  let weight = max(0.0, 4.0 * sourcePhase * (1.0 - sourcePhase));
+  let increment = -massChange * weight / weightSum;
+  let correctedIncrement = increment - compensation[index];
+  let phaseValue = destination[index];
+  let updated = phaseValue + correctedIncrement;
+  compensation[index] = (updated - phaseValue) - correctedIncrement;
+  destination[index] = updated;
 }
 `;
 
@@ -601,7 +698,7 @@ struct PhaseUniforms {
   interfaceWidth: f32,
   normalEpsilon: f32,
   boundaryMode: u32,
-  bottomContactAngleCotangent: f32,
+  bottomWettingCoefficient: f32,
 }
 
 struct DiagnosticOutput {

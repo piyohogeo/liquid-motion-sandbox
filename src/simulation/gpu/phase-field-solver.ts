@@ -47,9 +47,11 @@ import {
 } from "../thermal/temperature-substeps";
 import {
   bottomContactAngleCotangent,
+  bottomWallEnergyCoefficient,
   DEFAULT_BOTTOM_WETTING_BOUNDARY,
   validateBottomWettingBoundary,
   type BottomWettingBoundary,
+  type BottomWettingModel,
 } from "../phase-field/bottom-wetting-boundary";
 import {
   DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
@@ -57,6 +59,8 @@ import {
   type LiquidMotionThermalBoundary,
 } from "../thermal/liquid-motion-boundary";
 import {
+  bottomWettingMassCorrectionShader,
+  bottomWettingMassResetShader,
   phaseDependentCollisionShader,
   phaseFieldDiagnosticsShader,
   phaseFieldRenderShader,
@@ -72,6 +76,7 @@ export const PHASE_FIELD_HEIGHT = 512;
 export const PHASE_FIELD_NORMAL_WIDTH = 512;
 export const PHASE_FIELD_NORMAL_HEIGHT = 1024;
 export const PHASE_FIELD_PASSES_PER_STEP = 4;
+export const PHASE3_BOTTOM_WETTING_PASSES_PER_STEP = 6;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
 export const PHASE_FIELD_FIXED_TIMESTEP_SECONDS = 1 / 60;
 export const PHASE3_MAX_STEPS_PER_FRAME = 128;
@@ -153,6 +158,8 @@ export interface PhaseFieldGridSize {
 export class PhaseFieldSolver {
   private readonly context: GPUCanvasContext;
   private readonly updatePipeline: GPUComputePipeline;
+  private readonly wettingMassResetPipeline: GPUComputePipeline;
+  private readonly wettingMassCorrectionPipeline: GPUComputePipeline;
   private readonly temperaturePipeline: GPUComputePipeline;
   private readonly temperatureCflPipeline: GPUComputePipeline;
   private readonly collisionPipeline: GPUComputePipeline;
@@ -162,6 +169,7 @@ export class PhaseFieldSolver {
   private readonly renderPipeline: GPURenderPipeline;
   private readonly phaseBuffers: [GPUBuffer, GPUBuffer];
   private readonly phaseCompensationBuffer: GPUBuffer;
+  private readonly wettingMassReductionBuffer: GPUBuffer;
   private readonly temperatureBuffers: [GPUBuffer, GPUBuffer];
   private readonly distributionBuffers: [GPUBuffer, GPUBuffer];
   private readonly phaseUniformBuffer: GPUBuffer;
@@ -174,6 +182,11 @@ export class PhaseFieldSolver {
   private readonly temperatureCflUniformBuffer: GPUBuffer;
   private readonly temperatureCflStatisticsBuffer: GPUBuffer;
   private readonly updateBindGroups: [GPUBindGroup, GPUBindGroup];
+  private readonly wettingMassResetBindGroup: GPUBindGroup;
+  private readonly wettingMassCorrectionBindGroups: [
+    GPUBindGroup,
+    GPUBindGroup,
+  ];
   private readonly temperatureBindGroups: [
     [GPUBindGroup, GPUBindGroup],
     [GPUBindGroup, GPUBindGroup],
@@ -265,6 +278,11 @@ export class PhaseFieldSolver {
       });
     this.phaseBuffers = [createField("Phase A"), createField("Phase B")];
     this.phaseCompensationBuffer = createField("Phase update compensation");
+    this.wettingMassReductionBuffer = device.createBuffer({
+      label: "Bottom wetting mass reduction",
+      size: 8,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
     this.temperatureBuffers = [
       createField("Phase 2 temperature A"),
       createField("Phase 2 temperature B"),
@@ -339,6 +357,24 @@ export class PhaseFieldSolver {
       layout: "auto",
       compute: {
         module: device.createShaderModule({ code: phaseFieldUpdateShader }),
+      },
+    });
+    this.wettingMassResetPipeline = device.createComputePipeline({
+      label: "Bottom wetting mass reduction reset",
+      layout: "auto",
+      compute: {
+        module: device.createShaderModule({
+          code: bottomWettingMassResetShader,
+        }),
+      },
+    });
+    this.wettingMassCorrectionPipeline = device.createComputePipeline({
+      label: "Bottom wetting Lagrange mass correction",
+      layout: "auto",
+      compute: {
+        module: device.createShaderModule({
+          code: bottomWettingMassCorrectionShader,
+        }),
       },
     });
     this.temperatureCflPipeline = device.createComputePipeline({
@@ -418,6 +454,29 @@ export class PhaseFieldSolver {
           { binding: 2, resource: { buffer: this.phaseUniformBuffer } },
           { binding: 3, resource: { buffer: this.distributionBuffers[0] } },
           { binding: 4, resource: { buffer: this.phaseCompensationBuffer } },
+          { binding: 5, resource: { buffer: this.wettingMassReductionBuffer } },
+        ],
+      });
+    this.wettingMassResetBindGroup = device.createBindGroup({
+      layout: this.wettingMassResetPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.wettingMassReductionBuffer } },
+      ],
+    });
+    const wettingMassCorrectionGroup = (source: 0 | 1): GPUBindGroup =>
+      device.createBindGroup({
+        layout: this.wettingMassCorrectionPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.phaseBuffers[source] } },
+          {
+            binding: 1,
+            resource: {
+              buffer: this.phaseBuffers[source === 0 ? 1 : 0],
+            },
+          },
+          { binding: 2, resource: { buffer: this.phaseCompensationBuffer } },
+          { binding: 3, resource: { buffer: this.phaseUniformBuffer } },
+          { binding: 4, resource: { buffer: this.wettingMassReductionBuffer } },
         ],
       });
     const diagnosticGroup = (
@@ -450,6 +509,10 @@ export class PhaseFieldSolver {
         ],
       });
     this.updateBindGroups = [updateGroup(0), updateGroup(1)];
+    this.wettingMassCorrectionBindGroups = [
+      wettingMassCorrectionGroup(0),
+      wettingMassCorrectionGroup(1),
+    ];
     const temperatureGroup = (source: 0 | 1, phase: 0 | 1): GPUBindGroup =>
       device.createBindGroup({
         layout: this.temperaturePipeline.getBindGroupLayout(0),
@@ -657,11 +720,23 @@ export class PhaseFieldSolver {
   }
 
   setBottomContactAngle(contactAngleDegrees: number): void {
-    const next = { contactAngleDegrees };
+    const next = { ...this.bottomWettingBoundary, contactAngleDegrees };
     validateBottomWettingBoundary(next);
     this.bottomWettingBoundary = next;
     this.writePhaseUniforms();
     this.writeMaterialUniforms();
+  }
+
+  setBottomWettingModel(model: BottomWettingModel): void {
+    const next = { ...this.bottomWettingBoundary, model };
+    validateBottomWettingBoundary(next);
+    this.bottomWettingBoundary = next;
+    this.writePhaseUniforms();
+    this.writeMaterialUniforms();
+  }
+
+  getBottomWettingModel(): BottomWettingModel {
+    return this.bottomWettingBoundary.model;
   }
 
   setTimeScale(timeScale: number): void {
@@ -694,9 +769,19 @@ export class PhaseFieldSolver {
     );
   }
 
+  getPassesPerStep(): number {
+    return (
+      this.getEffectiveTemperatureSubsteps() +
+      3 +
+      (this.usesBottomWettingMassCorrection() ? 2 : 0) +
+      (this.temperatureTransportSettings.diagnosticsEnabled ? 1 : 0)
+    );
+  }
+
   getPhase3Recipe(): Phase3Recipe {
     return {
-      version: 3,
+      version: 4,
+      bottomWettingModel: this.bottomWettingBoundary.model,
       thermalCflDiagnosticsEnabled:
         this.temperatureTransportSettings.diagnosticsEnabled,
       thermalCflTarget: this.temperatureTransportSettings.cflTarget,
@@ -707,6 +792,7 @@ export class PhaseFieldSolver {
   }
 
   applyPhase3Recipe(recipe: Readonly<Phase3Recipe>): void {
+    this.setBottomWettingModel(recipe.bottomWettingModel);
     this.setTemperatureTransportSettings(
       temperatureTransportSettingsFromRecipe(recipe),
     );
@@ -860,6 +946,11 @@ export class PhaseFieldSolver {
       this.phaseCompensationBuffer,
       0,
       new Float32Array(phase.length),
+    );
+    this.device.queue.writeBuffer(
+      this.wettingMassReductionBuffer,
+      0,
+      new Uint32Array(2),
     );
 
     const controlledVelocityX =
@@ -1034,12 +1125,28 @@ export class PhaseFieldSolver {
           Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
           Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
         );
+        if (this.usesBottomWettingMassCorrection()) {
+          pass.setPipeline(this.wettingMassResetPipeline);
+          pass.setBindGroup(0, this.wettingMassResetBindGroup);
+          pass.dispatchWorkgroups(1);
+        }
         pass.setPipeline(this.updatePipeline);
         pass.setBindGroup(0, this.updateBindGroups[this.phaseSourceIndex]);
         pass.dispatchWorkgroups(
           Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
           Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
         );
+        if (this.usesBottomWettingMassCorrection()) {
+          pass.setPipeline(this.wettingMassCorrectionPipeline);
+          pass.setBindGroup(
+            0,
+            this.wettingMassCorrectionBindGroups[this.phaseSourceIndex],
+          );
+          pass.dispatchWorkgroups(
+            Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+            Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
+          );
+        }
         this.phaseSourceIndex = this.phaseSourceIndex === 0 ? 1 : 0;
       }
       pass.end();
@@ -1349,10 +1456,7 @@ export class PhaseFieldSolver {
       displayFps: this.framesSinceMetrics * scale,
       submittedStepsPerSecond,
       submittedDispatchesPerSecond:
-        submittedStepsPerSecond *
-        (this.getEffectiveTemperatureSubsteps() +
-          3 +
-          (this.temperatureTransportSettings.diagnosticsEnabled ? 1 : 0)),
+        submittedStepsPerSecond * this.getPassesPerStep(),
       gpuStepMilliseconds: this.gpuStepMilliseconds,
       gpuCapacityStepsPerSecond:
         this.gpuStepMilliseconds === null
@@ -1439,9 +1543,20 @@ export class PhaseFieldSolver {
       heaterCenterX: this.thermalBoundary.heaterCenterX,
       heaterWidth: this.thermalBoundary.heaterWidth,
       sideTemperature: this.thermalBoundary.sideTemperature,
-      bottomContactAngleCotangent: bottomContactAngleCotangent(
-        this.bottomWettingBoundary.contactAngleDegrees,
-      ),
+      bottomWettingCoefficient:
+        this.scenario === "sessile-droplet" ||
+        this.bottomWettingBoundary.model === "wall-free-energy"
+          ? bottomWallEnergyCoefficient(
+              this.bottomWettingBoundary.contactAngleDegrees,
+              this.scenario === "liquid-motion"
+                ? this.liquidMotionInitialization
+                    .diffuseInterfaceWidthFraction * this.grid.height
+                : 6,
+            )
+          : bottomContactAngleCotangent(
+              this.bottomWettingBoundary.contactAngleDegrees,
+            ),
+      bottomWettingModel: this.bottomWettingBoundary.model,
       interfaceWidthCells:
         this.scenario === "liquid-motion"
           ? this.liquidMotionInitialization.diffuseInterfaceWidthFraction *
@@ -1490,6 +1605,14 @@ export class PhaseFieldSolver {
     }
   }
 
+  private usesBottomWettingMassCorrection(): boolean {
+    return (
+      this.scenario === "sessile-droplet" ||
+      (this.scenario === "liquid-motion" &&
+        this.bottomWettingBoundary.model === "wall-free-energy")
+    );
+  }
+
   private bitsToFloat(bits: number): number {
     return new Float32Array(new Uint32Array([bits]).buffer)[0] ?? 0;
   }
@@ -1514,6 +1637,7 @@ export class PhaseFieldSolver {
     for (const buffer of [
       ...this.phaseBuffers,
       this.phaseCompensationBuffer,
+      this.wettingMassReductionBuffer,
       ...this.temperatureBuffers,
       ...this.distributionBuffers,
       this.phaseUniformBuffer,

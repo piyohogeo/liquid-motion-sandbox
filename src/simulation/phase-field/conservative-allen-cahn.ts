@@ -1,5 +1,7 @@
 import {
-  bottomWallNormalGradient,
+  bottomWallFreeEnergyNormalGradient,
+  bottomWallLegacyNormalGradient,
+  conservativeVolumeDistributionWeight,
   validateBottomWettingBoundary,
 } from "./bottom-wetting-boundary";
 
@@ -15,7 +17,8 @@ export interface ConservativeAllenCahnStep {
   mobility: number;
   interfaceWidth: number;
   normalEpsilon?: number;
-  boundary?: "periodic" | "no-flux" | "bottom-wetting";
+  boundary?:
+    "periodic" | "no-flux" | "bottom-wetting" | "bottom-wall-free-energy";
   bottomContactAngleDegrees?: number;
 }
 
@@ -31,23 +34,28 @@ export interface ConservativeAllenCahnFaceFluxInput {
   compressionNormalComponent: number;
 }
 
-export const crossesStrictNoFluxPhaseWall = (
+export const crossesImpermeablePhaseWall = (
   input: Pick<
     ConservativeAllenCahnFaceFluxInput,
     "grid" | "boundary" | "a" | "b"
   >,
 ): boolean =>
-  input.boundary === "no-flux" &&
+  input.boundary !== "periodic" &&
+  input.boundary !== "bottom-wetting" &&
   [...input.a, ...input.b].some((coordinate, index) =>
     index % 2 === 0
       ? coordinate < 0 || coordinate >= input.grid.width
       : coordinate < 0 || coordinate >= input.grid.height,
+  ) &&
+  !(
+    input.boundary === "bottom-wall-free-energy" &&
+    (input.a[1] >= input.grid.height || input.b[1] >= input.grid.height)
   );
 
 export const evaluateConservativeAllenCahnFaceFlux = (
   input: Readonly<ConservativeAllenCahnFaceFluxInput>,
 ): number => {
-  if (crossesStrictNoFluxPhaseWall(input)) return 0;
+  if (crossesImpermeablePhaseWall(input)) return 0;
   const values = [
     input.faceVelocity,
     input.upwindPhase,
@@ -131,28 +139,44 @@ export const advanceConservativeAllenCahn = (
   const epsilon = step.normalEpsilon ?? 1e-9;
   const boundary = step.boundary ?? "periodic";
   const bottomContactAngleDegrees = step.bottomContactAngleDegrees ?? 90;
-  if (boundary === "bottom-wetting") {
+  if (boundary === "bottom-wetting" || boundary === "bottom-wall-free-energy") {
     validateBottomWettingBoundary({
       contactAngleDegrees: bottomContactAngleDegrees,
+      model: boundary === "bottom-wetting" ? "legacy" : "wall-free-energy",
     });
   }
   const phaseAt = (x: number, y: number): number => {
-    if (boundary === "bottom-wetting" && y >= grid.height) {
+    if (
+      (boundary === "bottom-wetting" ||
+        boundary === "bottom-wall-free-energy") &&
+      y >= grid.height
+    ) {
       const wallY = grid.height - 1;
       const wallX = Math.min(grid.width - 1, Math.max(0, x));
-      const westX = Math.max(0, wallX - 1);
-      const eastX = Math.min(grid.width - 1, wallX + 1);
       const wallPhase = finiteAt(source, wallY * grid.width + wallX);
-      const tangentialGradient =
-        0.5 *
-        (finiteAt(source, wallY * grid.width + eastX) -
-          finiteAt(source, wallY * grid.width + westX));
+      if (boundary === "bottom-wetting") {
+        const westX = Math.max(0, wallX - 1);
+        const eastX = Math.min(grid.width - 1, wallX + 1);
+        const tangentialGradient =
+          0.5 *
+          (finiteAt(source, wallY * grid.width + eastX) -
+            finiteAt(source, wallY * grid.width + westX));
+        return (
+          wallPhase +
+          (y - wallY) *
+            bottomWallLegacyNormalGradient(
+              tangentialGradient,
+              bottomContactAngleDegrees,
+            )
+        );
+      }
       return (
         wallPhase +
         (y - wallY) *
-          bottomWallNormalGradient(
-            tangentialGradient,
+          bottomWallFreeEnergyNormalGradient(
+            wallPhase,
             bottomContactAngleDegrees,
+            step.interfaceWidth,
           )
       );
     }
@@ -180,7 +204,7 @@ export const advanceConservativeAllenCahn = (
       a: [leftX, y] as const,
       b: [rightX, y] as const,
     };
-    if (crossesStrictNoFluxPhaseWall(face)) {
+    if (crossesImpermeablePhaseWall(face)) {
       return evaluateConservativeAllenCahnFaceFlux({
         ...face,
         faceVelocity: velocityX[cellIndex(leftX, y, grid, boundary)] ?? 0,
@@ -220,7 +244,7 @@ export const advanceConservativeAllenCahn = (
       a: [x, topY] as const,
       b: [x, bottomY] as const,
     };
-    if (crossesStrictNoFluxPhaseWall(face)) {
+    if (crossesImpermeablePhaseWall(face)) {
       return evaluateConservativeAllenCahnFaceFlux({
         ...face,
         faceVelocity: velocityY[cellIndex(x, topY, grid, boundary)] ?? 0,
@@ -232,8 +256,11 @@ export const advanceConservativeAllenCahn = (
     }
     const top = cellIndex(x, topY, grid, boundary);
     const bottom = cellIndex(x, bottomY, grid, boundary);
-    const faceVelocity =
-      0.5 * (finiteAt(velocityY, top) + finiteAt(velocityY, bottom));
+    const crossesBottomWall =
+      boundary === "bottom-wall-free-energy" && bottomY >= grid.height;
+    const faceVelocity = crossesBottomWall
+      ? 0
+      : 0.5 * (finiteAt(velocityY, top) + finiteAt(velocityY, bottom));
     const topPhase = phaseAt(x, topY);
     const bottomPhase = phaseAt(x, bottomY);
     const upwindPhase = faceVelocity >= 0 ? topPhase : bottomPhase;
@@ -263,7 +290,30 @@ export const advanceConservativeAllenCahn = (
       destination[index] = finiteAt(source, index) - step.timestep * divergence;
     }
   }
+  if (boundary === "bottom-wall-free-energy") {
+    conserveBottomWettingMass(source, destination);
+  }
   return destination;
+};
+
+const conserveBottomWettingMass = (
+  source: ArrayLike<number>,
+  destination: Float64Array<ArrayBufferLike>,
+): void => {
+  let massChange = 0;
+  let weightSum = 0;
+  for (let index = 0; index < source.length; index += 1) {
+    const phase = finiteAt(source, index);
+    massChange += finiteAt(destination, index) - phase;
+    weightSum += conservativeVolumeDistributionWeight(phase);
+  }
+  if (weightSum <= Number.EPSILON) return;
+  for (let index = 0; index < source.length; index += 1) {
+    const phase = finiteAt(source, index);
+    const weight = conservativeVolumeDistributionWeight(phase);
+    destination[index] =
+      finiteAt(destination, index) - (massChange * weight) / weightSum;
+  }
 };
 
 const cellIndex = (

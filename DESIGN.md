@@ -200,39 +200,72 @@ the default exploration path.
 
 ### 5.9 Bottom Wax wetting boundary
 
-Phase 3 may apply a geometric contact-angle condition to the bottom phase
-boundary only. The angle is measured through the Wax-like `phi = 1` phase:
+Phase 3 exposes two named bottom-only contact-angle boundary models. The product
+default is **Legacy wetting — Playable compatibility**. It restores the
+previously observed floor-contact behavior and four-pass baseline while the
+replacement model is investigated. Legacy uses the geometric ghost gradient
+
+```text
+g_n = -cot(theta) abs(g_t)
+```
+
+and the historical wall-face flux evaluation. That flux may have supplied part
+of the apparent adhesion unintentionally. Legacy is not a verified impermeable
+or mass-conserving wall and its measured long-run mass drift remains a known
+limitation; it must not be labelled Physical or mass-conserving.
+
+**Wall free energy — Experimental, mass-compensated** retains the newer
+boundary implementation for comparison and development. The angle is measured
+through the Wax-like `phi = 1` phase:
 `90 degrees` is neutral, lower angles are Wax-wetting, and higher angles are
 Wax-non-wetting. Grid `y` increases downward, the bottom outward wall normal is
 `n_wall = (0, +1)`, and the phase normal points from carrier toward Wax.
 
-For bottom-wall tangential derivative `g_t`, the ghost normal derivative is
+For diffuse-interface width `W`, the cubic wall energy and ghost normal
+derivative are
 
 ```text
-g_n = d(phi)/d(n_wall) = -cot(theta) * abs(g_t).
+f_w(phi) = C * (phi^2 / 2 - phi^3 / 3)
+C = -4 cos(theta) / W
+g_n = d(phi)/d(n_wall) = d(f_w)/d(phi) = C phi (1 - phi).
 ```
 
 The corresponding linear ghost extension is used by both the centered
 interface normal in conservative Allen-Cahn and the curvature/capillary force.
-Neutral mode 1 is the verified no-flux wall and returns zero complete phase
-flux at every physical face. As a temporary compatibility rollback,
-bottom-wetting mode 2 instead uses the contact-angle ghost boundary together
-with its legacy wall-face flux evaluation path. That legacy flux may have
-unintentionally supplied part of the observed wetting or attachment behavior;
-mode 2 is therefore not yet a verified impermeable or mass-conserving wall. It
-was restored to avoid the observed x1/x2 floor-contact regression until a
-mass-conserving wall free-energy condition or an explicit, named Bottom
-adhesion model replaces it. At `theta = 90 degrees`, `cot(theta)` is stored as
-exactly zero and the sampler reproduces the previous clamped neutral ghost.
-Top and side phase boundaries retain that neutral treatment. Thermal
-boundaries and hydrodynamic no-slip/bounce-back are independent and unchanged.
+The wall polynomial is evaluated with `phi` projected to `[0, 1]` without
+clamping or rewriting the phase field, so pure-phase wall energy remains
+stationary under small numerical overshoot. At `theta = 90 degrees`, `C` is
+stored as exact zero and the sampler reproduces the clamped neutral ghost.
+
+Neutral mode 1 is the verified no-flux wall. Experimental wall-free-energy mode 3 makes
+top and side faces impermeable and sets bottom normal advection to zero. Its
+nonhomogeneous bottom regularization flux is compensated every fixed step by a
+global two-phase Lagrange term with weight
+`q(phi) = max(0, 4 phi (1 - phi))`, normalized so its integrated increment is
+the negative bottom-wall increment. GPU fixed-point reductions use scale
+`2^24` for the signed increment and `2^12` for the nonnegative weight. Reset
+and correction add two compute dispatches only while the experimental model is
+selected; Legacy mode 2 does not run them. No full-field CPU readback is used.
+Thermal boundaries and hydrodynamic no-slip/bounce-back are independent and
+unchanged.
+
+This implements the two-phase contact-angle and volume-distribution Lagrange
+portion of the cited second-order phase-field formulation. It does not yet
+solve that work's auxiliary consistent mass-flux equation or feed such a flux
+into the D2Q9 momentum transport. Therefore it is a mass-compensated phase
+boundary for the current small density contrast, not a claim of the paper's
+full large-density-ratio consistency or an energy-stability proof.
 
 The exposed Phase 3 wall setting is bounded to `5..165 degrees` in 5-degree
 UI increments. The provisional Sandbox default is `15 degrees`, selected for
 the current exploration recipe. Reattachment and subsequent natural detachment
 at this angle remain unverified, so it is not yet an accepted Physical default.
-The condition does not overwrite `phi`, add phase mass, apply adhesion/body
-forces, or track Wax position.
+Neither model overwrites `phi`, applies an adhesion/body force, or tracks Wax
+position. Changing models preserves the current simulation state. Reset state
+only preserves the selection; Reset parameters & state restores Legacy.
+Recipe version 4 serializes `bottomWettingModel`; versions 1 through 3 migrate
+to Legacy so existing playable recipes do not silently acquire the
+experimental boundary.
 
 ## 6. Modes
 
@@ -516,10 +549,11 @@ velocity, distributions, momentum, coefficients, and the fixed physical step
 are never changed by this mechanism. Dispatch count is `N + 3`, plus one when
 CFL observation is enabled.
 
-Recipe version 3 stores `thermalCflDiagnosticsEnabled`, `thermalCflTarget`,
-`temperatureSubstepsMode`, and `manualTemperatureSubsteps`. Version 2 guard-On
+Recipe version 4 stores `bottomWettingModel`, `thermalCflDiagnosticsEnabled`,
+`thermalCflTarget`, `temperatureSubstepsMode`, and `manualTemperatureSubsteps`. Version 2 guard-On
 recipes migrate to observation enabled plus Auto substeps; the removed local
-velocity limiter is never restored. Version 1 migrates to current defaults.
+velocity limiter is never restored. Versions 1 through 3 migrate to the Legacy
+wetting compatibility model.
 
 ### 9.4 Candidate quality tiers
 
@@ -734,12 +768,19 @@ acceptance criterion such as allowable phase-mass drift remains undefined or
 is exceeded, the result is recorded as a **Playable Phase 3 checkpoint**, not
 Phase 3 Complete, even when natural detachment and rise are demonstrated.
 
-The 2026-08-22 Normal-grid default-recipe verification is a Playable Phase 3
-checkpoint, not Complete. A 30-minute fixed-timestep run using Time scale `64x`
-with Parameter retiming `1x` demonstrated three-sample complete separation and
-subsequent upward movement without non-finite values, but phase-mass drift
-reached `2.300e-2` in magnitude and no product acceptance threshold is defined.
-The temporary bottom-wetting wall remains the primary numerical limitation.
+The 2026-08-22 Normal-grid default-recipe verification under the Legacy
+bottom-wetting flux remains playable evidence but not numerical-acceptance
+evidence. That run reached `2.300e-2` phase-mass drift. The retained
+experimental wall-free-energy/Lagrange boundary reduced worst absolute drift to
+`4.212e-6` in a 301,634-step Low run and produced three-sample complete
+separation at step 296,514 with no non-finite or browser/WebGPU error. The run
+ended before post-separation rise was sampled. An experimental-boundary Normal smoke
+test remained finite and playable through 11,648 accelerated steps with drift
+`-3.962e-7`, but the full Normal detachment/rise and 30-minute durability runs
+remain pending. User-visible x1 and x2 runs of that experimental model also
+detached from the floor, so it is not the product default. Phase 3 therefore
+remains a Playable checkpoint, not Complete; no mass-drift acceptance threshold
+has been invented from these measurements.
 
 ### Phase 4 — Sharing and visual polish
 
@@ -779,6 +820,7 @@ Resolve these through the smallest relevant probe and measured evidence. Record 
 - Chrome WebGPU overview: <https://developer.chrome.com/docs/web-platform/webgpu/overview>
 - LBM_Saclay multiphase documentation: <https://cea-lbm-saclay.github.io/LBM_Saclay_Documentation/>
 - FluidX3D: <https://github.com/ProjectPhysX/FluidX3D>
+- Huang, Lin, and Ardekani, "Implementing contact angle boundary conditions for second-order Phase-Field models of wall-bounded multiphase flows": <https://arxiv.org/abs/2103.07839>
 - Müller et al., “Particle-Based Fluid-Fluid Interaction”: <https://people.eecs.berkeley.edu/~sequin/CS284/PAPERS/fluid%20fluid%20interaction.pdf>
 - MDN `HTMLCanvasElement.captureStream()`: <https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/captureStream>
 - MDN `MediaRecorder`: <https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder>

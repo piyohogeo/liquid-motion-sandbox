@@ -9,7 +9,8 @@ import {
 describe("Phase 3 versioned recipe", () => {
   it("round-trips observation diagnostics and temperature substeps", () => {
     const recipe = {
-      version: 3 as const,
+      version: 4 as const,
+      bottomWettingModel: "wall-free-energy" as const,
       thermalCflDiagnosticsEnabled: true,
       thermalCflTarget: 0.75,
       temperatureSubstepsMode: "manual" as const,
@@ -28,12 +29,21 @@ describe("Phase 3 versioned recipe", () => {
         '{"version":2,"temperatureAdvectionCflGuardEnabled":true,"temperatureAdvectionCflTarget":0.75}',
       ),
     ).toEqual({
-      version: 3,
+      version: 4,
+      bottomWettingModel: "legacy",
       thermalCflDiagnosticsEnabled: true,
       thermalCflTarget: 0.75,
       temperatureSubstepsMode: "auto",
       manualTemperatureSubsteps: 1,
     });
+  });
+
+  it("migrates v3 recipes to the legacy playable boundary", () => {
+    expect(
+      decodePhase3Recipe(
+        '{"version":3,"thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1}',
+      ),
+    ).toEqual(DEFAULT_PHASE3_RECIPE);
   });
 
   it("rejects an invalid new recipe atomically", () => {
@@ -47,5 +57,16 @@ describe("Phase 3 versioned recipe", () => {
         '{"version":3,"thermalCflDiagnosticsEnabled":"yes","thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1}',
       ),
     ).toThrow();
+    expect(() =>
+      decodePhase3Recipe(
+        '{"version":4,"bottomWettingModel":"adhesion","thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1}',
+      ),
+    ).toThrow("bottom wetting model");
+    expect(() =>
+      encodePhase3Recipe({
+        ...DEFAULT_PHASE3_RECIPE,
+        bottomWettingModel: "adhesion" as never,
+      }),
+    ).toThrow("bottom wetting model");
   });
 });

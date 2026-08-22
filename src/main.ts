@@ -44,6 +44,7 @@ import {
   type SinglePhaseScenario,
   type SinglePhaseViewMode,
 } from "./simulation/gpu/single-phase-thermal-solver";
+import type { BottomWettingModel } from "./simulation/phase-field/bottom-wetting-boundary";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -137,6 +138,9 @@ const buoyancyStrength = requiredElement<HTMLInputElement>("buoyancy-strength");
 const surfaceTension = requiredElement<HTMLInputElement>("surface-tension");
 const bottomContactAngle = requiredElement<HTMLInputElement>(
   "bottom-contact-angle",
+);
+const bottomWettingModel = requiredElement<HTMLSelectElement>(
+  "bottom-wetting-model",
 );
 const carrierRelaxationTime = requiredElement<HTMLInputElement>(
   "carrier-relaxation-time",
@@ -398,6 +402,10 @@ if (phase2Enabled) {
     }),
   );
   scenarioSelect.value = phaseFieldScenario;
+  if (phaseFieldScenario === "sessile-droplet") {
+    bottomWettingModel.value = "wall-free-energy";
+    bottomWettingModel.disabled = true;
+  }
   requiredElement("maximum-speed-row").hidden = false;
   requiredElement("non-finite-row").hidden = false;
   requiredElement("temperature-range-row").hidden = false;
@@ -416,6 +424,7 @@ if (phase2Enabled) {
   requiredElement("separation-row").hidden = !phase3Enabled;
   requiredElement("detached-mass-row").hidden = !phase3Enabled;
   requiredElement("bottom-contact-angle-row").hidden = !phase3Enabled;
+  requiredElement("bottom-wetting-model-row").hidden = !phase3Enabled;
   requiredElement("bottom-wax-mass-row").hidden = !phase3Enabled;
   requiredElement("total-momentum-row").querySelector("dt")!.textContent =
     phaseFieldScenario === "liquid-motion"
@@ -523,7 +532,9 @@ const renderInfo = (info: ProbeInfo): void => {
   probeInfo = info;
   requiredElement("grid-size").textContent =
     `${runtime.width} × ${runtime.height}`;
-  requiredElement("pass-count").textContent = String(runtime.passesPerStep);
+  requiredElement("pass-count").textContent = String(
+    phase2Solver?.getPassesPerStep() ?? runtime.passesPerStep,
+  );
   requiredElement("field-memory").textContent = formatBytes(
     info.fieldMemoryBytes,
   );
@@ -939,7 +950,7 @@ const downloadBenchmarkReport = (): void => {
     info: probeInfo,
     gridWidth: runtime.width,
     gridHeight: runtime.height,
-    passesPerStep: runtime.passesPerStep,
+    passesPerStep: phase2Solver?.getPassesPerStep() ?? runtime.passesPerStep,
     workgroupSize: runtime.workgroupSize,
     canvasWidth: canvas.width,
     canvasHeight: canvas.height,
@@ -1020,7 +1031,8 @@ const updateTemperatureCflGuard = (): void => {
   const effectiveSubsteps =
     phase2Solver?.getEffectiveTemperatureSubsteps() ?? 1;
   requiredElement("pass-count").textContent = String(
-    effectiveSubsteps + 3 + (enabled ? 1 : 0),
+    phase2Solver?.getPassesPerStep() ??
+      effectiveSubsteps + 3 + (enabled ? 1 : 0),
   );
   requiredElement("temperature-substeps-effective").textContent =
     `${effectiveSubsteps} (dt ${(1 / effectiveSubsteps).toFixed(3)})`;
@@ -1035,6 +1047,33 @@ const updateTemperatureCflGuard = (): void => {
 temperatureCflGuard.addEventListener("change", updateTemperatureCflGuard);
 temperatureCflTarget.addEventListener("input", updateTemperatureCflGuard);
 temperatureSubsteps.addEventListener("change", updateTemperatureCflGuard);
+
+const updateBottomWettingModel = (announce = true): void => {
+  const model = bottomWettingModel.value as BottomWettingModel;
+  if (model !== "legacy" && model !== "wall-free-energy") {
+    throw new Error("Unsupported bottom wetting model selection.");
+  }
+  phase2Solver?.setBottomWettingModel(model);
+  const experimental = model === "wall-free-energy";
+  requiredElement("bottom-wetting-model-status").textContent = experimental
+    ? "Experimental mass-compensated wall free energy. It adds two compute passes and has not yet passed x1/x2 floor-contact and Normal detachment/rise acceptance."
+    : "Default compatibility path. It preserves the previously playable floor-contact behavior and lower pass count, but is not a strict impermeable or mass-conserving wall.";
+  requiredElement("bottom-wetting-model-metric").textContent = experimental
+    ? "Wall free energy · Experimental"
+    : "Legacy · Playable compatibility";
+  requiredElement("pass-count").textContent = String(
+    phase2Solver?.getPassesPerStep() ?? runtime.passesPerStep,
+  );
+  if (announce) {
+    status.textContent = experimental
+      ? "Selected experimental mass-compensated wall-free-energy boundary. Simulation state was preserved."
+      : "Selected legacy playable wetting boundary. Simulation state was preserved.";
+  }
+};
+
+bottomWettingModel.addEventListener("change", () =>
+  updateBottomWettingModel(true),
+);
 
 const updatePhase3ThermalBoundary = (): void => {
   const heaterCenterX = Number(heaterPosition.value);
@@ -1194,6 +1233,8 @@ const renderPhaseInstability = (report: PhaseFieldInstabilityReport): void => {
   retimingFailure.textContent = JSON.stringify(
     {
       reason: "GPU non-finite diagnostics triggered automatic pause",
+      bottomWettingModel:
+        phase2Solver?.getBottomWettingModel() ?? bottomWettingModel.value,
       retimingMultiplier: derivedParameters.multiplier,
       baseParameters: readRetimingBaseParameters(),
       // These float32 values come from the same resolver used to populate the
@@ -1303,6 +1344,7 @@ const start = async (): Promise<void> => {
         liquidMotionInitialization,
       );
       if (phase3Enabled) {
+        updateBottomWettingModel(false);
         updatePhase3ThermalBoundary();
         updateTemperatureCflGuard();
       }

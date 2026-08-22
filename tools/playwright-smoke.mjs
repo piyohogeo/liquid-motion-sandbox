@@ -218,6 +218,7 @@ const normalizeSample = (elapsedMilliseconds, raw) => {
       ? numericPrefix(raw.bottomContactAngle)
       : null,
     bottomWaxMass: phase3Enabled ? numericPrefix(raw.bottomWaxMass) : null,
+    bottomWettingModel: phase3Enabled ? raw.bottomWettingModel : null,
     retimingFailure: raw.retimingFailure,
   };
 };
@@ -291,6 +292,7 @@ try {
         detachedMass: text("#detached-mass"),
         bottomContactAngle: text("#bottom-contact-angle-metric"),
         bottomWaxMass: text("#bottom-wax-mass"),
+        bottomWettingModel: text("#bottom-wetting-model-metric"),
       };
     });
   let resetState = null;
@@ -434,6 +436,7 @@ try {
           buoyancyStrength: value("#buoyancy-strength"),
           surfaceTension: value("#surface-tension"),
           bottomContactAngle: value("#bottom-contact-angle"),
+          bottomWettingModel: value("#bottom-wetting-model"),
           carrierRelaxationTime: value("#carrier-relaxation-time"),
           waxRelaxationTime: value("#wax-relaxation-time"),
           parameterRetiming: value("#parameter-retiming"),
@@ -483,6 +486,10 @@ try {
       canvasBounds.y + canvasBounds.height * 0.6,
     );
     const coolStatus = await page.locator("#pointer-tool-status").textContent();
+    await page
+      .locator("#bottom-wetting-model")
+      .selectOption("wall-free-energy");
+    const beforeStateReset = await readParameters();
     await page.locator("#reset-state").click();
     const afterStateReset = await readParameters();
     const stateResetStep = await readStep();
@@ -507,12 +514,13 @@ try {
       pointerCoolApplied: coolStatus?.startsWith("Cooled locally") ?? false,
       stateResetReturnedToStepZero: stateResetStep === 0,
       stateResetPreservedParameters:
-        JSON.stringify(defaultParameters) === JSON.stringify(afterStateReset),
+        JSON.stringify(beforeStateReset) === JSON.stringify(afterStateReset),
       fullResetRestoredDefaults:
         JSON.stringify(defaultParameters) === JSON.stringify(afterFullReset),
       nonFiniteAutomaticStop:
         "not triggered by the finite default recipe; failure path remains covered by focused diagnostics tests",
       defaultParameters,
+      beforeStateReset,
     };
   }
   if (phase3CompletionValidation) {
@@ -559,6 +567,7 @@ try {
         buoyancyStrength: value("#buoyancy-strength"),
         surfaceTension: value("#surface-tension"),
         bottomContactAngle: value("#bottom-contact-angle"),
+        bottomWettingModel: value("#bottom-wetting-model"),
         carrierRelaxationTime: value("#carrier-relaxation-time"),
         waxRelaxationTime: value("#wax-relaxation-time"),
         parameterRetiming: value("#parameter-retiming"),
@@ -811,6 +820,7 @@ try {
         detachedMass: text("#detached-mass"),
         bottomContactAngle: text("#bottom-contact-angle-metric"),
         bottomWaxMass: text("#bottom-wax-mass"),
+        bottomWettingModel: text("#bottom-wetting-model-metric"),
         retimingFailure:
           document.querySelector("#retiming-failure") instanceof HTMLElement &&
           !document.querySelector("#retiming-failure").hidden
@@ -962,6 +972,7 @@ try {
         detachedMass: text("#detached-mass"),
         bottomContactAngle: text("#bottom-contact-angle-metric"),
         bottomWaxMass: text("#bottom-wax-mass"),
+        bottomWettingModel: text("#bottom-wetting-model-metric"),
       },
       adapter: Object.fromEntries(
         adapterRows.map(({ label, value }) => [label, value]),

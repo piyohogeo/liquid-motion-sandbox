@@ -19,7 +19,11 @@ const base = {
   coolingResponseTime: 70,
 };
 
-const createUniforms = (multiplier: 1 | 2, scenario = "liquid-motion") =>
+const createUniforms = (
+  multiplier: 1 | 2,
+  scenario = "liquid-motion",
+  bottomWettingModel: "legacy" | "wall-free-energy" = "legacy",
+) =>
   createPhaseFieldUniformData({
     scenario,
     gridWidth: 256,
@@ -30,7 +34,8 @@ const createUniforms = (multiplier: 1 | 2, scenario = "liquid-motion") =>
     heaterCenterX: 0.5,
     heaterWidth: 0.7,
     sideTemperature: 0.4,
-    bottomContactAngleCotangent: 1,
+    bottomWettingCoefficient: -0.5,
+    bottomWettingModel,
     interfaceWidthCells: 6,
   });
 
@@ -50,6 +55,8 @@ describe("phase-field GPU parameter uniforms", () => {
     expect(phase.getFloat32(12, true)).toBeCloseTo(0.1, 7);
     expect(flow.getFloat32(60, true)).toBe(40);
     expect(flow.getFloat32(64, true)).toBe(70);
+    expect(material.getFloat32(40, true)).toBe(-0.5);
+    expect(phase.getFloat32(28, true)).toBe(-0.5);
   });
 
   it("writes carrier tau 1.5 and every x2 retimed value to GPU uniforms", () => {
@@ -105,8 +112,16 @@ describe("phase-field GPU parameter uniforms", () => {
       phase: PHASE_BOUNDARY_MODE.neutralNoFlux,
     });
     expect(boundaryMode("liquid-motion")).toEqual({
-      material: PHASE_BOUNDARY_MODE.bottomWetting,
-      phase: PHASE_BOUNDARY_MODE.bottomWetting,
+      material: PHASE_BOUNDARY_MODE.bottomWettingLegacy,
+      phase: PHASE_BOUNDARY_MODE.bottomWettingLegacy,
+    });
+    const experimental = createUniforms(1, "liquid-motion", "wall-free-energy");
+    expect({
+      material: new DataView(experimental.material).getUint32(32, true),
+      phase: new DataView(experimental.phase).getUint32(24, true),
+    }).toEqual({
+      material: PHASE_BOUNDARY_MODE.bottomWallFreeEnergy,
+      phase: PHASE_BOUNDARY_MODE.bottomWallFreeEnergy,
     });
   });
 });

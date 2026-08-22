@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  bottomContactAngleCotangent,
-  bottomWallNormalGradient,
+  bottomWallEnergyCoefficient,
+  bottomWallFreeEnergyDensity,
+  bottomWallFreeEnergyNormalGradient,
+  bottomWallNormalAdvectivePhaseFlux,
+  conservativeVolumeDistributionWeight,
   DEFAULT_BOTTOM_WETTING_BOUNDARY,
   isImpermeablePhaseBoundaryMode,
   PHASE_BOUNDARY_MODE,
   samplePhaseWithBottomWetting,
   validateBottomWettingBoundary,
-  wallNormalConservativePhaseFlux,
 } from "./bottom-wetting-boundary";
 
 const grid = { width: 5, height: 4 };
@@ -20,9 +22,10 @@ const ramp = new Float64Array([
 describe("bottom Wax wetting boundary", () => {
   it("uses the provisional 15 degree Phase 3 default", () => {
     expect(DEFAULT_BOTTOM_WETTING_BOUNDARY.contactAngleDegrees).toBe(15);
+    expect(DEFAULT_BOTTOM_WETTING_BOUNDARY.model).toBe("legacy");
   });
 
-  it("defines only neutral mode as strict no-flux during the legacy rollback", () => {
+  it("defines neutral and wall-free-energy modes as impermeable", () => {
     expect(isImpermeablePhaseBoundaryMode(PHASE_BOUNDARY_MODE.periodic)).toBe(
       false,
     );
@@ -30,29 +33,40 @@ describe("bottom Wax wetting boundary", () => {
       isImpermeablePhaseBoundaryMode(PHASE_BOUNDARY_MODE.neutralNoFlux),
     ).toBe(true);
     expect(
-      isImpermeablePhaseBoundaryMode(PHASE_BOUNDARY_MODE.bottomWetting),
+      isImpermeablePhaseBoundaryMode(PHASE_BOUNDARY_MODE.bottomWettingLegacy),
     ).toBe(false);
+    expect(
+      isImpermeablePhaseBoundaryMode(PHASE_BOUNDARY_MODE.bottomWallFreeEnergy),
+    ).toBe(true);
   });
 
   it("reproduces neutral clamped ghost sampling exactly at 90 degrees", () => {
-    expect(bottomContactAngleCotangent(90)).toBe(0);
-    expect(samplePhaseWithBottomWetting(ramp, grid, 2, 4, 90)).toBe(
-      ramp[3 * grid.width + 2],
-    );
+    expect(bottomWallEnergyCoefficient(90, 6)).toBe(0);
+    expect(
+      samplePhaseWithBottomWetting(ramp, grid, 2, 4, 90, 6, "wall-free-energy"),
+    ).toBe(ramp[3 * grid.width + 2]);
   });
 
   it("points the wall gradient toward Wax wetting at 45 degrees", () => {
-    expect(bottomWallNormalGradient(0.25, 45)).toBeLessThan(0);
-    expect(samplePhaseWithBottomWetting(ramp, grid, 2, 4, 45)).toBeLessThan(
-      ramp[3 * grid.width + 2]!,
-    );
+    expect(bottomWallFreeEnergyNormalGradient(0.5, 45, 6)).toBeLessThan(0);
+    expect(
+      samplePhaseWithBottomWetting(ramp, grid, 2, 4, 45, 6, "wall-free-energy"),
+    ).toBeLessThan(ramp[3 * grid.width + 2]!);
   });
 
   it("reverses the wall gradient for Wax non-wetting at 135 degrees", () => {
-    expect(bottomWallNormalGradient(0.25, 135)).toBeGreaterThan(0);
-    expect(samplePhaseWithBottomWetting(ramp, grid, 2, 4, 135)).toBeGreaterThan(
-      ramp[3 * grid.width + 2]!,
-    );
+    expect(bottomWallFreeEnergyNormalGradient(0.5, 135, 6)).toBeGreaterThan(0);
+    expect(
+      samplePhaseWithBottomWetting(
+        ramp,
+        grid,
+        2,
+        4,
+        135,
+        6,
+        "wall-free-energy",
+      ),
+    ).toBeGreaterThan(ramp[3 * grid.width + 2]!);
   });
 
   it.each([
@@ -65,7 +79,7 @@ describe("bottom Wax wetting boundary", () => {
   ] as const)(
     "keeps the %s degree wall-gradient sign convention",
     (angle, sign) => {
-      const gradient = bottomWallNormalGradient(0.25, angle);
+      const gradient = bottomWallFreeEnergyNormalGradient(0.5, angle, 6);
       if (sign === 0) expect(gradient === 0).toBe(true);
       else expect(Math.sign(gradient)).toBe(sign);
     },
@@ -89,8 +103,8 @@ describe("bottom Wax wetting boundary", () => {
       );
   });
 
-  it("keeps conservative phase flux through the bottom wall at zero", () => {
-    expect(wallNormalConservativePhaseFlux()).toBe(0);
+  it("keeps normal phase advection through the bottom wall at zero", () => {
+    expect(bottomWallNormalAdvectivePhaseFlux()).toBe(0);
   });
 
   it("does not mutate or add phase mass when the angle changes", () => {
@@ -104,26 +118,71 @@ describe("bottom Wax wetting boundary", () => {
 
   it("keeps the wetting sign independent of diffuse-interface width", () => {
     for (const interfaceWidth of [3, 6, 12]) {
-      const tangentialGradient = 1 / interfaceWidth;
-      expect(bottomWallNormalGradient(tangentialGradient, 45)).toBeLessThan(0);
-      expect(bottomWallNormalGradient(tangentialGradient, 135)).toBeGreaterThan(
-        0,
-      );
+      expect(
+        bottomWallFreeEnergyNormalGradient(0.5, 45, interfaceWidth),
+      ).toBeLessThan(0);
+      expect(
+        bottomWallFreeEnergyNormalGradient(0.5, 135, interfaceWidth),
+      ).toBeGreaterThan(0);
     }
+  });
+
+  it("uses the diffuse profile derivative at the interface center", () => {
+    expect(bottomWallFreeEnergyNormalGradient(0.5, 60, 6)).toBeCloseTo(
+      -Math.cos(Math.PI / 3) / 6,
+    );
+    expect(Math.abs(bottomWallFreeEnergyNormalGradient(0, 45, 6))).toBe(0);
+    expect(Math.abs(bottomWallFreeEnergyNormalGradient(1, 45, 6))).toBe(0);
+  });
+
+  it("matches the derivative of the cubic wall free-energy density", () => {
+    const phase = 0.42;
+    const delta = 1e-6;
+    const numericalDerivative =
+      (bottomWallFreeEnergyDensity(phase + delta, 45, 6) -
+        bottomWallFreeEnergyDensity(phase - delta, 45, 6)) /
+      (2 * delta);
+    expect(numericalDerivative).toBeCloseTo(
+      bottomWallFreeEnergyNormalGradient(phase, 45, 6),
+      8,
+    );
+  });
+
+  it("uses a bounded conservative volume-distribution weight", () => {
+    expect(conservativeVolumeDistributionWeight(0)).toBe(0);
+    expect(conservativeVolumeDistributionWeight(0.5)).toBe(1);
+    expect(conservativeVolumeDistributionWeight(1)).toBe(0);
+    expect(conservativeVolumeDistributionWeight(-0.01)).toBe(0);
+    expect(conservativeVolumeDistributionWeight(1.01)).toBe(0);
   });
 
   it.each([Number.NaN, Number.POSITIVE_INFINITY, 0, 4.9, 165.1, 180])(
     "rejects invalid contact angle %s",
     (contactAngleDegrees) => {
       expect(() =>
-        validateBottomWettingBoundary({ contactAngleDegrees }),
+        validateBottomWettingBoundary({
+          contactAngleDegrees,
+          model: "legacy",
+        }),
       ).toThrow("Bottom contact angle");
     },
   );
 
   it("accepts the 5 degree lower bound", () => {
     expect(() =>
-      validateBottomWettingBoundary({ contactAngleDegrees: 5 }),
+      validateBottomWettingBoundary({
+        contactAngleDegrees: 5,
+        model: "legacy",
+      }),
     ).not.toThrow();
+  });
+
+  it("rejects an unknown boundary model", () => {
+    expect(() =>
+      validateBottomWettingBoundary({
+        contactAngleDegrees: 45,
+        model: "adhesion" as never,
+      }),
+    ).toThrow("Unsupported bottom wetting model");
   });
 });

@@ -398,7 +398,9 @@ whether added damping reduces travel enough to complete the thermal cycle.
 
 The independent-control browser check set carrier `tau = 0.9` and wax
 `tau = 1.5`, verified both displayed values, and retained a finite, passing
-four-pass Phase 3 workload.
+Phase 3 workload. The experimental wall-free-energy boundary raises its
+baseline from four to six passes; the default Legacy compatibility path
+remains at four.
 
 Surface tension is now an independent Phase 3 control with provisional default
 `0.02` and bounded lattice-unit range `[0, 0.02]`. It writes the capillary-force
@@ -408,28 +410,68 @@ retain their fixed `0.0005` reference value.
 
 ## Bottom Wax wetting and contact angle
 
-Phase 3 now has a bottom-only geometric contact-angle boundary. Contact angle
+Phase 3 exposes two named bottom-only contact-angle boundaries. The default is
+`Legacy wetting — Playable compatibility`; `Wall free energy — Experimental,
+mass-compensated` retains the new formulation for explicit comparison. Contact angle
 is measured through the Wax-like `phi = 1` phase: 90 degrees is neutral, values
 below 90 degrees are Wax-wetting, and values above 90 degrees are
 Wax-non-wetting. Grid coordinates increase downward, so the bottom outward
-normal is `(0, +1)` while `grad(phi)` points from carrier into Wax. With bottom
-tangential derivative `g_t`, the imposed outward derivative is
+normal is `(0, +1)` while `grad(phi)` points from carrier into Wax. For diffuse
+width `W`, the cubic wall energy and its natural boundary derivative are
 
 ```text
-g_n = -cot(theta) * abs(g_t)
+f_w(phi) = C(theta, W) * (phi^2 / 2 - phi^3 / 3)
+C(theta, W) = -4 cos(theta) / W
+g_n = d(phi)/d(n_wall) = d(f_w)/d(phi)
+    = C(theta, W) * phi * (1 - phi)
 phi_ghost(k) = phi_wall + k * g_n
 ```
 
-for an outside ghost sample `k` lattice cells below the bottom row. A shared
-WGSL sampler generates this convention for both the Allen-Cahn interface normal
-and the collision pass curvature/capillary force. Neutral mode 1 is the
-verified no-flux boundary and returns zero complete phase flux at every
-physical face. Bottom-wetting mode 2 temporarily uses the contact-angle ghost
-together with its legacy wall-face flux evaluation path; it is not a verified
-impermeable or mass-conserving wetting boundary. Top and side ghost samples
-remain clamped neutral. Heater and non-heater
-bottom segments receive the same condition; temperature boundaries and D2Q9
-bounce-back are unchanged. No extra GPU pass or full-field readback was added.
+for an outside ghost sample `k` lattice cells below the bottom row. The
+polynomial is evaluated with `phi` projected to `[0, 1]` only inside the wall
+energy; the phase field itself is not clamped or rewritten. This keeps the wall
+energy stationary in either pure phase despite small solver overshoot. At 90
+degrees `C` is stored as exact zero. A shared WGSL sampler supplies the same
+ghost convention to the Allen-Cahn normal and the curvature/capillary force.
+
+Mode 1 remains the verified neutral no-flux wall. Legacy mode 2 uses the
+geometric ghost relation `g_n = -cot(theta) abs(g_t)` and the historical
+complete wall-face flux path. It preserves the previously playable floor
+contact and four-pass baseline, but it is not a strict impermeable or validated
+mass-conserving boundary. The old wall flux may unintentionally provide part of
+the visible attachment.
+
+In experimental mode 3, top and side phase faces are impermeable, bottom normal advection is zero, and only the
+nonhomogeneous wall-energy regularization flux is evaluated at the bottom. As
+expected for a second-order Allen-Cahn contact-angle condition, that Neumann
+term alone changes integrated phase. Each fixed step therefore measures its
+bottom-wall increment and applies the two-phase conservative-volume
+distribution Lagrange correction
+
+```text
+q(phi) = max(0, 4 phi (1 - phi))
+delta_phi_i = -DeltaM_wall * q(phi_i) / sum_j q(phi_j).
+```
+
+The bottom increment uses signed fixed-point GPU reduction at scale `2^24`;
+the nonnegative weight uses scale `2^12`. Reset and correction add two compute
+dispatches, so this selected path uses six passes per fixed step. There is no
+full-field CPU readback, Wax injection, phase pinning, body force, precursor
+film, or position-tracking adhesion. Heater and non-heater bottom segments use
+the same condition; temperature boundaries and D2Q9 bounce-back are unchanged.
+
+The implemented scope is the two-phase contact-angle boundary plus
+volume-distribution Lagrange compensation. It does not add the source paper's
+auxiliary consistent mass-flux solve or couple that flux into D2Q9 momentum.
+Consequently these measurements establish phase-mass compensation for the
+current small density contrast; they are not a full large-density-ratio or
+energy-stability validation of the published formulation.
+
+The `Bottom wetting model` control changes the live uniform and pass path
+without resetting phase, temperature, momentum, or simulation step. The
+diagnostics identify the selected model. `Reset state only` preserves it;
+`Reset parameters & state` returns to Legacy. Recipe version 4 serializes the
+model, while versions 1 through 3 migrate to Legacy.
 
 The `Bottom contact angle` physical wall control accepts 5 through 165 degrees
 in 5-degree increments and updates both uniforms without resetting phase,
@@ -437,15 +479,49 @@ temperature, momentum, or simulation step. `Reset state only` preserves it.
 The full page reset returns to the provisional 15-degree Wax-wetting value.
 This direct exploration choice supersedes the earlier 90-degree compatibility
 default, but reattachment followed by natural reheating and detachment is still
-unverified. A future recipe codec should store it with physical wall settings;
-no interim storage format was introduced.
+unverified.
 
-CPU tests fix the sign convention, exact 90-degree neutral sampling, 45/135
-gradient directions, unchanged top/side ghosts, zero wall flux, unchanged
-uniform `phi = 0` and `phi = 1`, non-mutating sampling, interface-width sign
-independence, and rejection of non-finite or out-of-range angles.
+CPU tests fix the wall normal and sign convention, cubic-energy derivative,
+exact 90-degree neutral sampling, 45/135 gradient directions, unchanged
+top/side ghosts, zero normal advection, unchanged uniform `phi = 0` and
+`phi = 1`, conservative Lagrange redistribution, interface-width convention,
+and rejection of non-finite or out-of-range angles.
 
-### Sessile-droplet GPU validation
+### Experimental wall-free-energy GPU validation
+
+At Low, the default flat layer remained finite through 301,634 steps. Three
+consecutive compact samples first confirmed complete separation at step
+296,514; post-separation rise was not observed before the run ended. Worst
+absolute relative phase-mass drift was `4.212e-6`, phase range was
+`[0, 1.002309]`, maximum speed was `0.08206`, and non-finite/browser/WebGPU
+error counts were zero. At the final sample, bottom phase mass was `255.632`.
+This establishes mass-conserving detachment for the new boundary, but it does
+not replace the prior Normal 30-minute exit run or prove a repeat cycle.
+
+A discrete variant that also quantized each distributed `q(phi)` numerator to
+`2^-12` reduced 50,000-step drift to `-7.665e-7`, but did not completely detach
+by 302,403 steps despite reaching a 1.17% neck. It is rejected because it
+changes the stated continuous volume-distribution weight and produced a visible
+detachment regression. This sensitivity is a reminder that the long trajectory
+is chaotic; the retained model is identified by its equation, not by tuning a
+hidden attachment term.
+
+Normal flat-layer smoke reached step 11,648 with drift `-3.962e-7`, phase range
+`[0, 1.004094]`, maximum speed `0.05733`, zero non-finite/browser/WebGPU errors,
+and about `1.36 ms` per fixed step under Time scale 64x. The requested 3,840
+steps/s was not sustainable; about 719 steps/s was measured. Normal Time scale
+1x remained playable at 59.9 display FPS and 59.9 physical steps/s.
+
+Sessile droplets after roughly 20,000 Low steps measured 28.4, 47.9, 90.4,
+and 132.8 degrees for targets 15, 45, 90, and 135 degrees. Absolute mass drift
+was at most `9.974e-6`, maximum parasitic speed at most `3.556e-4`, and all
+fields were finite. At Normal after roughly 10,000 steps, the corresponding
+measurements were 33.9, 50.1, 90.2, and 130.2 degrees, with absolute drift at
+most `1.662e-6`. The 15-degree strong-wetting target remains resolution- and
+relaxation-sensitive and is not claimed to meet a tight calibrated-angle
+tolerance.
+
+### Superseded geometric-boundary validation
 
 `?solver=phase3&case=sessile-droplet` initializes a radius-60 Low-cell
 90-degree semicircle touching the bottom wall, with zero gravity, zero
@@ -491,27 +567,25 @@ with zero non-finite cells. A 45-degree flat-layer Phase 3 smoke test also
 passed at Low and Normal: both sustained 59.9 FPS/steps per second, used four
 passes, and reported drift `-1.232e-6` / `-1.101e-5`, respectively.
 
-### Temporary rollback of the mode-2 complete phase-flux correction
+### Legacy compatibility path and the temporary mode-2 rollback
 
 The attempted impermeable-wall correction made both neutral mode 1 and
 bottom-wetting mode 2 return zero complete phase flux at physical faces. User
 testing then exposed a visible regression: Wax at 15 degrees detached from the
-floor in previously floor-contacting x1 and x2 recipes. The current wetting
-model has no wall free-energy or named Bottom adhesion term to replace whatever
-attachment the old mode-2 wall flux supplied. The correction is therefore
-limitedly rolled back: mode 1 remains strict and verified no-flux, while mode 2
-again evaluates the complete wall-face expression from the clamped wall
-velocity and contact-angle ghost phase. Periodic mode still wraps.
+floor in previously floor-contacting x1 and x2 recipes. At that time the model
+had no wall free-energy or named Bottom adhesion term to replace whatever
+attachment the old mode-2 wall flux supplied. Mode 2 was therefore temporarily
+rolled back to the complete legacy wall-face expression. That behavior is now
+retained as the explicitly labelled default compatibility path; the
+wall-free-energy plus Lagrange correction described above is opt-in.
 
 The contact-angle ghost sampler, `g_n = -cot(theta) * abs(g_t)` sign convention,
 gradient, interface normal, curvature, capillary force, and measured-angle
-diagnostics are unchanged. No phase pinning, Wax injection, hidden force,
-precursor film, or automatic physics retiming was added. Because the restored
-mode-2 flux can cross the nominal wall face, mode 2 must not be described as a
-strict impermeable or validated mass-conserving Physical boundary. It is a
-temporary compatibility state. A future mass-conserving wall free-energy
-condition or explicit, named and switchable Bottom adhesion model must replace
-this accidental coupling.
+diagnostics were retained during that rollback. No phase pinning, Wax injection,
+hidden force, precursor film, or automatic physics retiming was added. The
+legacy mode-2 flux is not a strict impermeable or validated mass-conserving
+Physical boundary. It is now the explicitly labelled product-default
+compatibility path while the experimental replacement remains opt-in.
 
 CPU reference tests exercise all four strict mode-1 wall directions with
 nonzero velocity and verify zero complete flux. Separate regression tests
@@ -608,7 +682,7 @@ retiming failure report and retains the last samples. Generated JSON,
 screenshots, and other machine-specific outputs stay under ignored
 `test-results/`; they are not source artifacts.
 
-### 2026-08-22 Normal-grid exit measurement
+### Historical 2026-08-22 Normal-grid measurement (superseded boundary)
 
 The measured recipe matched the product defaults: 16% horizontal bottom Wax
 layer, initial temperature `0.550`, heater center/width/temperature
@@ -674,13 +748,13 @@ default recipe. The finite default did not trigger automatic non-finite stop;
 that failure path remains covered by the focused diagnostic/report tests rather
 than by deliberately destabilizing this recipe.
 
-**Verdict: Playable Phase 3 checkpoint, not Phase 3 Complete.** The flat layer,
+**Historical verdict: Playable Phase 3 checkpoint, not Phase 3 Complete.** The flat layer,
 unassisted natural separation, subsequent upward movement, finite-through-rise
 state, reproducible `64x` path, Normal `1x` playability, and measured performance
-requirements are demonstrated. Completion is blocked by large long-run
-phase-mass drift and the absence of a defined accepted drift limit. A
-mass-conserving wetting/adhesion boundary must replace the temporary mode-2
-wall-flux behavior before promoting this checkpoint to Complete.
+requirements were demonstrated for that implementation. Completion was blocked
+by large long-run phase-mass drift and the absence of a defined accepted drift
+limit. The temporary mode-2 wall flux has now been replaced, so this historical
+run does not by itself qualify the current implementation for Phase 3 exit.
 
 The reported heater-bridge state was not reproduced as a deterministic case in
 this checkpoint. Falling-Wax reattachment, removal of a long-lived heater
@@ -842,8 +916,8 @@ heat-transfer coefficients. They remain constant throughout a run and do not
 script a heating cycle. CPU tests cover the exponential conversion at multiple
 timesteps, the fixed-temperature limit, interpolation, bounds, and localized
 boundary targets. Playwright verified both live controls together with pause,
-single-step, and pointer heat/cool operations. The GPU path retains four passes
-per step and 12 MiB of primary Low-tier fields.
+single-step, and pointer heat/cool operations. The current Phase 3 GPU path uses
+six baseline passes per step and 12 MiB of primary Low-tier fields.
 
 Candidate M first widened Candidate K's fixed-temperature heater from 45% to
 80% with fixed-temperature boundaries. It heated through the density
@@ -1053,7 +1127,8 @@ when no finite samples exist. No temperature clamp is performed.
 
 Per-step dispatch count is `N + 3`, plus one optional diagnostic dispatch.
 The prepass uses the existing bounded compact readback path and does not add a
-full-field CPU readback. Recipe version 3 stores diagnostics enabled/target and
+full-field CPU readback. Recipe version 4 stores the boundary model,
+diagnostics enabled/target, and
 Auto/Manual substep settings. Legacy version 2 guard-On migrates to diagnostics
 On plus Auto; it never re-enables the removed limiter.
 
@@ -1229,8 +1304,8 @@ Resume, pointer heat/cool, and subsequent return to 1x worked without errors.
 A paused reset check changed to 2x before reload and returned to the deterministic
 step-zero field at the default 1x.
 
-A 30-second headless Playwright run on the development NVIDIA Ampere adapter
-confirmed the Normal grid, four passes per physical step, and 44 MiB of primary
+A pre-wall-energy 30-second headless Playwright run on the development NVIDIA
+Ampere adapter confirmed the Normal grid, four passes per physical step, and 44 MiB of primary
 GPU-resident fields. It sustained 59.9 display FPS and 59.9 submitted steps/s;
 the timestamp query reported 0.33 ms per GPU step. The run ended with zero
 non-finite cells and no console, page, failed-request, or WebGPU validation

@@ -120,6 +120,10 @@
               <dt>Measured bottom contact angle</dt>
               <dd id="bottom-contact-angle-metric">Unavailable</dd>
             </div>
+            <div id="bottom-wetting-model-row" hidden>
+              <dt>Bottom wetting model</dt>
+              <dd id="bottom-wetting-model-metric">Legacy compatibility</dd>
+            </div>
             <div id="bottom-wax-mass-row" hidden>
               <dt>Bottom-contact Wax mass</dt>
               <dd id="bottom-wax-mass">Unavailable</dd>
@@ -451,6 +455,22 @@
               <output id="surface-tension-value">2.00e-2</output>
             </label>
             <label>
+              Bottom wetting model
+              <select id="bottom-wetting-model">
+                <option value="legacy" selected>
+                  Legacy wetting — Playable compatibility
+                </option>
+                <option value="wall-free-energy">
+                  Wall free energy — Experimental, mass-compensated
+                </option>
+              </select>
+            </label>
+            <p id="bottom-wetting-model-status" class="control-status">
+              Default compatibility path. It preserves the previously playable
+              floor-contact behavior and lower pass count, but is not a strict
+              impermeable or mass-conserving wall.
+            </p>
+            <label>
               Bottom contact angle
               <input
                 id="bottom-contact-angle"
@@ -464,8 +484,8 @@
             </label>
             <p class="control-status">
               Contact angle measured through the Wax-like phase. Lower angles
-              make Wax preferentially wet and spread along the bottom wall. This
-              does not add Wax mass.
+              make Wax preferentially wet and spread along the bottom wall. The
+              selected boundary model does not add an adhesion force.
             </p>
             <label>
               Carrier relaxation time (τ)

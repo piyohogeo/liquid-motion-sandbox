@@ -1,6 +1,9 @@
 export interface BottomWettingBoundary {
   contactAngleDegrees: number;
+  model: BottomWettingModel;
 }
+
+export type BottomWettingModel = "legacy" | "wall-free-energy";
 
 export interface BottomWettingGrid {
   width: number;
@@ -10,7 +13,8 @@ export interface BottomWettingGrid {
 export const PHASE_BOUNDARY_MODE = {
   periodic: 0,
   neutralNoFlux: 1,
-  bottomWetting: 2,
+  bottomWettingLegacy: 2,
+  bottomWallFreeEnergy: 3,
 } as const;
 
 export type PhaseBoundaryMode =
@@ -18,12 +22,15 @@ export type PhaseBoundaryMode =
 
 export const isImpermeablePhaseBoundaryMode = (
   mode: PhaseBoundaryMode,
-): boolean => mode === PHASE_BOUNDARY_MODE.neutralNoFlux;
+): boolean =>
+  mode === PHASE_BOUNDARY_MODE.neutralNoFlux ||
+  mode === PHASE_BOUNDARY_MODE.bottomWallFreeEnergy;
 
 export const MIN_BOTTOM_CONTACT_ANGLE_DEGREES = 5;
 export const MAX_BOTTOM_CONTACT_ANGLE_DEGREES = 165;
 export const DEFAULT_BOTTOM_WETTING_BOUNDARY: BottomWettingBoundary = {
   contactAngleDegrees: 15,
+  model: "legacy",
 };
 
 export const validateBottomWettingBoundary = (
@@ -38,22 +45,82 @@ export const validateBottomWettingBoundary = (
       `Bottom contact angle must be finite and between ${MIN_BOTTOM_CONTACT_ANGLE_DEGREES} and ${MAX_BOTTOM_CONTACT_ANGLE_DEGREES} degrees.`,
     );
   }
+  if (boundary.model !== "legacy" && boundary.model !== "wall-free-energy") {
+    throw new Error("Unsupported bottom wetting model.");
+  }
 };
 
 export const bottomContactAngleCotangent = (angleDegrees: number): number => {
-  validateBottomWettingBoundary({ contactAngleDegrees: angleDegrees });
+  validateBottomWettingBoundary({
+    contactAngleDegrees: angleDegrees,
+    model: "legacy",
+  });
   if (angleDegrees === 90) return 0;
   const radians = (angleDegrees * Math.PI) / 180;
   return Math.cos(radians) / Math.sin(radians);
 };
 
+export const bottomWallEnergyCoefficient = (
+  angleDegrees: number,
+  interfaceWidth: number,
+): number => {
+  validateBottomWettingBoundary({
+    contactAngleDegrees: angleDegrees,
+    model: "wall-free-energy",
+  });
+  if (!Number.isFinite(interfaceWidth) || interfaceWidth <= 0) {
+    throw new Error("Bottom wall interface width must be finite and positive.");
+  }
+  if (angleDegrees === 90) return 0;
+  const radians = (angleDegrees * Math.PI) / 180;
+  return (-4 * Math.cos(radians)) / interfaceWidth;
+};
+
 // Grid y increases downward, so the bottom-wall outward normal is (0, +1).
 // The phase normal points from carrier (phi=0) into Wax (phi=1).
-export const bottomWallNormalGradient = (
+export const bottomWallFreeEnergyNormalGradient = (
+  phase: number,
+  angleDegrees: number,
+  interfaceWidth: number,
+): number => {
+  if (!Number.isFinite(phase)) {
+    throw new Error("Bottom wall phase must be finite.");
+  }
+  const boundedPhase = Math.min(1, Math.max(0, phase));
+  return (
+    bottomWallEnergyCoefficient(angleDegrees, interfaceWidth) *
+    boundedPhase *
+    (1 - boundedPhase)
+  );
+};
+
+export const bottomWallLegacyNormalGradient = (
   tangentialGradient: number,
   angleDegrees: number,
 ): number =>
   -bottomContactAngleCotangent(angleDegrees) * Math.abs(tangentialGradient);
+
+export const bottomWallFreeEnergyDensity = (
+  phase: number,
+  angleDegrees: number,
+  interfaceWidth: number,
+): number => {
+  if (!Number.isFinite(phase)) {
+    throw new Error("Bottom wall phase must be finite.");
+  }
+  const boundedPhase = Math.min(1, Math.max(0, phase));
+  return (
+    bottomWallEnergyCoefficient(angleDegrees, interfaceWidth) *
+    (0.5 * boundedPhase ** 2 - boundedPhase ** 3 / 3)
+  );
+};
+
+export const conservativeVolumeDistributionWeight = (phase: number): number => {
+  if (!Number.isFinite(phase)) {
+    throw new Error("Phase compensation weight requires a finite phase.");
+  }
+  return Math.max(0, 4 * phase * (1 - phase));
+};
 
 export const samplePhaseWithBottomWetting = (
   phase: ArrayLike<number>,
@@ -61,9 +128,11 @@ export const samplePhaseWithBottomWetting = (
   x: number,
   y: number,
   angleDegrees: number,
+  interfaceWidth = 6,
+  model: BottomWettingModel = "legacy",
 ): number => {
   validateGrid(grid, phase.length);
-  validateBottomWettingBoundary({ contactAngleDegrees: angleDegrees });
+  validateBottomWettingBoundary({ contactAngleDegrees: angleDegrees, model });
   if (!Number.isInteger(x) || !Number.isInteger(y))
     throw new Error("Phase sample coordinates must be integers.");
 
@@ -73,36 +142,62 @@ export const samplePhaseWithBottomWetting = (
   if (y < grid.height) return clamped;
 
   const wallY = grid.height - 1;
-  const westX = Math.max(0, resolvedX - 1);
-  const eastX = Math.min(grid.width - 1, resolvedX + 1);
-  const west = finitePhaseAt(phase, wallY * grid.width + westX);
-  const east = finitePhaseAt(phase, wallY * grid.width + eastX);
-  const tangentialGradient = 0.5 * (east - west);
   const outwardDistance = y - wallY;
+  if (model === "legacy") {
+    const westX = Math.max(0, resolvedX - 1);
+    const eastX = Math.min(grid.width - 1, resolvedX + 1);
+    const west = finitePhaseAt(phase, wallY * grid.width + westX);
+    const east = finitePhaseAt(phase, wallY * grid.width + eastX);
+    const tangentialGradient = 0.5 * (east - west);
+    return (
+      clamped +
+      outwardDistance *
+        bottomWallLegacyNormalGradient(tangentialGradient, angleDegrees)
+    );
+  }
   return (
     clamped +
-    outwardDistance * bottomWallNormalGradient(tangentialGradient, angleDegrees)
+    outwardDistance *
+      bottomWallFreeEnergyNormalGradient(clamped, angleDegrees, interfaceWidth)
   );
 };
 
-export const wallNormalConservativePhaseFlux = (): 0 => 0;
+export const bottomWallNormalAdvectivePhaseFlux = (): 0 => 0;
 
 export const createBottomWettingPhaseSamplerWgsl = (configuration: {
   gridExpression: string;
   boundaryModeExpression: string;
-  cotangentExpression: string;
+  wettingCoefficientExpression: string;
   phaseArrayName: string;
 }): string => `
 const PHASE_BOUNDARY_PERIODIC: u32 = ${PHASE_BOUNDARY_MODE.periodic}u;
 const PHASE_BOUNDARY_NEUTRAL_NO_FLUX: u32 = ${PHASE_BOUNDARY_MODE.neutralNoFlux}u;
-const PHASE_BOUNDARY_BOTTOM_WETTING: u32 = ${PHASE_BOUNDARY_MODE.bottomWetting}u;
+const PHASE_BOUNDARY_BOTTOM_WETTING_LEGACY: u32 = ${PHASE_BOUNDARY_MODE.bottomWettingLegacy}u;
+const PHASE_BOUNDARY_BOTTOM_WALL_FREE_ENERGY: u32 = ${PHASE_BOUNDARY_MODE.bottomWallFreeEnergy}u;
 
-fn crossesNeutralNoFluxPhaseBoundary(a: vec2<i32>, b: vec2<i32>) -> bool {
+fn crossesPhysicalPhaseBoundary(a: vec2<i32>, b: vec2<i32>) -> bool {
   let dimensions = vec2<i32>(${configuration.gridExpression});
-  return ${configuration.boundaryModeExpression} == PHASE_BOUNDARY_NEUTRAL_NO_FLUX && (
+  return (
     any(a < vec2<i32>(0)) || any(a >= dimensions) ||
     any(b < vec2<i32>(0)) || any(b >= dimensions)
   );
+}
+
+fn crossesBottomWallFreeEnergyBoundary(a: vec2<i32>, b: vec2<i32>) -> bool {
+  let dimensions = vec2<i32>(${configuration.gridExpression});
+  return ${configuration.boundaryModeExpression} == PHASE_BOUNDARY_BOTTOM_WALL_FREE_ENERGY &&
+    crossesPhysicalPhaseBoundary(a, b) && (a.y >= dimensions.y || b.y >= dimensions.y);
+}
+
+fn crossesImpermeablePhaseBoundary(a: vec2<i32>, b: vec2<i32>) -> bool {
+  if (${configuration.boundaryModeExpression} == PHASE_BOUNDARY_PERIODIC) {
+    return false;
+  }
+  if (${configuration.boundaryModeExpression} == PHASE_BOUNDARY_BOTTOM_WETTING_LEGACY) {
+    return false;
+  }
+  return crossesPhysicalPhaseBoundary(a, b) &&
+    !crossesBottomWallFreeEnergyBoundary(a, b);
 }
 
 fn resolvedPhasePosition(position: vec2<i32>) -> vec2<u32> {
@@ -123,19 +218,29 @@ fn rawPhaseAt(position: vec2<i32>) -> f32 {
 fn phaseAt(position: vec2<i32>) -> f32 {
   let dimensions = vec2<i32>(${configuration.gridExpression});
   let clampedValue = rawPhaseAt(position);
-  if (${configuration.boundaryModeExpression} != PHASE_BOUNDARY_BOTTOM_WETTING || position.y < dimensions.y) {
+  let boundaryMode = ${configuration.boundaryModeExpression};
+  let usesBottomWetting = boundaryMode == PHASE_BOUNDARY_BOTTOM_WETTING_LEGACY ||
+    boundaryMode == PHASE_BOUNDARY_BOTTOM_WALL_FREE_ENERGY;
+  if (!usesBottomWetting || position.y < dimensions.y) {
     return clampedValue;
   }
   let wallY = dimensions.y - 1;
-  let wallX = clamp(position.x, 0, dimensions.x - 1);
-  let westX = max(wallX - 1, 0);
-  let eastX = min(wallX + 1, dimensions.x - 1);
-  let west = rawPhaseAt(vec2<i32>(westX, wallY));
-  let east = rawPhaseAt(vec2<i32>(eastX, wallY));
-  let tangentialGradient = 0.5 * (east - west);
+  if (boundaryMode == PHASE_BOUNDARY_BOTTOM_WETTING_LEGACY) {
+    let wallX = clamp(position.x, 0, dimensions.x - 1);
+    let westX = max(wallX - 1, 0);
+    let eastX = min(wallX + 1, dimensions.x - 1);
+    let west = rawPhaseAt(vec2<i32>(westX, wallY));
+    let east = rawPhaseAt(vec2<i32>(eastX, wallY));
+    let tangentialGradient = 0.5 * (east - west);
+    let outwardDistance = f32(position.y - wallY);
+    return clampedValue - outwardDistance *
+      ${configuration.wettingCoefficientExpression} * abs(tangentialGradient);
+  }
   let outwardDistance = f32(position.y - wallY);
-  return clampedValue - outwardDistance *
-    ${configuration.cotangentExpression} * abs(tangentialGradient);
+  let wallPhase = clamp(clampedValue, 0.0, 1.0);
+  let wallNormalGradient = ${configuration.wettingCoefficientExpression} *
+    wallPhase * (1.0 - wallPhase);
+  return clampedValue + outwardDistance * wallNormalGradient;
 }
 `;
 

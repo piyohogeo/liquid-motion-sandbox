@@ -3,18 +3,21 @@ import {
   validateTemperatureTransportSettings,
   type TemperatureTransportSettings,
 } from "../thermal/temperature-substeps";
+import type { BottomWettingModel } from "./bottom-wetting-boundary";
 
-export interface Phase3RecipeV3 {
-  version: 3;
+export interface Phase3RecipeV4 {
+  version: 4;
+  bottomWettingModel: BottomWettingModel;
   thermalCflDiagnosticsEnabled: boolean;
   thermalCflTarget: number;
   temperatureSubstepsMode: "auto" | "manual";
   manualTemperatureSubsteps: 1 | 2 | 4 | 8 | 16 | 32 | 64;
 }
-export type Phase3Recipe = Phase3RecipeV3;
+export type Phase3Recipe = Phase3RecipeV4;
 
 export const DEFAULT_PHASE3_RECIPE: Phase3Recipe = {
-  version: 3,
+  version: 4,
+  bottomWettingModel: "legacy",
   thermalCflDiagnosticsEnabled:
     DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.diagnosticsEnabled,
   thermalCflTarget: DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.cflTarget,
@@ -25,10 +28,19 @@ export const DEFAULT_PHASE3_RECIPE: Phase3Recipe = {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+function validateBottomWettingModel(
+  value: unknown,
+): asserts value is BottomWettingModel {
+  if (value !== "legacy" && value !== "wall-free-energy") {
+    throw new Error("Unsupported Phase 3 bottom wetting model.");
+  }
+}
 const recipeFromSettings = (
   settings: Readonly<TemperatureTransportSettings>,
+  bottomWettingModel: BottomWettingModel = "legacy",
 ): Phase3Recipe => ({
-  version: 3,
+  version: 4,
+  bottomWettingModel,
   thermalCflDiagnosticsEnabled: settings.diagnosticsEnabled,
   thermalCflTarget: settings.cflTarget,
   temperatureSubstepsMode: settings.substepsMode,
@@ -49,7 +61,7 @@ export const decodePhase3Recipe = (encoded: string): Phase3Recipe => {
     validateTemperatureTransportSettings(legacy);
     return recipeFromSettings(legacy);
   }
-  if (parsed.version !== 3)
+  if (parsed.version !== 3 && parsed.version !== 4)
     throw new Error("Unsupported Phase 3 recipe version.");
   const settings = {
     diagnosticsEnabled: parsed.thermalCflDiagnosticsEnabled,
@@ -58,7 +70,10 @@ export const decodePhase3Recipe = (encoded: string): Phase3Recipe => {
     manualSubsteps: parsed.manualTemperatureSubsteps,
   } as TemperatureTransportSettings;
   validateTemperatureTransportSettings(settings);
-  return recipeFromSettings(settings);
+  const bottomWettingModel =
+    parsed.version === 3 ? "legacy" : parsed.bottomWettingModel;
+  validateBottomWettingModel(bottomWettingModel);
+  return recipeFromSettings(settings, bottomWettingModel);
 };
 
 export const temperatureTransportSettingsFromRecipe = (
@@ -71,6 +86,7 @@ export const temperatureTransportSettingsFromRecipe = (
 });
 
 export const encodePhase3Recipe = (recipe: Readonly<Phase3Recipe>): string => {
+  validateBottomWettingModel(recipe.bottomWettingModel);
   validateTemperatureTransportSettings(
     temperatureTransportSettingsFromRecipe(recipe),
   );
