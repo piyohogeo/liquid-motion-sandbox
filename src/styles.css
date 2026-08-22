@@ -307,6 +307,10 @@ dd {
   white-space: nowrap;
 }
 
+.projection-diagnostics {
+  margin-top: 0.75rem;
+}
+
 .view-control label,
 .control-group label {
   display: grid;

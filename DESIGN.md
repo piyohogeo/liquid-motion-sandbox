@@ -152,6 +152,8 @@ The interface must support:
 
 Interface width and Allen–Cahn mobility are numerical controls, not material properties. They must be stored and presented separately from physical surface tension.
 
+The wall free-energy contact-angle boundary uses a periodic global Wax-mass projection (an Experimental / Sandbox numerical stabilization) rather than a per-step local Lagrange correction. The projection measures total phase mass on the GPU, compares it against the reset-time target, and re-distributes the error over the full-domain interface at a fixed simulation-step cadence (`Off`, `8`, or `16`). It is not local conservation, not a momentum-consistent mass flux, and not bottom adhesion; the wall free-energy path remains labelled Experimental until it is validated as a Physical boundary.
+
 ### 5.7 Thermal boundaries and heating
 
 Initial heating is a bottom heat-flux or temperature boundary with configurable width, horizontal position, and profile. Top and side cooling use fixed-temperature or heat-transfer-coefficient boundaries.

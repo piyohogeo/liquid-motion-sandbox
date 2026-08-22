@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  bottomWettingMassCorrectionShader,
-  bottomWettingMassResetShader,
   phaseFieldUpdateShader,
+  waxMassProjectionCorrectionShader,
+  waxMassProjectionPartialShader,
+  waxMassProjectionReduceShader,
 } from "./phase-field-shaders";
 
 describe("GPU conservative phase wall flux", () => {
@@ -36,14 +37,29 @@ describe("GPU conservative phase wall flux", () => {
     expect(phaseFieldUpdateShader).toContain("abs(tangentialGradient)");
   });
 
-  it("records and compensates the wall-induced mass change", () => {
-    expect(phaseFieldUpdateShader).toContain("wettingMass.rawIncrementFixed");
-    expect(phaseFieldUpdateShader).toContain("wettingMass.weightFixed");
-    expect(bottomWettingMassCorrectionShader).toContain(
-      "-massChange * weight / weightSum",
+  it("removes the per-step global wall-mass atomic from the phase update", () => {
+    expect(phaseFieldUpdateShader).not.toContain("rawIncrementFixed");
+    expect(phaseFieldUpdateShader).not.toContain("weightFixed");
+    expect(phaseFieldUpdateShader).not.toContain("atomicAdd");
+  });
+
+  it("projects mass through workgroup partial sums and a hierarchical reduction", () => {
+    expect(waxMassProjectionPartialShader).toContain(
+      "var<workgroup> partialMass",
     );
-    expect(bottomWettingMassResetShader).toContain(
-      "atomicStore(&wettingMass.rawIncrementFixed, 0)",
+    expect(waxMassProjectionPartialShader).toContain(
+      "4.0 * clamped * (1.0 - clamped)",
+    );
+    expect(waxMassProjectionReduceShader).toContain("reduceInputOffset");
+    expect(waxMassProjectionReduceShader).toContain("workgroup_size(64)");
+    expect(waxMassProjectionReduceShader).toContain(
+      "reduceOutputOffset + workgroup.x",
+    );
+    expect(waxMassProjectionReduceShader).not.toContain(
+      "reduceOutputOffset + id.x",
+    );
+    expect(waxMassProjectionCorrectionShader).toContain(
+      "massError * weight / totalWeight",
     );
   });
 });

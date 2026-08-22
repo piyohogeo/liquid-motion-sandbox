@@ -8,8 +8,10 @@ import {
   conservativeVolumeDistributionWeight,
   DEFAULT_BOTTOM_WETTING_BOUNDARY,
   isImpermeablePhaseBoundaryMode,
+  isWallFreeEnergyModel,
   PHASE_BOUNDARY_MODE,
   samplePhaseWithBottomWetting,
+  usesPeriodicMassProjection,
   validateBottomWettingBoundary,
 } from "./bottom-wetting-boundary";
 
@@ -184,5 +186,33 @@ describe("bottom Wax wetting boundary", () => {
         model: "adhesion" as never,
       }),
     ).toThrow("Unsupported bottom wetting model");
+  });
+
+  it("treats legacy-projection as the legacy ghost but projection-enabled", () => {
+    const ghostY = grid.height;
+    const legacy = samplePhaseWithBottomWetting(
+      ramp,
+      grid,
+      2,
+      ghostY,
+      45,
+      6,
+      "legacy",
+    );
+    const projected = samplePhaseWithBottomWetting(
+      ramp,
+      grid,
+      2,
+      ghostY,
+      45,
+      6,
+      "legacy-projection",
+    );
+    expect(projected).toBe(legacy);
+    expect(isWallFreeEnergyModel("legacy-projection")).toBe(false);
+    expect(isWallFreeEnergyModel("wall-free-energy")).toBe(true);
+    expect(usesPeriodicMassProjection("legacy")).toBe(false);
+    expect(usesPeriodicMassProjection("legacy-projection")).toBe(true);
+    expect(usesPeriodicMassProjection("wall-free-energy")).toBe(true);
   });
 });

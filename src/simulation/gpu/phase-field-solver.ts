@@ -49,18 +49,26 @@ import {
   bottomContactAngleCotangent,
   bottomWallEnergyCoefficient,
   DEFAULT_BOTTOM_WETTING_BOUNDARY,
+  usesPeriodicMassProjection,
   validateBottomWettingBoundary,
   type BottomWettingBoundary,
   type BottomWettingModel,
 } from "../phase-field/bottom-wetting-boundary";
+import {
+  DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
+  isWaxMassProjectionEnabled,
+  projectionDueAtStep,
+  validateWaxMassProjectionInterval,
+  WAX_MASS_PROJECTION_WEIGHT_EPSILON,
+  waxMassProjectionStepCount,
+  type WaxMassProjectionInterval,
+} from "../phase-field/wax-mass-projection";
 import {
   DEFAULT_LIQUID_MOTION_THERMAL_BOUNDARY,
   validateLiquidMotionThermalBoundary,
   type LiquidMotionThermalBoundary,
 } from "../thermal/liquid-motion-boundary";
 import {
-  bottomWettingMassCorrectionShader,
-  bottomWettingMassResetShader,
   phaseDependentCollisionShader,
   phaseFieldDiagnosticsShader,
   phaseFieldRenderShader,
@@ -68,6 +76,9 @@ import {
   phaseTemperatureTransportShader,
   temperatureAdvectionCflPrepassShader,
   temperatureInteractionShader,
+  waxMassProjectionCorrectionShader,
+  waxMassProjectionPartialShader,
+  waxMassProjectionReduceShader,
 } from "./phase-field-shaders";
 import { streamingShader } from "./single-phase-shaders";
 
@@ -76,7 +87,6 @@ export const PHASE_FIELD_HEIGHT = 512;
 export const PHASE_FIELD_NORMAL_WIDTH = 512;
 export const PHASE_FIELD_NORMAL_HEIGHT = 1024;
 export const PHASE_FIELD_PASSES_PER_STEP = 4;
-export const PHASE3_BOTTOM_WETTING_PASSES_PER_STEP = 6;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
 export const PHASE_FIELD_FIXED_TIMESTEP_SECONDS = 1 / 60;
 export const PHASE3_MAX_STEPS_PER_FRAME = 128;
@@ -84,7 +94,34 @@ const DIAGNOSTIC_U32_COUNT = 27;
 const DIAGNOSTIC_BYTES = DIAGNOSTIC_U32_COUNT * Uint32Array.BYTES_PER_ELEMENT;
 const ROW_DIAGNOSTIC_BYTES = 8;
 const CFL_STATISTICS_BYTES = 48;
+const PROJECTION_DIAGNOSTIC_BYTES = 16;
+const PROJECTION_REDUCE_WORKGROUP_SIZE = 64;
 export const DEFAULT_PHASE_FIELD_MOBILITY = 0.1;
+
+interface ProjectionLevels {
+  levelSizes: number[];
+  offsets: number[];
+  finalOffset: number;
+  totalEntries: number;
+}
+
+const computeProjectionLevels = (
+  grid: PhaseFieldGridSize,
+): ProjectionLevels => {
+  const workgroupsX = Math.ceil(grid.width / PHASE_FIELD_WORKGROUP_SIZE);
+  const workgroupsY = Math.ceil(grid.height / PHASE_FIELD_WORKGROUP_SIZE);
+  const levelSizes = [workgroupsX * workgroupsY];
+  while ((levelSizes[levelSizes.length - 1] ?? 1) > 1) {
+    levelSizes.push(Math.ceil((levelSizes[levelSizes.length - 1] ?? 1) / 64));
+  }
+  const offsets: number[] = [0];
+  for (let i = 1; i < levelSizes.length; i += 1) {
+    offsets.push((offsets[i - 1] ?? 0) + (levelSizes[i - 1] ?? 0));
+  }
+  const finalOffset = offsets[offsets.length - 1] ?? 0;
+  const totalEntries = finalOffset + (levelSizes[levelSizes.length - 1] ?? 1);
+  return { levelSizes, offsets, finalOffset, totalEntries };
+};
 
 export type PhaseFieldScenario =
   | "droplet-relaxation"
@@ -137,6 +174,20 @@ export interface PhaseFieldDiagnostics {
   } | null;
   thermalCfl: TemperatureCflDiagnostics;
   simulationStep: number;
+  projection: {
+    enabled: boolean;
+    interval: WaxMassProjectionInterval;
+    targetWaxMass: number;
+    latestPreProjectionMass: number | null;
+    latestPreProjectionMassError: number | null;
+    latestRequestedCorrection: number | null;
+    projectionCount: number;
+    maximumAbsolutePreProjectionError: number | null;
+    lastProjectionSimulationStep: number | null;
+    reductionDispatchesPerProjection: number;
+    correctionDispatchesPerProjection: number;
+    averageAdditionalDispatchesPerStep: number;
+  };
 }
 
 export interface PhaseFieldInstabilityReport {
@@ -158,8 +209,9 @@ export interface PhaseFieldGridSize {
 export class PhaseFieldSolver {
   private readonly context: GPUCanvasContext;
   private readonly updatePipeline: GPUComputePipeline;
-  private readonly wettingMassResetPipeline: GPUComputePipeline;
-  private readonly wettingMassCorrectionPipeline: GPUComputePipeline;
+  private readonly projectionPartialPipeline: GPUComputePipeline;
+  private readonly projectionReducePipeline: GPUComputePipeline;
+  private readonly projectionCorrectionPipeline: GPUComputePipeline;
   private readonly temperaturePipeline: GPUComputePipeline;
   private readonly temperatureCflPipeline: GPUComputePipeline;
   private readonly collisionPipeline: GPUComputePipeline;
@@ -169,7 +221,10 @@ export class PhaseFieldSolver {
   private readonly renderPipeline: GPURenderPipeline;
   private readonly phaseBuffers: [GPUBuffer, GPUBuffer];
   private readonly phaseCompensationBuffer: GPUBuffer;
-  private readonly wettingMassReductionBuffer: GPUBuffer;
+  private readonly projectionPartialBuffer: GPUBuffer;
+  private readonly projectionDiagnosticsBuffer: GPUBuffer;
+  private readonly projectionUniformBuffer: GPUBuffer;
+  private readonly projectionReduceUniformBuffers: GPUBuffer[];
   private readonly temperatureBuffers: [GPUBuffer, GPUBuffer];
   private readonly distributionBuffers: [GPUBuffer, GPUBuffer];
   private readonly phaseUniformBuffer: GPUBuffer;
@@ -182,11 +237,9 @@ export class PhaseFieldSolver {
   private readonly temperatureCflUniformBuffer: GPUBuffer;
   private readonly temperatureCflStatisticsBuffer: GPUBuffer;
   private readonly updateBindGroups: [GPUBindGroup, GPUBindGroup];
-  private readonly wettingMassResetBindGroup: GPUBindGroup;
-  private readonly wettingMassCorrectionBindGroups: [
-    GPUBindGroup,
-    GPUBindGroup,
-  ];
+  private readonly projectionPartialBindGroups: [GPUBindGroup, GPUBindGroup];
+  private readonly projectionReduceBindGroups: GPUBindGroup[];
+  private readonly projectionCorrectionBindGroups: [GPUBindGroup, GPUBindGroup];
   private readonly temperatureBindGroups: [
     [GPUBindGroup, GPUBindGroup],
     [GPUBindGroup, GPUBindGroup],
@@ -242,6 +295,14 @@ export class PhaseFieldSolver {
   private instabilityReported = false;
   private lastDiagnosticSimulationStep = 0;
   private lastHealthyDiagnostics: PhaseFieldDiagnostics | null = null;
+  private waxMassProjectionInterval: WaxMassProjectionInterval =
+    DEFAULT_WAX_MASS_PROJECTION_INTERVAL;
+  private targetWaxMass = 0;
+  private lastKnownPhaseMass: number | null = null;
+  private stepsSinceProjection = 0;
+  private projectionCount = 0;
+  private lastProjectionSimulationStep: number | null = null;
+  private readonly projectionLevels: ProjectionLevels;
   private temperatureTransportSettings: TemperatureTransportSettings = {
     ...DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS,
   };
@@ -263,6 +324,7 @@ export class PhaseFieldSolver {
           : 3,
       maxFrameDeltaSeconds: 0.1,
     });
+    this.projectionLevels = computeProjectionLevels(this.grid);
     const context = canvas.getContext("webgpu");
     if (!context) throw new Error("Could not create a WebGPU canvas context.");
     this.context = context;
@@ -278,11 +340,59 @@ export class PhaseFieldSolver {
       });
     this.phaseBuffers = [createField("Phase A"), createField("Phase B")];
     this.phaseCompensationBuffer = createField("Phase update compensation");
-    this.wettingMassReductionBuffer = device.createBuffer({
-      label: "Bottom wetting mass reduction",
-      size: 8,
+    this.projectionPartialBuffer = device.createBuffer({
+      label: "Wax mass projection partial sums",
+      size: this.projectionLevels.totalEntries * 8,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
+    this.projectionDiagnosticsBuffer = device.createBuffer({
+      label: "Wax mass projection diagnostics",
+      size: PROJECTION_DIAGNOSTIC_BYTES,
+      usage:
+        GPUBufferUsage.STORAGE |
+        GPUBufferUsage.COPY_SRC |
+        GPUBufferUsage.COPY_DST,
+    });
+    this.projectionUniformBuffer = device.createBuffer({
+      label: "Wax mass projection uniforms",
+      size: 48,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.projectionReduceUniformBuffers = [];
+    for (
+      let level = 0;
+      level < this.projectionLevels.levelSizes.length - 1;
+      level += 1
+    ) {
+      this.projectionReduceUniformBuffers.push(
+        device.createBuffer({
+          label: `Wax mass projection reduce uniforms ${level}`,
+          size: 48,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        }),
+      );
+    }
+    for (
+      let level = 0;
+      level < this.projectionLevels.levelSizes.length - 1;
+      level += 1
+    ) {
+      const uniformBuffer = this.projectionReduceUniformBuffers[level];
+      if (!uniformBuffer) {
+        throw new Error("Missing projection reduce uniform buffer.");
+      }
+      device.queue.writeBuffer(
+        uniformBuffer,
+        0,
+        this.createProjectionUniformData(
+          0,
+          0,
+          this.projectionLevels.offsets[level] ?? 0,
+          this.projectionLevels.levelSizes[level] ?? 0,
+          this.projectionLevels.offsets[level + 1] ?? 0,
+        ),
+      );
+    }
     this.temperatureBuffers = [
       createField("Phase 2 temperature A"),
       createField("Phase 2 temperature B"),
@@ -359,21 +469,30 @@ export class PhaseFieldSolver {
         module: device.createShaderModule({ code: phaseFieldUpdateShader }),
       },
     });
-    this.wettingMassResetPipeline = device.createComputePipeline({
-      label: "Bottom wetting mass reduction reset",
+    this.projectionPartialPipeline = device.createComputePipeline({
+      label: "Wax mass projection partial reduction",
       layout: "auto",
       compute: {
         module: device.createShaderModule({
-          code: bottomWettingMassResetShader,
+          code: waxMassProjectionPartialShader,
         }),
       },
     });
-    this.wettingMassCorrectionPipeline = device.createComputePipeline({
-      label: "Bottom wetting Lagrange mass correction",
+    this.projectionReducePipeline = device.createComputePipeline({
+      label: "Wax mass projection hierarchical reduction",
       layout: "auto",
       compute: {
         module: device.createShaderModule({
-          code: bottomWettingMassCorrectionShader,
+          code: waxMassProjectionReduceShader,
+        }),
+      },
+    });
+    this.projectionCorrectionPipeline = device.createComputePipeline({
+      label: "Wax mass projection interface correction",
+      layout: "auto",
+      compute: {
+        module: device.createShaderModule({
+          code: waxMassProjectionCorrectionShader,
         }),
       },
     });
@@ -454,31 +573,64 @@ export class PhaseFieldSolver {
           { binding: 2, resource: { buffer: this.phaseUniformBuffer } },
           { binding: 3, resource: { buffer: this.distributionBuffers[0] } },
           { binding: 4, resource: { buffer: this.phaseCompensationBuffer } },
-          { binding: 5, resource: { buffer: this.wettingMassReductionBuffer } },
         ],
       });
-    this.wettingMassResetBindGroup = device.createBindGroup({
-      layout: this.wettingMassResetPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.wettingMassReductionBuffer } },
-      ],
-    });
-    const wettingMassCorrectionGroup = (source: 0 | 1): GPUBindGroup =>
+    this.projectionPartialBindGroups = [
       device.createBindGroup({
-        layout: this.wettingMassCorrectionPipeline.getBindGroupLayout(0),
+        layout: this.projectionPartialPipeline.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: this.phaseBuffers[source] } },
-          {
-            binding: 1,
-            resource: {
-              buffer: this.phaseBuffers[source === 0 ? 1 : 0],
-            },
-          },
-          { binding: 2, resource: { buffer: this.phaseCompensationBuffer } },
-          { binding: 3, resource: { buffer: this.phaseUniformBuffer } },
-          { binding: 4, resource: { buffer: this.wettingMassReductionBuffer } },
+          { binding: 0, resource: { buffer: this.phaseBuffers[0] } },
+          { binding: 1, resource: { buffer: this.projectionUniformBuffer } },
+          { binding: 2, resource: { buffer: this.projectionPartialBuffer } },
         ],
-      });
+      }),
+      device.createBindGroup({
+        layout: this.projectionPartialPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.phaseBuffers[1] } },
+          { binding: 1, resource: { buffer: this.projectionUniformBuffer } },
+          { binding: 2, resource: { buffer: this.projectionPartialBuffer } },
+        ],
+      }),
+    ];
+    this.projectionReduceBindGroups = this.projectionReduceUniformBuffers.map(
+      (uniformBuffer) =>
+        device.createBindGroup({
+          layout: this.projectionReducePipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: this.projectionPartialBuffer } },
+            { binding: 1, resource: { buffer: uniformBuffer } },
+          ],
+        }),
+    );
+    this.projectionCorrectionBindGroups = [
+      device.createBindGroup({
+        layout: this.projectionCorrectionPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.phaseBuffers[0] } },
+          { binding: 1, resource: { buffer: this.phaseCompensationBuffer } },
+          { binding: 2, resource: { buffer: this.projectionUniformBuffer } },
+          { binding: 3, resource: { buffer: this.projectionPartialBuffer } },
+          {
+            binding: 4,
+            resource: { buffer: this.projectionDiagnosticsBuffer },
+          },
+        ],
+      }),
+      device.createBindGroup({
+        layout: this.projectionCorrectionPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.phaseBuffers[1] } },
+          { binding: 1, resource: { buffer: this.phaseCompensationBuffer } },
+          { binding: 2, resource: { buffer: this.projectionUniformBuffer } },
+          { binding: 3, resource: { buffer: this.projectionPartialBuffer } },
+          {
+            binding: 4,
+            resource: { buffer: this.projectionDiagnosticsBuffer },
+          },
+        ],
+      }),
+    ];
     const diagnosticGroup = (
       phaseSource: 0 | 1,
       temperatureSource: 0 | 1,
@@ -509,10 +661,6 @@ export class PhaseFieldSolver {
         ],
       });
     this.updateBindGroups = [updateGroup(0), updateGroup(1)];
-    this.wettingMassCorrectionBindGroups = [
-      wettingMassCorrectionGroup(0),
-      wettingMassCorrectionGroup(1),
-    ];
     const temperatureGroup = (source: 0 | 1, phase: 0 | 1): GPUBindGroup =>
       device.createBindGroup({
         layout: this.temperaturePipeline.getBindGroupLayout(0),
@@ -728,15 +876,36 @@ export class PhaseFieldSolver {
   }
 
   setBottomWettingModel(model: BottomWettingModel): void {
+    const previousModel = this.bottomWettingBoundary.model;
     const next = { ...this.bottomWettingBoundary, model };
     validateBottomWettingBoundary(next);
     this.bottomWettingBoundary = next;
+    if (
+      this.scenario === "liquid-motion" &&
+      usesPeriodicMassProjection(model) &&
+      !usesPeriodicMassProjection(previousModel)
+    ) {
+      this.targetWaxMass = this.lastKnownPhaseMass ?? this.initialPhaseMass;
+    }
+    this.stepsSinceProjection = 0;
     this.writePhaseUniforms();
     this.writeMaterialUniforms();
+    this.writeProjectionUniforms();
   }
 
   getBottomWettingModel(): BottomWettingModel {
     return this.bottomWettingBoundary.model;
+  }
+
+  setWaxMassProjectionInterval(interval: WaxMassProjectionInterval): void {
+    validateWaxMassProjectionInterval(interval);
+    this.waxMassProjectionInterval = interval;
+    this.stepsSinceProjection = 0;
+    this.writeProjectionUniforms();
+  }
+
+  getWaxMassProjectionInterval(): WaxMassProjectionInterval {
+    return this.waxMassProjectionInterval;
   }
 
   setTimeScale(timeScale: number): void {
@@ -769,18 +938,47 @@ export class PhaseFieldSolver {
     );
   }
 
-  getPassesPerStep(): number {
+  getBasePassesPerStep(): number {
     return (
       this.getEffectiveTemperatureSubsteps() +
       3 +
-      (this.usesBottomWettingMassCorrection() ? 2 : 0) +
       (this.temperatureTransportSettings.diagnosticsEnabled ? 1 : 0)
+    );
+  }
+
+  getProjectionEnabled(): boolean {
+    return (
+      this.usesMassProjection() &&
+      isWaxMassProjectionEnabled(this.waxMassProjectionInterval)
+    );
+  }
+
+  getProjectionReductionDispatchesPerProjection(): number {
+    return this.projectionLevels.levelSizes.length;
+  }
+
+  getAverageAdditionalDispatchesPerStep(): number {
+    if (!this.getProjectionEnabled()) return 0;
+    const interval = waxMassProjectionStepCount(this.waxMassProjectionInterval);
+    if (interval === null || interval <= 0) return 0;
+    return (
+      (this.getProjectionReductionDispatchesPerProjection() + 1) / interval
+    );
+  }
+
+  getPassesPerStep(): number {
+    return this.getBasePassesPerStep();
+  }
+
+  getAveragePassesPerStep(): number {
+    return (
+      this.getBasePassesPerStep() + this.getAverageAdditionalDispatchesPerStep()
     );
   }
 
   getPhase3Recipe(): Phase3Recipe {
     return {
-      version: 4,
+      version: 6,
       bottomWettingModel: this.bottomWettingBoundary.model,
       thermalCflDiagnosticsEnabled:
         this.temperatureTransportSettings.diagnosticsEnabled,
@@ -788,11 +986,13 @@ export class PhaseFieldSolver {
       temperatureSubstepsMode: this.temperatureTransportSettings.substepsMode,
       manualTemperatureSubsteps:
         this.temperatureTransportSettings.manualSubsteps,
+      waxMassProjectionInterval: this.waxMassProjectionInterval,
     };
   }
 
   applyPhase3Recipe(recipe: Readonly<Phase3Recipe>): void {
     this.setBottomWettingModel(recipe.bottomWettingModel);
+    this.setWaxMassProjectionInterval(recipe.waxMassProjectionInterval);
     this.setTemperatureTransportSettings(
       temperatureTransportSettingsFromRecipe(recipe),
     );
@@ -948,10 +1148,21 @@ export class PhaseFieldSolver {
       new Float32Array(phase.length),
     );
     this.device.queue.writeBuffer(
-      this.wettingMassReductionBuffer,
+      this.projectionPartialBuffer,
       0,
-      new Uint32Array(2),
+      new Uint32Array(this.projectionLevels.totalEntries * 2),
     );
+    this.device.queue.writeBuffer(
+      this.projectionDiagnosticsBuffer,
+      0,
+      new Uint32Array(PROJECTION_DIAGNOSTIC_BYTES / 4),
+    );
+    this.targetWaxMass = this.initialPhaseMass;
+    this.lastKnownPhaseMass = null;
+    this.stepsSinceProjection = 0;
+    this.projectionCount = 0;
+    this.lastProjectionSimulationStep = null;
+    this.writeProjectionUniforms();
 
     const controlledVelocityX =
       this.scenario === "controlled-advection" ? 0.08 : 0;
@@ -1072,7 +1283,9 @@ export class PhaseFieldSolver {
             }
           : undefined,
       );
+      const frameStartStep = this.simulationStep - stepCount;
       for (let step = 0; step < stepCount; step += 1) {
+        const absoluteStep = frameStartStep + step + 1;
         if (this.temperatureTransportSettings.diagnosticsEnabled) {
           pass.setPipeline(this.temperatureCflPipeline);
           pass.setBindGroup(
@@ -1125,27 +1338,27 @@ export class PhaseFieldSolver {
           Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
           Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
         );
-        if (this.usesBottomWettingMassCorrection()) {
-          pass.setPipeline(this.wettingMassResetPipeline);
-          pass.setBindGroup(0, this.wettingMassResetBindGroup);
-          pass.dispatchWorkgroups(1);
-        }
         pass.setPipeline(this.updatePipeline);
         pass.setBindGroup(0, this.updateBindGroups[this.phaseSourceIndex]);
         pass.dispatchWorkgroups(
           Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
           Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
         );
-        if (this.usesBottomWettingMassCorrection()) {
-          pass.setPipeline(this.wettingMassCorrectionPipeline);
-          pass.setBindGroup(
-            0,
-            this.wettingMassCorrectionBindGroups[this.phaseSourceIndex],
+        this.stepsSinceProjection += 1;
+        const projectNow =
+          this.getProjectionEnabled() &&
+          projectionDueAtStep(
+            this.waxMassProjectionInterval,
+            this.stepsSinceProjection,
           );
-          pass.dispatchWorkgroups(
-            Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
-            Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
+        if (projectNow) {
+          this.encodeWaxMassProjection(
+            pass,
+            this.phaseSourceIndex === 0 ? 1 : 0,
           );
+          this.stepsSinceProjection = 0;
+          this.projectionCount += 1;
+          this.lastProjectionSimulationStep = absoluteStep;
         }
         this.phaseSourceIndex = this.phaseSourceIndex === 0 ? 1 : 0;
       }
@@ -1217,10 +1430,11 @@ export class PhaseFieldSolver {
     }
     let diagnosticRead: GPUBuffer | null = null;
     if (sampleDiagnostics) {
-      const readBytes =
+      const projectionOffset =
         DIAGNOSTIC_BYTES +
         this.grid.height * ROW_DIAGNOSTIC_BYTES +
         CFL_STATISTICS_BYTES;
+      const readBytes = projectionOffset + PROJECTION_DIAGNOSTIC_BYTES;
       diagnosticRead = this.device.createBuffer({
         size: readBytes,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
@@ -1245,6 +1459,13 @@ export class PhaseFieldSolver {
         diagnosticRead,
         DIAGNOSTIC_BYTES + this.grid.height * ROW_DIAGNOSTIC_BYTES,
         CFL_STATISTICS_BYTES,
+      );
+      encoder.copyBufferToBuffer(
+        this.projectionDiagnosticsBuffer,
+        0,
+        diagnosticRead,
+        projectionOffset,
+        PROJECTION_DIAGNOSTIC_BYTES,
       );
       encoder.clearBuffer(this.temperatureCflStatisticsBuffer);
       this.diagnosticReadPending = true;
@@ -1297,7 +1518,11 @@ export class PhaseFieldSolver {
       const rowStart = DIAGNOSTIC_BYTES / 4;
       const rowEnd = rowStart + this.grid.height * (ROW_DIAGNOSTIC_BYTES / 4);
       const rowDiagnostics = values.subarray(rowStart, rowEnd);
-      const cflValues = values.subarray(rowEnd);
+      const cflEnd = rowEnd + CFL_STATISTICS_BYTES / 4;
+      const cflValues = values.subarray(rowEnd, cflEnd);
+      const projectionValues = values.subarray(cflEnd);
+      const projectionDiagnostics =
+        this.decodeProjectionDiagnostics(projectionValues);
       const interfaceDiagnostics = analyzeCompactInterfaceRows(
         rowDiagnostics,
         this.grid.width,
@@ -1370,8 +1595,12 @@ export class PhaseFieldSolver {
         finiteSamplesByField,
         thermalCfl,
         ...interfaceDiagnostics,
+        projection: projectionDiagnostics,
         simulationStep,
       };
+      if (diagnostics.phaseMass !== null) {
+        this.lastKnownPhaseMass = diagnostics.phaseMass;
+      }
       this.callbacks.onPhaseDiagnostics(diagnostics);
       if (diagnostics.nonFiniteCellCount === 0) {
         this.lastHealthyDiagnostics = diagnostics;
@@ -1418,6 +1647,7 @@ export class PhaseFieldSolver {
         finiteSampleCount: null,
         finiteSamplesByField: null,
         thermalCfl: this.emptyTemperatureCflDiagnostics(),
+        projection: this.emptyProjectionDiagnostics(),
         simulationStep,
       });
     } finally {
@@ -1456,7 +1686,7 @@ export class PhaseFieldSolver {
       displayFps: this.framesSinceMetrics * scale,
       submittedStepsPerSecond,
       submittedDispatchesPerSecond:
-        submittedStepsPerSecond * this.getPassesPerStep(),
+        submittedStepsPerSecond * this.getAveragePassesPerStep(),
       gpuStepMilliseconds: this.gpuStepMilliseconds,
       gpuCapacityStepsPerSecond:
         this.gpuStepMilliseconds === null
@@ -1532,6 +1762,117 @@ export class PhaseFieldSolver {
     };
   }
 
+  private emptyProjectionDiagnostics(): PhaseFieldDiagnostics["projection"] {
+    return {
+      enabled: this.getProjectionEnabled(),
+      interval: this.waxMassProjectionInterval,
+      targetWaxMass: this.targetWaxMass,
+      latestPreProjectionMass: null,
+      latestPreProjectionMassError: null,
+      latestRequestedCorrection: null,
+      projectionCount: this.projectionCount,
+      maximumAbsolutePreProjectionError: null,
+      lastProjectionSimulationStep: this.lastProjectionSimulationStep,
+      reductionDispatchesPerProjection:
+        this.getProjectionReductionDispatchesPerProjection(),
+      correctionDispatchesPerProjection: 1,
+      averageAdditionalDispatchesPerStep:
+        this.getAverageAdditionalDispatchesPerStep(),
+    };
+  }
+
+  private decodeProjectionDiagnostics(
+    values: Uint32Array,
+  ): PhaseFieldDiagnostics["projection"] {
+    const projected = this.projectionCount > 0;
+    return {
+      ...this.emptyProjectionDiagnostics(),
+      latestPreProjectionMass: projected
+        ? this.bitsToFloat(values[0] ?? 0)
+        : null,
+      latestPreProjectionMassError: projected
+        ? this.bitsToFloat(values[1] ?? 0)
+        : null,
+      latestRequestedCorrection: projected
+        ? this.bitsToFloat(values[2] ?? 0)
+        : null,
+      maximumAbsolutePreProjectionError: projected
+        ? this.bitsToFloat(values[3] ?? 0)
+        : null,
+    };
+  }
+
+  private createProjectionUniformData(
+    targetWaxMass: number,
+    enabled: number,
+    reduceInputOffset: number,
+    reduceInputCount: number,
+    reduceOutputOffset: number,
+  ): ArrayBuffer {
+    const data = new ArrayBuffer(48);
+    const view = new DataView(data);
+    view.setFloat32(0, targetWaxMass, true);
+    view.setFloat32(4, WAX_MASS_PROJECTION_WEIGHT_EPSILON, true);
+    view.setUint32(8, enabled, true);
+    view.setUint32(12, this.grid.width, true);
+    view.setUint32(16, this.grid.height, true);
+    view.setUint32(20, reduceInputOffset, true);
+    view.setUint32(24, reduceInputCount, true);
+    view.setUint32(28, reduceOutputOffset, true);
+    view.setUint32(32, this.projectionLevels.finalOffset, true);
+    return data;
+  }
+
+  private writeProjectionUniforms(): void {
+    this.device.queue.writeBuffer(
+      this.projectionUniformBuffer,
+      0,
+      this.createProjectionUniformData(
+        this.targetWaxMass,
+        this.getProjectionEnabled() ? 1 : 0,
+        0,
+        0,
+        0,
+      ),
+    );
+  }
+
+  private encodeWaxMassProjection(
+    pass: GPUComputePassEncoder,
+    destination: 0 | 1,
+  ): void {
+    pass.setPipeline(this.projectionPartialPipeline);
+    pass.setBindGroup(0, this.projectionPartialBindGroups[destination]);
+    pass.dispatchWorkgroups(
+      Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+      Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
+    );
+    for (
+      let level = 0;
+      level < this.projectionLevels.levelSizes.length - 1;
+      level += 1
+    ) {
+      pass.setPipeline(this.projectionReducePipeline);
+      const bindGroup = this.projectionReduceBindGroups[level];
+      if (!bindGroup) {
+        throw new Error("Missing projection reduce bind group.");
+      }
+      pass.setBindGroup(0, bindGroup);
+      pass.dispatchWorkgroups(
+        Math.ceil(
+          (this.projectionLevels.levelSizes[level] ?? 0) /
+            PROJECTION_REDUCE_WORKGROUP_SIZE,
+        ),
+      );
+    }
+    pass.setPipeline(this.projectionCorrectionPipeline);
+    pass.setBindGroup(0, this.projectionCorrectionBindGroups[destination]);
+    pass.dispatchWorkgroups(
+      Math.ceil(this.grid.width / PHASE_FIELD_WORKGROUP_SIZE),
+      Math.ceil(this.grid.height / PHASE_FIELD_WORKGROUP_SIZE),
+    );
+  }
+
   private createUniformData() {
     return createPhaseFieldUniformData({
       scenario: this.scenario,
@@ -1605,11 +1946,11 @@ export class PhaseFieldSolver {
     }
   }
 
-  private usesBottomWettingMassCorrection(): boolean {
+  private usesMassProjection(): boolean {
     return (
       this.scenario === "sessile-droplet" ||
       (this.scenario === "liquid-motion" &&
-        this.bottomWettingBoundary.model === "wall-free-energy")
+        usesPeriodicMassProjection(this.bottomWettingBoundary.model))
     );
   }
 
@@ -1637,7 +1978,10 @@ export class PhaseFieldSolver {
     for (const buffer of [
       ...this.phaseBuffers,
       this.phaseCompensationBuffer,
-      this.wettingMassReductionBuffer,
+      this.projectionPartialBuffer,
+      this.projectionDiagnosticsBuffer,
+      this.projectionUniformBuffer,
+      ...this.projectionReduceUniformBuffers,
       ...this.temperatureBuffers,
       ...this.distributionBuffers,
       this.phaseUniformBuffer,

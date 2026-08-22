@@ -4,6 +4,12 @@ import {
   type TemperatureTransportSettings,
 } from "../thermal/temperature-substeps";
 import type { BottomWettingModel } from "./bottom-wetting-boundary";
+import { isBottomWettingModel } from "./bottom-wetting-boundary";
+import {
+  DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
+  validateWaxMassProjectionInterval,
+  type WaxMassProjectionInterval,
+} from "./wax-mass-projection";
 
 export interface Phase3RecipeV4 {
   version: 4;
@@ -13,10 +19,17 @@ export interface Phase3RecipeV4 {
   temperatureSubstepsMode: "auto" | "manual";
   manualTemperatureSubsteps: 1 | 2 | 4 | 8 | 16 | 32 | 64;
 }
-export type Phase3Recipe = Phase3RecipeV4;
+export interface Phase3RecipeV5 extends Omit<Phase3RecipeV4, "version"> {
+  version: 5;
+  waxMassProjectionInterval: WaxMassProjectionInterval;
+}
+export interface Phase3RecipeV6 extends Omit<Phase3RecipeV5, "version"> {
+  version: 6;
+}
+export type Phase3Recipe = Phase3RecipeV6;
 
 export const DEFAULT_PHASE3_RECIPE: Phase3Recipe = {
-  version: 4,
+  version: 6,
   bottomWettingModel: "legacy",
   thermalCflDiagnosticsEnabled:
     DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.diagnosticsEnabled,
@@ -24,6 +37,7 @@ export const DEFAULT_PHASE3_RECIPE: Phase3Recipe = {
   temperatureSubstepsMode: DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.substepsMode,
   manualTemperatureSubsteps:
     DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.manualSubsteps,
+  waxMassProjectionInterval: DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -31,20 +45,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 function validateBottomWettingModel(
   value: unknown,
 ): asserts value is BottomWettingModel {
-  if (value !== "legacy" && value !== "wall-free-energy") {
+  if (!isBottomWettingModel(value)) {
     throw new Error("Unsupported Phase 3 bottom wetting model.");
   }
 }
 const recipeFromSettings = (
   settings: Readonly<TemperatureTransportSettings>,
   bottomWettingModel: BottomWettingModel = "legacy",
+  waxMassProjectionInterval: WaxMassProjectionInterval = DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
 ): Phase3Recipe => ({
-  version: 4,
+  version: 6,
   bottomWettingModel,
   thermalCflDiagnosticsEnabled: settings.diagnosticsEnabled,
   thermalCflTarget: settings.cflTarget,
   temperatureSubstepsMode: settings.substepsMode,
   manualTemperatureSubsteps: settings.manualSubsteps,
+  waxMassProjectionInterval,
 });
 
 export const decodePhase3Recipe = (encoded: string): Phase3Recipe => {
@@ -61,7 +77,12 @@ export const decodePhase3Recipe = (encoded: string): Phase3Recipe => {
     validateTemperatureTransportSettings(legacy);
     return recipeFromSettings(legacy);
   }
-  if (parsed.version !== 3 && parsed.version !== 4)
+  if (
+    parsed.version !== 3 &&
+    parsed.version !== 4 &&
+    parsed.version !== 5 &&
+    parsed.version !== 6
+  )
     throw new Error("Unsupported Phase 3 recipe version.");
   const settings = {
     diagnosticsEnabled: parsed.thermalCflDiagnosticsEnabled,
@@ -73,7 +94,16 @@ export const decodePhase3Recipe = (encoded: string): Phase3Recipe => {
   const bottomWettingModel =
     parsed.version === 3 ? "legacy" : parsed.bottomWettingModel;
   validateBottomWettingModel(bottomWettingModel);
-  return recipeFromSettings(settings, bottomWettingModel);
+  const waxMassProjectionInterval =
+    parsed.version === 5 || parsed.version === 6
+      ? parsed.waxMassProjectionInterval
+      : DEFAULT_WAX_MASS_PROJECTION_INTERVAL;
+  validateWaxMassProjectionInterval(waxMassProjectionInterval);
+  return recipeFromSettings(
+    settings,
+    bottomWettingModel,
+    waxMassProjectionInterval,
+  );
 };
 
 export const temperatureTransportSettingsFromRecipe = (
@@ -90,5 +120,6 @@ export const encodePhase3Recipe = (recipe: Readonly<Phase3Recipe>): string => {
   validateTemperatureTransportSettings(
     temperatureTransportSettingsFromRecipe(recipe),
   );
+  validateWaxMassProjectionInterval(recipe.waxMassProjectionInterval);
   return JSON.stringify(recipe);
 };

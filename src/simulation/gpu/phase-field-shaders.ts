@@ -1,7 +1,4 @@
-import {
-  createBottomWettingPhaseSamplerWgsl,
-  PHASE_BOUNDARY_MODE,
-} from "../phase-field/bottom-wetting-boundary";
+import { createBottomWettingPhaseSamplerWgsl } from "../phase-field/bottom-wetting-boundary";
 
 export const temperatureAdvectionCflPrepassShader = /* wgsl */ `
 struct FlowUniforms {
@@ -512,20 +509,11 @@ struct PhaseUniforms {
   bottomWettingCoefficient: f32,
 }
 
-struct WettingMassReduction {
-  rawIncrementFixed: atomic<i32>,
-  weightFixed: atomic<u32>,
-}
-
-const WETTING_INCREMENT_SCALE: f32 = 16777216.0;
-const WETTING_WEIGHT_SCALE: f32 = 4096.0;
-
 @group(0) @binding(0) var<storage, read> source: array<f32>;
 @group(0) @binding(1) var<storage, read_write> destination: array<f32>;
 @group(0) @binding(2) var<uniform> params: PhaseUniforms;
 @group(0) @binding(3) var<storage, read> distributions: array<f32>;
 @group(0) @binding(4) var<storage, read_write> compensation: array<f32>;
-@group(0) @binding(5) var<storage, read_write> wettingMass: WettingMassReduction;
 
 fn indexAt(position: vec2<i32>) -> u32 {
   let resolved = resolvedPhasePosition(position);
@@ -607,86 +595,191 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let updated = phaseAt(cell) + correctedIncrement;
   compensation[index] = (updated - phaseAt(cell)) - correctedIncrement;
   destination[index] = updated;
-  if (params.boundaryMode == PHASE_BOUNDARY_BOTTOM_WALL_FREE_ENERGY) {
-    if (id.y == params.grid.y - 1u) {
-      let bottomWallIncrement = -params.timestep * south;
-      atomicAdd(
-        &wettingMass.rawIncrementFixed,
-        i32(round(bottomWallIncrement * WETTING_INCREMENT_SCALE)),
-      );
+}
+`;
+
+export const waxMassProjectionPartialShader = /* wgsl */ `
+struct ProjectionUniforms {
+  targetWaxMass: f32,
+  weightEpsilon: f32,
+  enabled: u32,
+  gridWidth: u32,
+  gridHeight: u32,
+  reduceInputOffset: u32,
+  reduceInputCount: u32,
+  reduceOutputOffset: u32,
+  finalOffset: u32,
+  padding0: u32,
+  padding1: u32,
+  padding2: u32,
+}
+
+struct ProjectionPartial {
+  mass: f32,
+  weight: f32,
+}
+
+@group(0) @binding(0) var<storage, read> phase: array<f32>;
+@group(0) @binding(1) var<uniform> params: ProjectionUniforms;
+@group(0) @binding(2) var<storage, read_write> partial: array<ProjectionPartial>;
+
+var<workgroup> partialMass: array<f32, 64>;
+var<workgroup> partialWeight: array<f32, 64>;
+
+@compute @workgroup_size(8, 8)
+fn main(
+  @builtin(global_invocation_id) id: vec3<u32>,
+  @builtin(local_invocation_index) localIndex: u32,
+  @builtin(workgroup_id) workgroup: vec3<u32>,
+) {
+  let inside = id.x < params.gridWidth && id.y < params.gridHeight;
+  let cell = min(id.y, params.gridHeight - 1u) * params.gridWidth +
+    min(id.x, params.gridWidth - 1u);
+  let value = phase[cell];
+  let clamped = clamp(value, 0.0, 1.0);
+  partialMass[localIndex] = select(0.0, value, inside);
+  partialWeight[localIndex] = select(
+    0.0,
+    max(0.0, 4.0 * clamped * (1.0 - clamped)),
+    inside,
+  );
+  workgroupBarrier();
+  for (var stride = 32u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      partialMass[localIndex] += partialMass[localIndex + stride];
+      partialWeight[localIndex] += partialWeight[localIndex + stride];
     }
-    let phaseValue = phaseAt(cell);
-    let weight = max(0.0, 4.0 * phaseValue * (1.0 - phaseValue));
-    atomicAdd(
-      &wettingMass.weightFixed,
-      u32(round(weight * WETTING_WEIGHT_SCALE)),
-    );
+    workgroupBarrier();
+  }
+  if (localIndex == 0u) {
+    let workgroupsX = (params.gridWidth + 7u) / 8u;
+    let level0 = workgroup.y * workgroupsX + workgroup.x;
+    partial[level0].mass = partialMass[0];
+    partial[level0].weight = partialWeight[0];
   }
 }
 `;
 
-export const bottomWettingMassResetShader = /* wgsl */ `
-struct WettingMassReduction {
-  rawIncrementFixed: atomic<i32>,
-  weightFixed: atomic<u32>,
+export const waxMassProjectionReduceShader = /* wgsl */ `
+struct ProjectionUniforms {
+  targetWaxMass: f32,
+  weightEpsilon: f32,
+  enabled: u32,
+  gridWidth: u32,
+  gridHeight: u32,
+  reduceInputOffset: u32,
+  reduceInputCount: u32,
+  reduceOutputOffset: u32,
+  finalOffset: u32,
+  padding0: u32,
+  padding1: u32,
+  padding2: u32,
 }
 
-@group(0) @binding(0) var<storage, read_write> wettingMass: WettingMassReduction;
+struct ProjectionPartial {
+  mass: f32,
+  weight: f32,
+}
 
-@compute @workgroup_size(1)
-fn main() {
-  atomicStore(&wettingMass.rawIncrementFixed, 0);
-  atomicStore(&wettingMass.weightFixed, 0u);
+@group(0) @binding(0) var<storage, read_write> partial: array<ProjectionPartial>;
+@group(0) @binding(1) var<uniform> params: ProjectionUniforms;
+
+var<workgroup> partialMass: array<f32, 64>;
+var<workgroup> partialWeight: array<f32, 64>;
+
+@compute @workgroup_size(64)
+fn main(
+  @builtin(global_invocation_id) id: vec3<u32>,
+  @builtin(local_invocation_index) localIndex: u32,
+  @builtin(workgroup_id) workgroup: vec3<u32>,
+) {
+  let inputIndex = id.x;
+  let inside = inputIndex < params.reduceInputCount;
+  let safeIndex = params.reduceInputOffset +
+    min(inputIndex, params.reduceInputCount - 1u);
+  partialMass[localIndex] = select(0.0, partial[safeIndex].mass, inside);
+  partialWeight[localIndex] = select(0.0, partial[safeIndex].weight, inside);
+  workgroupBarrier();
+  for (var stride = 32u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      partialMass[localIndex] += partialMass[localIndex + stride];
+      partialWeight[localIndex] += partialWeight[localIndex + stride];
+    }
+    workgroupBarrier();
+  }
+  if (localIndex == 0u) {
+    partial[params.reduceOutputOffset + workgroup.x].mass = partialMass[0];
+    partial[params.reduceOutputOffset + workgroup.x].weight = partialWeight[0];
+  }
 }
 `;
 
-export const bottomWettingMassCorrectionShader = /* wgsl */ `
-struct PhaseUniforms {
-  grid: vec2<u32>,
-  timestep: f32,
-  mobility: f32,
-  interfaceWidth: f32,
-  normalEpsilon: f32,
-  boundaryMode: u32,
-  bottomWettingCoefficient: f32,
+export const waxMassProjectionCorrectionShader = /* wgsl */ `
+struct ProjectionUniforms {
+  targetWaxMass: f32,
+  weightEpsilon: f32,
+  enabled: u32,
+  gridWidth: u32,
+  gridHeight: u32,
+  reduceInputOffset: u32,
+  reduceInputCount: u32,
+  reduceOutputOffset: u32,
+  finalOffset: u32,
+  padding0: u32,
+  padding1: u32,
+  padding2: u32,
 }
 
-struct WettingMassReduction {
-  rawIncrementFixed: atomic<i32>,
-  weightFixed: atomic<u32>,
+struct ProjectionPartial {
+  mass: f32,
+  weight: f32,
 }
 
-const WETTING_INCREMENT_SCALE: f32 = 16777216.0;
-const WETTING_WEIGHT_SCALE: f32 = 4096.0;
+struct ProjectionDiagnostics {
+  latestMassBits: u32,
+  latestErrorBits: u32,
+  latestCorrectionBits: u32,
+  maximumAbsoluteErrorBits: u32,
+}
 
-@group(0) @binding(0) var<storage, read> source: array<f32>;
-@group(0) @binding(1) var<storage, read_write> destination: array<f32>;
-@group(0) @binding(2) var<storage, read_write> compensation: array<f32>;
-@group(0) @binding(3) var<uniform> params: PhaseUniforms;
-@group(0) @binding(4) var<storage, read_write> wettingMass: WettingMassReduction;
+@group(0) @binding(0) var<storage, read_write> phase: array<f32>;
+@group(0) @binding(1) var<storage, read_write> compensation: array<f32>;
+@group(0) @binding(2) var<uniform> params: ProjectionUniforms;
+@group(0) @binding(3) var<storage, read> partial: array<ProjectionPartial>;
+@group(0) @binding(4) var<storage, read_write> diagnostics: ProjectionDiagnostics;
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (id.x >= params.grid.x || id.y >= params.grid.y ||
-      params.boundaryMode != ${PHASE_BOUNDARY_MODE.bottomWallFreeEnergy}u) {
+  if (params.enabled == 0u) {
     return;
   }
-  let weightSum = f32(atomicLoad(&wettingMass.weightFixed)) /
-    WETTING_WEIGHT_SCALE;
-  if (weightSum <= 0.0) {
+  if (id.x >= params.gridWidth || id.y >= params.gridHeight) {
     return;
   }
-  let massChange = f32(atomicLoad(&wettingMass.rawIncrementFixed)) /
-    WETTING_INCREMENT_SCALE;
-  let index = id.y * params.grid.x + id.x;
-  let sourcePhase = source[index];
-  let weight = max(0.0, 4.0 * sourcePhase * (1.0 - sourcePhase));
-  let increment = -massChange * weight / weightSum;
+  let mass = partial[params.finalOffset].mass;
+  let totalWeight = partial[params.finalOffset].weight;
+  let massError = params.targetWaxMass - mass;
+  if (id.x == 0u && id.y == 0u) {
+    diagnostics.latestMassBits = bitcast<u32>(mass);
+    diagnostics.latestErrorBits = bitcast<u32>(massError);
+    diagnostics.latestCorrectionBits = bitcast<u32>(massError);
+    let previousMaximum = bitcast<f32>(diagnostics.maximumAbsoluteErrorBits);
+    diagnostics.maximumAbsoluteErrorBits = bitcast<u32>(
+      max(previousMaximum, abs(massError)),
+    );
+  }
+  if (!(totalWeight > params.weightEpsilon)) {
+    return;
+  }
+  let index = id.y * params.gridWidth + id.x;
+  let phaseValue = phase[index];
+  let clamped = clamp(phaseValue, 0.0, 1.0);
+  let weight = max(0.0, 4.0 * clamped * (1.0 - clamped));
+  let increment = massError * weight / totalWeight;
   let correctedIncrement = increment - compensation[index];
-  let phaseValue = destination[index];
   let updated = phaseValue + correctedIncrement;
   compensation[index] = (updated - phaseValue) - correctedIncrement;
-  destination[index] = updated;
+  phase[index] = updated;
 }
 `;
 

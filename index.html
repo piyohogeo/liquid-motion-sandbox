@@ -460,8 +460,11 @@
                 <option value="legacy" selected>
                   Legacy wetting — Playable compatibility
                 </option>
+                <option value="legacy-projection">
+                  Legacy + mass projection — Experimental
+                </option>
                 <option value="wall-free-energy">
-                  Wall free energy — Experimental, mass-compensated
+                  Wall free energy — Experimental
                 </option>
               </select>
             </label>
@@ -470,6 +473,60 @@
               floor-contact behavior and lower pass count, but is not a strict
               impermeable or mass-conserving wall.
             </p>
+            <label>
+              Wax mass projection interval
+              <select id="wax-mass-projection-interval">
+                <option value="off">Off</option>
+                <option value="8" selected>8 steps</option>
+                <option value="16">16 steps</option>
+              </select>
+            </label>
+            <p class="control-status">
+              Experimental / Sandbox numerical stabilization. Periodically
+              re-projects the total Wax mass error onto the full-domain
+              interface. It is not local conservation, momentum-consistent mass
+              flux, or bottom adhesion. Applies to the Wall free-energy boundary
+              and the Legacy + mass projection path; plain Legacy wetting never
+              runs it.
+            </p>
+            <dl class="projection-diagnostics">
+              <div>
+                <dt>Projection</dt>
+                <dd id="wax-mass-projection-state">—</dd>
+              </div>
+              <div>
+                <dt>Target Wax mass</dt>
+                <dd id="wax-mass-projection-target">—</dd>
+              </div>
+              <div>
+                <dt>Latest pre-projection mass</dt>
+                <dd id="wax-mass-projection-latest-mass">—</dd>
+              </div>
+              <div>
+                <dt>Latest pre-projection error</dt>
+                <dd id="wax-mass-projection-latest-error">—</dd>
+              </div>
+              <div>
+                <dt>Max absolute error</dt>
+                <dd id="wax-mass-projection-max-error">—</dd>
+              </div>
+              <div>
+                <dt>Projection count</dt>
+                <dd id="wax-mass-projection-count">0</dd>
+              </div>
+              <div>
+                <dt>Last projection step</dt>
+                <dd id="wax-mass-projection-last-step">—</dd>
+              </div>
+              <div>
+                <dt>Reduction dispatches / projection</dt>
+                <dd id="wax-mass-projection-reductions">—</dd>
+              </div>
+              <div>
+                <dt>Avg additional dispatches / step</dt>
+                <dd id="wax-mass-projection-average">—</dd>
+              </div>
+            </dl>
             <label>
               Bottom contact angle
               <input

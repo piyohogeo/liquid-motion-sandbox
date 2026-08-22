@@ -3,7 +3,33 @@ export interface BottomWettingBoundary {
   model: BottomWettingModel;
 }
 
-export type BottomWettingModel = "legacy" | "wall-free-energy";
+export type BottomWettingModel =
+  "legacy" | "legacy-projection" | "wall-free-energy";
+
+export const BOTTOM_WETTING_MODELS: readonly BottomWettingModel[] = [
+  "legacy",
+  "legacy-projection",
+  "wall-free-energy",
+];
+
+export const isBottomWettingModel = (
+  value: unknown,
+): value is BottomWettingModel =>
+  value === "legacy" ||
+  value === "legacy-projection" ||
+  value === "wall-free-energy";
+
+// The periodic Wax mass projection is enabled for the wall free-energy
+// boundary and for the opt-in legacy-projection path. Plain legacy never runs
+// it. This is a numerical stabilization, not a boundary model.
+export const usesPeriodicMassProjection = (
+  model: BottomWettingModel,
+): boolean => model === "wall-free-energy" || model === "legacy-projection";
+
+// Ghost sampling at the bottom wall: only wall-free-energy uses the cubic wall
+// energy; both legacy and legacy-projection use the geometric legacy relation.
+export const isWallFreeEnergyModel = (model: BottomWettingModel): boolean =>
+  model === "wall-free-energy";
 
 export interface BottomWettingGrid {
   width: number;
@@ -45,7 +71,7 @@ export const validateBottomWettingBoundary = (
       `Bottom contact angle must be finite and between ${MIN_BOTTOM_CONTACT_ANGLE_DEGREES} and ${MAX_BOTTOM_CONTACT_ANGLE_DEGREES} degrees.`,
     );
   }
-  if (boundary.model !== "legacy" && boundary.model !== "wall-free-energy") {
+  if (!isBottomWettingModel(boundary.model)) {
     throw new Error("Unsupported bottom wetting model.");
   }
 };
@@ -143,7 +169,7 @@ export const samplePhaseWithBottomWetting = (
 
   const wallY = grid.height - 1;
   const outwardDistance = y - wallY;
-  if (model === "legacy") {
+  if (!isWallFreeEnergyModel(model)) {
     const westX = Math.max(0, resolvedX - 1);
     const eastX = Math.min(grid.width - 1, resolvedX + 1);
     const west = finitePhaseAt(phase, wallY * grid.width + westX);

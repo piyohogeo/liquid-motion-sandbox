@@ -45,6 +45,7 @@ import {
   type SinglePhaseViewMode,
 } from "./simulation/gpu/single-phase-thermal-solver";
 import type { BottomWettingModel } from "./simulation/phase-field/bottom-wetting-boundary";
+import type { WaxMassProjectionInterval } from "./simulation/phase-field/wax-mass-projection";
 import { isVideoCaptureSupported, VideoRecorder } from "./capture/recorder";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
@@ -147,6 +148,36 @@ const bottomContactAngle = requiredElement<HTMLInputElement>(
 );
 const bottomWettingModel = requiredElement<HTMLSelectElement>(
   "bottom-wetting-model",
+);
+const waxMassProjectionInterval = requiredElement<HTMLSelectElement>(
+  "wax-mass-projection-interval",
+);
+const waxMassProjectionState = requiredElement<HTMLElement>(
+  "wax-mass-projection-state",
+);
+const waxMassProjectionTarget = requiredElement<HTMLElement>(
+  "wax-mass-projection-target",
+);
+const waxMassProjectionLatestMass = requiredElement<HTMLElement>(
+  "wax-mass-projection-latest-mass",
+);
+const waxMassProjectionLatestError = requiredElement<HTMLElement>(
+  "wax-mass-projection-latest-error",
+);
+const waxMassProjectionMaxError = requiredElement<HTMLElement>(
+  "wax-mass-projection-max-error",
+);
+const waxMassProjectionCount = requiredElement<HTMLElement>(
+  "wax-mass-projection-count",
+);
+const waxMassProjectionLastStep = requiredElement<HTMLElement>(
+  "wax-mass-projection-last-step",
+);
+const waxMassProjectionReductions = requiredElement<HTMLElement>(
+  "wax-mass-projection-reductions",
+);
+const waxMassProjectionAverage = requiredElement<HTMLElement>(
+  "wax-mass-projection-average",
 );
 const carrierRelaxationTime = requiredElement<HTMLInputElement>(
   "carrier-relaxation-time",
@@ -739,6 +770,26 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
       diagnostics.bottomWaxMass === null
         ? "Unavailable"
         : diagnostics.bottomWaxMass.toFixed(3);
+    const projection = diagnostics.projection;
+    renderProjectionStaticSummary();
+    waxMassProjectionTarget.textContent = projection.targetWaxMass.toFixed(2);
+    waxMassProjectionLatestMass.textContent =
+      projection.latestPreProjectionMass === null
+        ? "Unavailable"
+        : projection.latestPreProjectionMass.toFixed(4);
+    waxMassProjectionLatestError.textContent =
+      projection.latestPreProjectionMassError === null
+        ? "Unavailable"
+        : projection.latestPreProjectionMassError.toExponential(3);
+    waxMassProjectionMaxError.textContent =
+      projection.maximumAbsolutePreProjectionError === null
+        ? "Unavailable"
+        : projection.maximumAbsolutePreProjectionError.toExponential(3);
+    waxMassProjectionCount.textContent = String(projection.projectionCount);
+    waxMassProjectionLastStep.textContent =
+      projection.lastProjectionSimulationStep === null
+        ? "—"
+        : String(projection.lastProjectionSimulationStep);
   }
   const phaseBoundTolerance =
     phaseFieldScenario === "thermal-flow-advection" ||
@@ -1054,31 +1105,85 @@ temperatureCflGuard.addEventListener("change", updateTemperatureCflGuard);
 temperatureCflTarget.addEventListener("input", updateTemperatureCflGuard);
 temperatureSubsteps.addEventListener("change", updateTemperatureCflGuard);
 
+const renderProjectionStaticSummary = (): void => {
+  const solver = phase2Solver;
+  if (!solver) return;
+  const interval = solver.getWaxMassProjectionInterval();
+  const label = interval === "off" ? "Off" : `Every ${interval} steps`;
+  const enabled = solver.getProjectionEnabled();
+  waxMassProjectionState.textContent = enabled
+    ? label
+    : interval === "off"
+      ? "Off"
+      : "Disabled (Legacy wetting)";
+  waxMassProjectionReductions.textContent = String(
+    solver.getProjectionReductionDispatchesPerProjection(),
+  );
+  waxMassProjectionAverage.textContent = solver
+    .getAverageAdditionalDispatchesPerStep()
+    .toFixed(3);
+};
+
 const updateBottomWettingModel = (announce = true): void => {
   const model = bottomWettingModel.value as BottomWettingModel;
-  if (model !== "legacy" && model !== "wall-free-energy") {
+  if (
+    model !== "legacy" &&
+    model !== "legacy-projection" &&
+    model !== "wall-free-energy"
+  ) {
     throw new Error("Unsupported bottom wetting model selection.");
   }
   phase2Solver?.setBottomWettingModel(model);
-  const experimental = model === "wall-free-energy";
-  requiredElement("bottom-wetting-model-status").textContent = experimental
-    ? "Experimental mass-compensated wall free energy. It adds two compute passes and has not yet passed x1/x2 floor-contact and Normal detachment/rise acceptance."
-    : "Default compatibility path. It preserves the previously playable floor-contact behavior and lower pass count, but is not a strict impermeable or mass-conserving wall.";
-  requiredElement("bottom-wetting-model-metric").textContent = experimental
-    ? "Wall free energy · Experimental"
-    : "Legacy · Playable compatibility";
+  const projectionText =
+    "Experimental periodic mass projection. Total Wax mass error is re-projected onto the full-domain interface at a fixed step interval; it is not local conservation, momentum-consistent mass flux, or bottom adhesion.";
+  const legacyStatus =
+    "Default compatibility path. It preserves the previously playable floor-contact behavior and lower pass count, but is not a strict impermeable or mass-conserving wall.";
+  requiredElement("bottom-wetting-model-status").textContent =
+    model === "legacy"
+      ? legacyStatus
+      : model === "legacy-projection"
+        ? `Legacy geometric wall flux with periodic mass projection. ${projectionText}`
+        : projectionText;
+  requiredElement("bottom-wetting-model-metric").textContent =
+    model === "legacy"
+      ? "Legacy · Playable compatibility"
+      : model === "legacy-projection"
+        ? "Legacy + mass projection · Experimental"
+        : "Wall free energy · Experimental";
   requiredElement("pass-count").textContent = String(
     phase2Solver?.getPassesPerStep() ?? runtime.passesPerStep,
   );
+  renderProjectionStaticSummary();
   if (announce) {
-    status.textContent = experimental
-      ? "Selected experimental mass-compensated wall-free-energy boundary. Simulation state was preserved."
-      : "Selected legacy playable wetting boundary. Simulation state was preserved.";
+    status.textContent =
+      model === "legacy"
+        ? "Selected legacy playable wetting boundary. Simulation state was preserved."
+        : model === "legacy-projection"
+          ? "Selected legacy wetting with periodic mass projection. Simulation state was preserved."
+          : "Selected experimental wall-free-energy boundary with periodic mass projection. Simulation state was preserved.";
   }
 };
 
 bottomWettingModel.addEventListener("change", () =>
   updateBottomWettingModel(true),
+);
+
+const updateWaxMassProjectionInterval = (): void => {
+  const interval = waxMassProjectionInterval.value as WaxMassProjectionInterval;
+  if (interval !== "off" && interval !== 8 && interval !== 16) {
+    throw new Error("Unsupported wax mass projection interval.");
+  }
+  phase2Solver?.setWaxMassProjectionInterval(interval);
+  renderProjectionStaticSummary();
+  status.textContent =
+    interval === "off"
+      ? "Wax mass projection disabled. Total mass is no longer re-projected."
+      : `Wax mass projection set to every ${interval} fixed steps.`;
+};
+
+waxMassProjectionInterval.addEventListener(
+  "change",
+  updateWaxMassProjectionInterval,
 );
 
 const updatePhase3ThermalBoundary = (): void => {

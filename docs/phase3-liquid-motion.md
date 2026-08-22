@@ -535,18 +535,18 @@ angle error at most 25 degrees and absolute relative mass drift at most `5e-4`.
 Three-second runs (about 215 fixed steps) on the development NVIDIA Ampere
 adapter produced:
 
-| Tier | Target | Measured | Error | Mass drift | Bottom phi | Max speed | GPU ms/step |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Low | 30° | 50.7° | 20.7° | `-3.309e-4` | 118.126 | `1.879e-4` | 0.13 |
-| Low | 45° | 68.7° | 23.7° | `-1.100e-4` | 119.247 | `1.313e-4` | 0.13 |
-| Low | 60° | 77.7° | 17.7° | `-5.252e-5` | 119.591 | `8.614e-5` | 0.13 |
-| Low | 90° | 90.5° | 0.5° | `-1.448e-6` | 119.999 | `4.820e-6` | 0.20 |
-| Low | 135° | 113.8° | 21.2° | `1.274e-4` | 120.859 | `1.356e-4` | 0.13 |
-| Normal | 30° | 50.6° | 20.6° | `-8.382e-5` | 238.127 | `1.914e-4` | 0.33 |
-| Normal | 45° | 66.8° | 21.8° | `-3.291e-5` | 239.139 | `1.396e-4` | 0.33 |
-| Normal | 60° | 77.5° | 17.5° | `-1.351e-5` | 239.593 | `8.968e-5` | 0.39 |
-| Normal | 90° | 90.3° | 0.3° | `-7.180e-7` | 239.999 | `3.592e-6` | 0.39 |
-| Normal | 135° | 113.6° | 21.4° | `3.165e-5` | 240.860 | `1.323e-4` | 0.33 |
+| Tier   | Target | Measured | Error |  Mass drift | Bottom phi |  Max speed | GPU ms/step |
+| ------ | -----: | -------: | ----: | ----------: | ---------: | ---------: | ----------: |
+| Low    |    30° |    50.7° | 20.7° | `-3.309e-4` |    118.126 | `1.879e-4` |        0.13 |
+| Low    |    45° |    68.7° | 23.7° | `-1.100e-4` |    119.247 | `1.313e-4` |        0.13 |
+| Low    |    60° |    77.7° | 17.7° | `-5.252e-5` |    119.591 | `8.614e-5` |        0.13 |
+| Low    |    90° |    90.5° |  0.5° | `-1.448e-6` |    119.999 | `4.820e-6` |        0.20 |
+| Low    |   135° |   113.8° | 21.2° |  `1.274e-4` |    120.859 | `1.356e-4` |        0.13 |
+| Normal |    30° |    50.6° | 20.6° | `-8.382e-5` |    238.127 | `1.914e-4` |        0.33 |
+| Normal |    45° |    66.8° | 21.8° | `-3.291e-5` |    239.139 | `1.396e-4` |        0.33 |
+| Normal |    60° |    77.5° | 17.5° | `-1.351e-5` |    239.593 | `8.968e-5` |        0.39 |
+| Normal |    90° |    90.3° |  0.3° | `-7.180e-7` |    239.999 | `3.592e-6` |        0.39 |
+| Normal |   135° |   113.6° | 21.4° |  `3.165e-5` |    240.860 | `1.323e-4` |        0.33 |
 
 All ten runs used four passes, sustained approximately 59.9 display FPS and
 59.9 physical steps/s, reported 12 MiB of Low or 46 MiB of Normal primary
@@ -596,16 +596,16 @@ phase, and contact-angle signs at 5, 15, 45, 90, 135, and 165 degrees remain
 covered. The following Low-tier GPU measurements describe the superseded
 strict-mode-2 regression state (state B), not the current implementation:
 
-| Case | Step | Mass drift | Bottom phi | Measured angle | Max speed | Phase range |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Sessile 15 degrees | 1,872 | `-5.098e-7` | 118.451 | 51.5 degrees | `1.993e-4` | `[0, 1.000001]` |
-| Sessile 45 degrees | 1,873 | `-5.951e-7` | 119.131 | 66.7 degrees | `1.258e-4` | `[0, 1.000001]` |
-| Sessile 90 degrees | 1,882 | `-5.951e-7` | 120.010 | 90.7 degrees | `3.607e-6` | `[0, 1.000002]` |
-| Sessile 135 degrees | 1,881 | `-3.393e-7` | 120.878 | 114.4 degrees | `1.265e-4` | `[0, 1.000001]` |
-| Flat layer x1 | 5,797 | `1.648e-7` | 255.797 | unavailable | `2.496e-2` | `[0, 1.001043]` |
-| Flat layer x2 | 4,512 | `-2.146e-8` | 255.271 | unavailable | `1.232e-1` | `[0, 1.002271]` |
-| Flat layer x4 | 4,772 | `-1.146e-7` | 255.026 | unavailable | `2.130e-1` | `[0, 1.007303]` |
-| Flat x4, base surface/buoyancy `0.005/0.000375` | 4,577 | `-4.871e-7` | 255.109 | unavailable | `8.795e-2` | `[0, 1.001277]` |
+| Case                                            |  Step |  Mass drift | Bottom phi | Measured angle |  Max speed | Phase range     |
+| ----------------------------------------------- | ----: | ----------: | ---------: | -------------: | ---------: | --------------- |
+| Sessile 15 degrees                              | 1,872 | `-5.098e-7` |    118.451 |   51.5 degrees | `1.993e-4` | `[0, 1.000001]` |
+| Sessile 45 degrees                              | 1,873 | `-5.951e-7` |    119.131 |   66.7 degrees | `1.258e-4` | `[0, 1.000001]` |
+| Sessile 90 degrees                              | 1,882 | `-5.951e-7` |    120.010 |   90.7 degrees | `3.607e-6` | `[0, 1.000002]` |
+| Sessile 135 degrees                             | 1,881 | `-3.393e-7` |    120.878 |  114.4 degrees | `1.265e-4` | `[0, 1.000001]` |
+| Flat layer x1                                   | 5,797 |  `1.648e-7` |    255.797 |    unavailable | `2.496e-2` | `[0, 1.001043]` |
+| Flat layer x2                                   | 4,512 | `-2.146e-8` |    255.271 |    unavailable | `1.232e-1` | `[0, 1.002271]` |
+| Flat layer x4                                   | 4,772 | `-1.146e-7` |    255.026 |    unavailable | `2.130e-1` | `[0, 1.007303]` |
+| Flat x4, base surface/buoyancy `0.005/0.000375` | 4,577 | `-4.871e-7` |    255.109 |    unavailable | `8.795e-2` | `[0, 1.001277]` |
 
 All samples remained finite with temperature range `[0, 1]` and no browser or
 WebGPU validation errors. Contact-angle directionality was retained. No flat
@@ -627,12 +627,12 @@ ended with bottom phase mass `255.930` / `255.726` and phase-mass drift
 An accelerated step-equivalent run extended the comparison past 4,096 steps;
 the acceleration changes wall time only, not solver timestep or recipe values:
 
-| State C case | Step | Floor contact | First detachment | Mass drift | Bottom phi | Max speed | Phase range |
-| --- | ---: | --- | --- | ---: | ---: | ---: | --- |
-| x1 | 4,430 | retained | none | `-1.253e-4` | 255.867 | `1.888e-2` | `[0, 1.000080]` |
-| x2 | 4,571 | retained | none | `-5.009e-4` | 255.477 | `1.225e-1` | `[0, 1.000382]` |
-| x4 | 4,618 | retained | none | `-1.983e-3` | 254.279 | `2.104e-1` | `[0, 1.004855]` |
-| x4, base surface/buoyancy `0.005/0.000375` | 4,254 | retained | none | `-4.644e-4` | 255.691 | `8.645e-2` | `[0, 1.000576]` |
+| State C case                               |  Step | Floor contact | First detachment |  Mass drift | Bottom phi |  Max speed | Phase range     |
+| ------------------------------------------ | ----: | ------------- | ---------------- | ----------: | ---------: | ---------: | --------------- |
+| x1                                         | 4,430 | retained      | none             | `-1.253e-4` |    255.867 | `1.888e-2` | `[0, 1.000080]` |
+| x2                                         | 4,571 | retained      | none             | `-5.009e-4` |    255.477 | `1.225e-1` | `[0, 1.000382]` |
+| x4                                         | 4,618 | retained      | none             | `-1.983e-3` |    254.279 | `2.104e-1` | `[0, 1.004855]` |
+| x4, base surface/buoyancy `0.005/0.000375` | 4,254 | retained      | none             | `-4.644e-4` |    255.691 | `8.645e-2` | `[0, 1.000576]` |
 
 Temperature stayed `[0, 1]` and non-finite count stayed zero. A flat layer has
 no localized bottom contact line, so the measured contact-angle diagnostic was
@@ -709,14 +709,14 @@ one-sample startup dip remains visible in the report.
 The full `64x` run completed 1,800.012 wall seconds and sampled through step
 1,485,245. Compact events were:
 
-| Event | Wall time | Simulation step | Key diagnostic |
-| --- | ---: | ---: | --- |
-| Neck below 95% row width | 6.1 s | 5,568 | neck `0.9023` |
-| Interface rise by at least two cells | 10.1 s | 9,664 | height `0.1626` |
-| Three-sample complete separation | 522.0 s | 434,240 | separation y `0.4067`, detached mass `47968.35` |
-| Further one-cell upward motion | 523.0 s | 435,264 | height `0.9966`, detached mass `47503.62` |
-| First reconnection | 706.7 s | 586,560 | separation absent |
-| First accepted redetachment | 745.1 s | 618,304 | separation y `0.0913`, detached mass `8901.91` |
+| Event                                | Wall time | Simulation step | Key diagnostic                                  |
+| ------------------------------------ | --------: | --------------: | ----------------------------------------------- |
+| Neck below 95% row width             |     6.1 s |           5,568 | neck `0.9023`                                   |
+| Interface rise by at least two cells |    10.1 s |           9,664 | height `0.1626`                                 |
+| Three-sample complete separation     |   522.0 s |         434,240 | separation y `0.4067`, detached mass `47968.35` |
+| Further one-cell upward motion       |   523.0 s |         435,264 | height `0.9966`, detached mass `47503.62`       |
+| First reconnection                   |   706.7 s |         586,560 | separation absent                               |
+| First accepted redetachment          |   745.1 s |         618,304 | separation y `0.0913`, detached mass `8901.91`  |
 
 The separation condition persisted for a longest run of 1,047 samples. One
 reconnection and one later three-sample redetachment were measured. This does
@@ -1136,11 +1136,11 @@ Low-tier headless Chrome measurements on 2026-08-22 used retiming `2x` for
 Manual rows (except the `1x` baseline) and Time scale `1x`:
 
 | Temperature N | Display FPS | Physical steps/s | GPU ms/physical step | Passes/step | Field memory |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 60.0 | 60.0 | 0.13 | 4 | 12 MiB |
-| 2 | 59.9 | 59.9 | 0.20 | 5 | 12 MiB |
-| 4 | 59.9 | 59.9 | 0.26 | 7 | 12 MiB |
-| 8 | 59.9 | 59.9 | 0.33 | 11 | 12 MiB |
+| ------------: | ----------: | ---------------: | -------------------: | ----------: | -----------: |
+|             1 |        60.0 |             60.0 |                 0.13 |           4 |       12 MiB |
+|             2 |        59.9 |             59.9 |                 0.20 |           5 |       12 MiB |
+|             4 |        59.9 |             59.9 |                 0.26 |           7 |       12 MiB |
+|             8 |        59.9 |             59.9 |                 0.33 |          11 |       12 MiB |
 
 At retiming `2x`, Auto `N=2`, observation reported raw diffusion/advection/
 total CFL `0.800 / 0.011 / 0.810` and effective total `0.405`. An accelerated
@@ -1262,16 +1262,16 @@ produced the following final half-second samples. Every case reported `On
 target`, zero non-finite cells, and no console, page, request, or WebGPU
 validation errors.
 
-| Tier | Scale | Display FPS | Submitted steps/s | Target steps/s | GPU ms/step | GPU capacity steps/s |
-| ---- | ----: | ----------: | ----------------: | -------------: | ----------: | -------------------: |
-| Low | 1x | 59.9 | 59.9 | 60 | 0.13 | 7629.4 |
-| Low | 2x | 59.9 | 119.9 | 120 | 0.13 | 7629.4 |
-| Low | 4x | 60.0 | 239.8 | 240 | 0.31 | 3212.4 |
-| Low | 8x | 59.9 | 479.5 | 480 | 0.35 | 2886.8 |
-| Normal | 1x | 59.9 | 59.9 | 60 | 0.33 | 3051.8 |
-| Normal | 2x | 59.9 | 119.9 | 120 | 0.82 | 1220.7 |
-| Normal | 4x | 59.9 | 241.7 | 240 | 0.70 | 1419.4 |
-| Normal | 8x | 59.9 | 481.5 | 480 | 0.39 | 2543.1 |
+| Tier   | Scale | Display FPS | Submitted steps/s | Target steps/s | GPU ms/step | GPU capacity steps/s |
+| ------ | ----: | ----------: | ----------------: | -------------: | ----------: | -------------------: |
+| Low    |    1x |        59.9 |              59.9 |             60 |        0.13 |               7629.4 |
+| Low    |    2x |        59.9 |             119.9 |            120 |        0.13 |               7629.4 |
+| Low    |    4x |        60.0 |             239.8 |            240 |        0.31 |               3212.4 |
+| Low    |    8x |        59.9 |             479.5 |            480 |        0.35 |               2886.8 |
+| Normal |    1x |        59.9 |              59.9 |             60 |        0.33 |               3051.8 |
+| Normal |    2x |        59.9 |             119.9 |            120 |        0.82 |               1220.7 |
+| Normal |    4x |        59.9 |             241.7 |            240 |        0.70 |               1419.4 |
+| Normal |    8x |        59.9 |             481.5 |            480 |        0.39 |               2543.1 |
 
 After raising the selectable ceiling, five-to-six-second 64x runs used the new
 16% default layer and requested 3,840 physical steps/s. Low delivered about
@@ -1311,3 +1311,55 @@ the timestamp query reported 0.33 ms per GPU step. The run ended with zero
 non-finite cells and no console, page, failed-request, or WebGPU validation
 errors. This exceeds the initial 30 steps/s Normal target on this adapter, but
 does not substitute for measurement on the specified RTX 3080 Ti/3090 target.
+
+## Periodic Wax mass projection (wall free-energy)
+
+The per-step bottom-wall Lagrange correction for the wall free-energy boundary
+is replaced by a **periodic global mass projection**. This is an Experimental /
+Sandbox numerical stabilization, not local conservation, not a
+momentum-consistent mass flux, and not bottom adhesion.
+
+- The phase update no longer accumulates a per-cell single global atomic. The
+  per-step reset and full-screen correction dispatches are gone, so the normal
+  step returns to the four-pass baseline (plus temperature substeps and the
+  optional CFL prepass).
+- On projection steps only, the updated phase is reduced hierarchically: a
+  workgroup-shared partial pass writes per-workgroup partial sums, then a
+  series of 64-wide reduction dispatches contract the partial-sum buffer until
+  one `(mass, weight)` pair remains in a GPU-resident scalar. Dispatch ordering,
+  not in-dispatch global synchronization, provides visibility.
+- The projection then computes `M = sum(phi)`, `q = max(0, 4 clamp(phi,0,1)
+(1 - clamp(phi,0,1)))`, `W = sum(q)`, and `E = targetWaxMass - M`. When
+  `W > epsilon`, every cell receives `deltaPhi = E * q / W`. The weight `q`
+  uses the clamped phase only; the transported field itself is never clamped.
+  The existing Kahan compensation residual is reused for the correction write.
+- The interval is a fixed-simulation-step cadence (`Off`, `8`, or `16`), not a
+  render-frame or Time-scale cadence. Wall free-energy defaults to `8`; plain
+  Legacy wetting never runs the projection. A third named path,
+  `legacy-projection`, keeps the geometric Legacy wall flux and adds the same
+  periodic projection. Parameter retiming and the fixed `dt` are unchanged.
+- `targetWaxMass` is the discrete total phase mass at initialization or state
+  reset. Switching into a projection-enabled path (wall free-energy or
+  legacy-projection) mid-run re-targets to the most recent measured phase mass
+  (or the initial mass if none is available yet) to avoid a sudden large
+  correction. Contact-angle and Time-scale changes do not re-target.
+- The interval is serialized in recipe version 6. Versions 1 through 5 migrate
+  to the default `8`-step interval without changing the pre-existing boundary
+  or temperature settings.
+
+The compact projection diagnostics (enabled state, interval, target Wax mass,
+latest pre-projection mass and error, latest requested correction, projection
+count, maximum absolute pre-projection error, last projection step, reduction
+dispatches per projection, and average additional dispatches per fixed step)
+are folded into the existing low-frequency diagnostics readback; there is no
+per-step CPU synchronization and no full-field readback.
+
+This is an explicit trade-off between correction cadence and shape behavior:
+coarser intervals reduce average dispatch overhead but allow the mass error to
+accumulate between projections, which can visibly perturb the interface. The
+default remains `8` unless measurements show `16` is clearly better on Normal.
+
+Measured Normal-tier comparisons (wall free-energy at interval 8, interval 16,
+and Off versus Legacy wetting) remain pending on the target hardware. Until
+those measurements exist, the wall free-energy path stays labelled Experimental
+rather than a validated Physical boundary.
