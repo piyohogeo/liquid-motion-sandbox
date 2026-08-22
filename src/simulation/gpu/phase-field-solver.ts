@@ -39,10 +39,13 @@ import {
   decodeTemperatureCflStatistics,
   effectiveTemperatureSubsteps,
   finalTemperatureBufferIndex,
+  semiLagrangianAutoSubsteps,
+  semiLagrangianManualDiffusionExceedsTarget,
   temperatureSubstepSourceIndices,
   validateTemperatureTransportSettings,
   type ManualTemperatureSubsteps,
   type TemperatureCflDiagnostics,
+  type TemperatureTransportScheme,
   type TemperatureTransportSettings,
 } from "../thermal/temperature-substeps";
 import {
@@ -78,6 +81,7 @@ import {
   phaseFieldDiagnosticsShader,
   phaseFieldRenderShader,
   phaseFieldUpdateShader,
+  phaseSemiLagrangianTemperatureShader,
   phaseTemperatureTransportShader,
   temperatureAdvectionCflPrepassShader,
   temperatureInteractionShader,
@@ -101,7 +105,7 @@ export const PHASE3_MAX_STEPS_PER_FRAME = 128;
 const DIAGNOSTIC_U32_COUNT = 27;
 const DIAGNOSTIC_BYTES = DIAGNOSTIC_U32_COUNT * Uint32Array.BYTES_PER_ELEMENT;
 const ROW_DIAGNOSTIC_BYTES = 8;
-const CFL_STATISTICS_BYTES = 48;
+const CFL_STATISTICS_BYTES = 68;
 const PROJECTION_DIAGNOSTIC_BYTES = 40;
 const PROJECTION_REDUCE_WORKGROUP_SIZE = 64;
 const PHASE_FIELD_UNIFORM_BYTES = 48;
@@ -235,6 +239,7 @@ export class PhaseFieldSolver {
   private readonly projectionReducePipeline: GPUComputePipeline;
   private readonly projectionCorrectionPipeline: GPUComputePipeline;
   private readonly temperaturePipeline: GPUComputePipeline;
+  private readonly semiLagrangianTemperaturePipeline: GPUComputePipeline;
   private readonly temperatureCflPipeline: GPUComputePipeline;
   private readonly collisionPipeline: GPUComputePipeline;
   private readonly streamingPipeline: GPUComputePipeline;
@@ -328,6 +333,7 @@ export class PhaseFieldSolver {
   private temperatureTransportSettings: TemperatureTransportSettings = {
     ...DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS,
   };
+  private maxBacktraceDistanceLifetime = 0;
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -535,12 +541,66 @@ export class PhaseFieldSolver {
         }),
       },
     });
+    const temperatureBindGroupLayout = device.createBindGroupLayout({
+      label: "Temperature transport bind group layout",
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: { type: "read-only-storage" },
+        },
+        {
+          binding: 1,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: { type: "storage" },
+        },
+        {
+          binding: 2,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: { type: "read-only-storage" },
+        },
+        {
+          binding: 3,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: { type: "uniform" },
+        },
+        {
+          binding: 4,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: { type: "read-only-storage" },
+        },
+        {
+          binding: 5,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: { type: "uniform" },
+        },
+        {
+          binding: 6,
+          visibility: GPUShaderStage.COMPUTE,
+          buffer: { type: "uniform" },
+        },
+      ],
+    });
+    const temperaturePipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [temperatureBindGroupLayout],
+    });
     this.temperaturePipeline = device.createComputePipeline({
       label: "Phase 2 temperature transport",
-      layout: "auto",
+      layout: temperaturePipelineLayout,
       compute: {
         module: device.createShaderModule({
           code: phaseTemperatureTransportShader(this.distributionPrecision),
+        }),
+      },
+    });
+    this.semiLagrangianTemperaturePipeline = device.createComputePipeline({
+      label: "Semi-Lagrangian temperature transport",
+      layout: temperaturePipelineLayout,
+      compute: {
+        module: device.createShaderModule({
+          code: phaseSemiLagrangianTemperatureShader(
+            this.distributionPrecision,
+          ),
         }),
       },
     });
@@ -697,7 +757,7 @@ export class PhaseFieldSolver {
     this.updateBindGroups = [updateGroup(0), updateGroup(1)];
     const temperatureGroup = (source: 0 | 1, phase: 0 | 1): GPUBindGroup =>
       device.createBindGroup({
-        layout: this.temperaturePipeline.getBindGroupLayout(0),
+        layout: temperatureBindGroupLayout,
         entries: [
           { binding: 0, resource: { buffer: this.temperatureBuffers[source] } },
           {
@@ -882,6 +942,7 @@ export class PhaseFieldSolver {
     this.initialPhaseMass = 0;
     this.initialPhaseCenterX = 0;
     this.initialPhaseCenterY = 0;
+    this.maxBacktraceDistanceLifetime = 0;
     this.pendingSingleStep = false;
     this.instabilityReported = false;
     this.lastDiagnosticSimulationStep =
@@ -972,11 +1033,46 @@ export class PhaseFieldSolver {
   }
 
   getEffectiveTemperatureSubsteps(): ManualTemperatureSubsteps {
+    if (
+      this.temperatureTransportSettings.scheme === "semi-lagrangian" &&
+      this.temperatureTransportSettings.substepsMode === "auto"
+    ) {
+      return semiLagrangianAutoSubsteps({
+        maximumDiffusivity: this.getMaximumDerivedDiffusivity(),
+        target: this.temperatureTransportSettings.cflTarget,
+      });
+    }
     return effectiveTemperatureSubsteps(
       this.temperatureTransportSettings.substepsMode,
       this.temperatureTransportSettings.manualSubsteps,
       this.retimingMultiplier,
     );
+  }
+
+  private getMaximumDerivedDiffusivity(): number {
+    const retimed = this.getRetimedParameters();
+    return Math.max(
+      retimed.carrierThermalDiffusivity,
+      retimed.waxThermalDiffusivity,
+    );
+  }
+
+  getSemiLagrangianManualDiffusionExceedsTarget(): boolean {
+    return semiLagrangianManualDiffusionExceedsTarget({
+      maximumDiffusivity: this.getMaximumDerivedDiffusivity(),
+      target: this.temperatureTransportSettings.cflTarget,
+      substeps: this.temperatureTransportSettings.manualSubsteps,
+    });
+  }
+
+  private getTemperatureTransportPipeline(): GPUComputePipeline {
+    return this.temperatureTransportSettings.scheme === "semi-lagrangian"
+      ? this.semiLagrangianTemperaturePipeline
+      : this.temperaturePipeline;
+  }
+
+  getTemperatureTransportScheme(): TemperatureTransportScheme {
+    return this.temperatureTransportSettings.scheme;
   }
 
   getBasePassesPerStep(): number {
@@ -1019,7 +1115,7 @@ export class PhaseFieldSolver {
 
   getPhase3Recipe(): Phase3Recipe {
     return {
-      version: 7,
+      version: 8,
       bottomWettingModel: this.bottomWettingBoundary.model,
       thermalCflDiagnosticsEnabled:
         this.temperatureTransportSettings.diagnosticsEnabled,
@@ -1027,6 +1123,7 @@ export class PhaseFieldSolver {
       temperatureSubstepsMode: this.temperatureTransportSettings.substepsMode,
       manualTemperatureSubsteps:
         this.temperatureTransportSettings.manualSubsteps,
+      temperatureTransportScheme: this.temperatureTransportSettings.scheme,
       waxMassProjectionInterval: this.waxMassProjectionInterval,
     };
   }
@@ -1347,11 +1444,12 @@ export class PhaseFieldSolver {
         }
         const temperatureSubsteps = this.getEffectiveTemperatureSubsteps();
         const initialTemperatureSource = this.temperatureSourceIndex;
+        const temperaturePipeline = this.getTemperatureTransportPipeline();
         for (const temperatureSource of temperatureSubstepSourceIndices(
           initialTemperatureSource,
           temperatureSubsteps,
         )) {
-          pass.setPipeline(this.temperaturePipeline);
+          pass.setPipeline(temperaturePipeline);
           pass.setBindGroup(
             0,
             this.temperatureBindGroups[temperatureSource][
@@ -1598,6 +1696,14 @@ export class PhaseFieldSolver {
         settings: this.temperatureTransportSettings,
         effectiveSubsteps: this.getEffectiveTemperatureSubsteps(),
       });
+      if (thermalCfl.maximumBacktraceDistance !== null) {
+        this.maxBacktraceDistanceLifetime = Math.max(
+          this.maxBacktraceDistanceLifetime,
+          thermalCfl.maximumBacktraceDistance,
+        );
+      }
+      thermalCfl.lifetimeMaximumBacktraceDistance =
+        this.maxBacktraceDistanceLifetime;
       const diagnostics: PhaseFieldDiagnostics = {
         nonFiniteCellCount: values[0] ?? 0,
         minimumPhase: phaseRange?.[0] ?? null,
@@ -1785,12 +1891,18 @@ export class PhaseFieldSolver {
     view.setFloat32(8, 1, true);
     view.setFloat32(12, 1 / substeps, true);
     view.setUint32(16, substeps, true);
+    view.setUint32(
+      20,
+      this.temperatureTransportSettings.scheme === "semi-lagrangian" ? 1 : 0,
+      true,
+    );
     this.device.queue.writeBuffer(this.temperatureCflUniformBuffer, 0, data);
   }
 
   private emptyTemperatureCflDiagnostics(): TemperatureCflDiagnostics {
     return {
       enabled: this.temperatureTransportSettings.diagnosticsEnabled,
+      scheme: this.temperatureTransportSettings.scheme,
       target: this.temperatureTransportSettings.cflTarget,
       effectiveSubsteps: this.getEffectiveTemperatureSubsteps(),
       evaluatedCellUpdates: 0,
@@ -1801,10 +1913,16 @@ export class PhaseFieldSolver {
       cellsExceedingTargetBeforeSubsteps: 0,
       cellsExceedingTargetAfterSubsteps: 0,
       observedRequiredSubsteps: null,
+      diffusionRequiredSubsteps: null,
       intervalMinimumTemperature: null,
       intervalMaximumTemperature: null,
       nonFiniteTemperatureCellUpdates: 0,
       cflNonFiniteInputCount: 0,
+      maximumBacktraceDistance: null,
+      lifetimeMaximumBacktraceDistance: null,
+      wallClippedDepartureCount: 0,
+      periodicWrappedDepartureCount: 0,
+      nonFiniteVelocityCount: 0,
     };
   }
 

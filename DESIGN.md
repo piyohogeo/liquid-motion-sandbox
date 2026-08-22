@@ -558,11 +558,32 @@ velocity, distributions, momentum, coefficients, and the fixed physical step
 are never changed by this mechanism. Dispatch count is `N + 3`, plus one when
 CFL observation is enabled.
 
-Recipe version 4 stores `bottomWettingModel`, `thermalCflDiagnosticsEnabled`,
-`thermalCflTarget`, `temperatureSubstepsMode`, and `manualTemperatureSubsteps`. Version 2 guard-On
-recipes migrate to observation enabled plus Auto substeps; the removed local
-velocity limiter is never restored. Versions 1 through 3 migrate to the Legacy
-wetting compatibility model.
+Phase 3 also exposes a **Semi-Lagrangian temperature transport** as an
+experimental Numerical / Sandbox scheme, selectable alongside the canonical
+Upwind pass and never replacing it. Each arrival-cell center backtraces
+`x_d = x - u(x) * dt_sub` using the same f32 velocity reconstruction as the
+canonical pass, samples the departure temperature by bilinear interpolation
+(never nearest-neighbor, never post-clamped), and evaluates diffusion at the
+departure point with the same five-point face-diffusivity convention:
+`T_new(x) = T^n(x_d) + dt_sub * div(alpha grad(T^n))(x_d)`. Periodic validation
+cases wrap the departure point; physical walls clamp it to the valid
+cell-center region, and the existing arrival-cell heater, top, and side
+boundary response is unchanged. Semi-Lagrangian Auto substeps depend only on
+the diffusion CFL, `requiredSubsteps = max(1, ceil(rawDiffusionCfl / target))`,
+and never increase for advection CFL alone. The advection CFL becomes an
+observational stability indicator while the maximum backtrace distance remains
+an accuracy diagnostic. The scheme is non-conservative and numerically
+diffusive and is not claimed to be physically equivalent or more accurate; it
+targets a single temperature dispatch per fixed step at `2x` retiming and is
+labelled Experimental until human perceptual evaluation decides adoption.
+
+Recipe version 8 stores `bottomWettingModel`, `thermalCflDiagnosticsEnabled`,
+`thermalCflTarget`, `temperatureSubstepsMode`, `manualTemperatureSubsteps`,
+`temperatureTransportScheme`, and `waxMassProjectionInterval`. Versions 1
+through 7 migrate the temperature transport scheme to Upwind so existing
+playable recipes do not silently acquire the experimental Semi-Lagrangian
+path. Version 2 guard-On recipes migrate to observation enabled plus Auto
+substeps; the removed local velocity limiter is never restored.
 
 ### Future mixed-precision storage probe
 

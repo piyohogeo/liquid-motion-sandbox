@@ -45,6 +45,7 @@ import {
 import type { BottomWettingModel } from "./simulation/phase-field/bottom-wetting-boundary";
 import type { WaxMassProjectionInterval } from "./simulation/phase-field/wax-mass-projection";
 import type { DistributionPrecision } from "./simulation/gpu/distribution-precision";
+import type { TemperatureTransportScheme } from "./simulation/thermal/temperature-substeps";
 import { isVideoCaptureSupported, VideoRecorder } from "./capture/recorder";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
@@ -122,6 +123,12 @@ const temperatureCflTarget = requiredElement<HTMLInputElement>(
 );
 const temperatureSubsteps = requiredElement<HTMLSelectElement>(
   "temperature-substeps",
+);
+const temperatureTransportScheme = requiredElement<HTMLSelectElement>(
+  "temperature-transport-scheme",
+);
+const temperatureTransportSchemeStatus = requiredElement<HTMLElement>(
+  "temperature-transport-scheme-status",
 );
 const heaterPosition = requiredElement<HTMLInputElement>("heater-position");
 const heaterWidth = requiredElement<HTMLInputElement>("heater-width");
@@ -706,6 +713,18 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
         : `${cfl.intervalMinimumTemperature.toFixed(6)} … ${cfl.intervalMaximumTemperature.toFixed(6)}`;
     requiredElement("temperature-cfl-non-finite-temperature").textContent =
       cfl.nonFiniteTemperatureCellUpdates.toLocaleString();
+    requiredElement("temperature-cfl-diffusion-required").textContent =
+      cfl.diffusionRequiredSubsteps?.toLocaleString() ?? "Unavailable";
+    requiredElement("temperature-cfl-backtrace").textContent =
+      cfl.maximumBacktraceDistance?.toFixed(3) ?? "Unavailable";
+    requiredElement("temperature-cfl-backtrace-lifetime").textContent =
+      cfl.lifetimeMaximumBacktraceDistance === null
+        ? "Unavailable"
+        : cfl.lifetimeMaximumBacktraceDistance.toFixed(3);
+    requiredElement("temperature-cfl-departure-counts").textContent =
+      `${cfl.wallClippedDepartureCount.toLocaleString()} / ${cfl.periodicWrappedDepartureCount.toLocaleString()}`;
+    requiredElement("temperature-cfl-non-finite-velocity").textContent =
+      cfl.nonFiniteVelocityCount.toLocaleString();
     const cflWarning = requiredElement("temperature-cfl-warning");
     if (!cfl.enabled) {
       cflWarning.textContent =
@@ -714,6 +733,11 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     } else if (cfl.cflNonFiniteInputCount > 0) {
       cflWarning.textContent = "Non-finite CFL inputs observed.";
       cflWarning.dataset.state = "error";
+    } else if (cfl.scheme === "semi-lagrangian") {
+      cflWarning.textContent =
+        "Semi-Lagrangian: advection CFL is observational for stability; backtrace distance remains an accuracy diagnostic. Raw diffusion, advection, and total CFL maxima may come from different cells and times.";
+      cflWarning.dataset.state =
+        cfl.cellsExceedingTargetAfterSubsteps === 0 ? "healthy" : "error";
     } else if (cfl.cellsExceedingTargetAfterSubsteps === 0) {
       cflWarning.textContent = "Observed effective CFL is within target.";
       cflWarning.dataset.state = "healthy";
@@ -1161,14 +1185,26 @@ const updateTemperatureCflGuard = (): void => {
   const manualSubsteps = (
     mode === "manual" ? Number(temperatureSubsteps.value) : 1
   ) as 1 | 2 | 4 | 8 | 16 | 32 | 64;
+  const scheme = temperatureTransportScheme.value as TemperatureTransportScheme;
   phase2Solver?.setTemperatureTransportSettings({
     diagnosticsEnabled: enabled,
     cflTarget: target,
     substepsMode: mode,
     manualSubsteps,
+    scheme,
   });
   const effectiveSubsteps =
     phase2Solver?.getEffectiveTemperatureSubsteps() ?? 1;
+  const semiLagrangianManualWarning =
+    scheme === "semi-lagrangian" &&
+    mode === "manual" &&
+    (phase2Solver?.getSemiLagrangianManualDiffusionExceedsTarget() ?? false);
+  temperatureTransportSchemeStatus.textContent =
+    scheme === "semi-lagrangian"
+      ? semiLagrangianManualWarning
+        ? "Semi-Lagrangian experimental transport. Warning: the manual substep count leaves the per-substep diffusion CFL above the target."
+        : "Semi-Lagrangian experimental transport: velocity backtrace with bilinear sampling; advection CFL is observational for stability, backtrace distance is an accuracy diagnostic."
+      : "Upwind canonical transport.";
   requiredElement("pass-count").textContent = String(
     phase2Solver?.getPassesPerStep() ??
       effectiveSubsteps + 3 + (enabled ? 1 : 0),
@@ -1186,6 +1222,15 @@ const updateTemperatureCflGuard = (): void => {
 temperatureCflGuard.addEventListener("change", updateTemperatureCflGuard);
 temperatureCflTarget.addEventListener("input", updateTemperatureCflGuard);
 temperatureSubsteps.addEventListener("change", updateTemperatureCflGuard);
+temperatureTransportScheme.addEventListener("change", () => {
+  updateTemperatureCflGuard();
+  phase2Solver?.resetState();
+  validationResult.textContent = "State reset · step 0";
+  status.textContent =
+    "Temperature transport scheme changed; state reset to the current recipe.";
+  retimingFailure.hidden = true;
+  retimingFailure.textContent = "";
+});
 
 const renderProjectionStaticSummary = (): void => {
   const solver = phase2Solver;
@@ -1472,6 +1517,7 @@ const renderPhaseInstability = (report: PhaseFieldInstabilityReport): void => {
       thermalCflTarget: diagnostics.thermalCfl.target,
       temperatureSubstepsMode:
         phase2Solver?.getTemperatureTransportSettings().substepsMode ?? null,
+      temperatureTransportScheme: diagnostics.thermalCfl.scheme,
       effectiveTemperatureSubsteps: diagnostics.thermalCfl.effectiveSubsteps,
       temperatureSubstepDt: 1 / diagnostics.thermalCfl.effectiveSubsteps,
       maximumRawDiffusionCfl: diagnostics.thermalCfl.maximumRawDiffusionCfl,

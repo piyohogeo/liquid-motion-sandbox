@@ -1196,6 +1196,90 @@ reload restores base defaults and `1x`. Repeated selections never accumulate,
 and `2x -> 64x -> 1x` returns exactly to the original base.
 
 The existing compact reduction now includes temperature extrema in addition
+
+## Semi-Lagrangian temperature transport (performance experiment)
+
+Phase 3 adds a second temperature transport scheme behind the
+`Temperature transport scheme` Numerical / Sandbox control. `Upwind —
+Canonical` is the default and keeps the existing conservative upwind pass with
+Auto substeps equal to the parameter-retiming multiplier. `Semi-Lagrangian —
+Experimental` is an opt-in performance experiment; it never replaces the
+canonical path and old recipes always migrate to Upwind.
+
+The experimental pass uses a one-shot Semi-Lagrangian update per temperature
+substep. For each arrival-cell center `x` it backtraces
+
+```text
+x_d = x - u(x) * dt_sub
+```
+
+with the same f32 velocity reconstruction as the canonical pass (also under
+f16 D2Q9 storage, which is converted to f32 immediately after load), samples
+the departure temperature by bilinear interpolation, and adds the
+departure-point diffusion:
+
+```text
+T^(n+1)(x) = T^n(x_d) + dt_sub * div(alpha grad(T^n))(x_d).
+```
+
+Departure-point diffusion reuses the five-point face-diffusivity convention of
+the Upwind pass (arithmetic face averages of phase-interpolated diffusivity),
+sampling temperature and phase at `x_d`, `x_d ± x`, and `x_d ± y`. Periodic
+validation cases wrap the departure point; physical walls clamp it to the
+valid cell-center region, and the arrival-cell heater, top cooling, side
+cooling, and response-time coupling are unchanged. No temperature clamp is
+added and non-finite values are not hidden.
+
+Semi-Lagrangian Auto substeps depend only on the diffusion CFL:
+
+```text
+requiredSubsteps = max(1, ceil(rawDiffusionCfl / target))
+rawDiffusionCfl = 4 * max(alphaCarrier', alphaWax')
+```
+
+Advection CFL never increases the Auto substep count. The advection CFL
+remains an observational stability indicator, while the maximum backtrace
+distance (per sample and lifetime) is reported as an accuracy diagnostic, with
+wall-clipped and periodic-wrapped departure counts and a non-finite velocity
+count. Manual substeps are still available and warn when they leave the
+per-substep diffusion CFL above the target.
+
+The scheme is non-conservative and numerically diffusive because of bilinear
+interpolation, and it is not claimed to be physically equivalent or more
+accurate than Upwind. The performance goal is a single temperature dispatch
+per fixed step at `2x` retiming (`Upwind` uses two), but the extra bilinear
+samples can offset the dispatch saving, so GPU ms/fixed step must be measured
+rather than inferred from pass count. Recipe version 8 serializes
+`temperatureTransportScheme`; versions 1 through 7 migrate to Upwind.
+
+### Human perceptual comparison checklist
+
+Both schemes are playable side by side by reloading the same recipe with
+`Temperature transport scheme` set to Upwind or Semi-Lagrangian and pressing
+`Reset state only` for the same initial state. The final adoption decision is
+a human perceptual judgement, not a trajectory or pixel match. Compare:
+
+- heated Wax rise speed;
+- mushroom-shape formation;
+- neck thinness and how it breaks;
+- left-right wobble;
+- blob roundness;
+- fragmentation into small pieces;
+- whether temperature gradients look unnaturally blurred;
+- whether buoyancy appears weakened;
+- post-detachment rise speed;
+- top cooling and descent;
+- bottom reconnection;
+- bottom Wax film maintenance;
+- whether motion feels too sticky, too slippery, or over-damped.
+
+Short machine measurements are limited to performance and immediate
+instability. A different numerical trajectory is not itself a failure. Reject
+the scheme if it visibly smooths temperature, weakens buoyancy, stops
+circulation, or collapses shapes. Keep it as Experimental if performance
+improves and perception is equivalent or better; do not promote it to the
+canonical default without human approval.
+
 to phase extrema, phase mass, maximum speed, and non-finite count. On the first
 non-finite result the solver automatically pauses without resetting or
 clamping. The UI retains a JSON-like experiment record containing multiplier,

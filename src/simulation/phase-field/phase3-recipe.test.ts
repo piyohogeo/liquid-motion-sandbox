@@ -9,12 +9,13 @@ import {
 describe("Phase 3 versioned recipe", () => {
   it("round-trips observation diagnostics, temperature substeps, and the wall-free-energy path", () => {
     const recipe = {
-      version: 7 as const,
+      version: 8 as const,
       bottomWettingModel: "wall-free-energy" as const,
       thermalCflDiagnosticsEnabled: true,
       thermalCflTarget: 0.75,
       temperatureSubstepsMode: "manual" as const,
       manualTemperatureSubsteps: 8 as const,
+      temperatureTransportScheme: "upwind" as const,
       waxMassProjectionInterval: 16 as const,
     };
     expect(decodePhase3Recipe(encodePhase3Recipe(recipe))).toEqual(recipe);
@@ -22,12 +23,13 @@ describe("Phase 3 versioned recipe", () => {
 
   it("round-trips the legacy-projection path", () => {
     const recipe = {
-      version: 7 as const,
+      version: 8 as const,
       bottomWettingModel: "legacy-projection" as const,
       thermalCflDiagnosticsEnabled: false,
       thermalCflTarget: 0.9,
       temperatureSubstepsMode: "auto" as const,
       manualTemperatureSubsteps: 1 as const,
+      temperatureTransportScheme: "upwind" as const,
       waxMassProjectionInterval: 8 as const,
     };
     expect(decodePhase3Recipe(encodePhase3Recipe(recipe))).toEqual(recipe);
@@ -35,12 +37,27 @@ describe("Phase 3 versioned recipe", () => {
 
   it("round-trips the Assisted bottom-film path", () => {
     const recipe = {
-      version: 7 as const,
+      version: 8 as const,
       bottomWettingModel: "legacy-projection-bottom-film" as const,
       thermalCflDiagnosticsEnabled: false,
       thermalCflTarget: 0.9,
       temperatureSubstepsMode: "auto" as const,
       manualTemperatureSubsteps: 1 as const,
+      temperatureTransportScheme: "upwind" as const,
+      waxMassProjectionInterval: 8 as const,
+    };
+    expect(decodePhase3Recipe(encodePhase3Recipe(recipe))).toEqual(recipe);
+  });
+
+  it("round-trips the Semi-Lagrangian temperature transport scheme", () => {
+    const recipe = {
+      version: 8 as const,
+      bottomWettingModel: "legacy" as const,
+      thermalCflDiagnosticsEnabled: false,
+      thermalCflTarget: 0.9,
+      temperatureSubstepsMode: "auto" as const,
+      manualTemperatureSubsteps: 1 as const,
+      temperatureTransportScheme: "semi-lagrangian" as const,
       waxMassProjectionInterval: 8 as const,
     };
     expect(decodePhase3Recipe(encodePhase3Recipe(recipe))).toEqual(recipe);
@@ -56,17 +73,18 @@ describe("Phase 3 versioned recipe", () => {
         '{"version":2,"temperatureAdvectionCflGuardEnabled":true,"temperatureAdvectionCflTarget":0.75}',
       ),
     ).toEqual({
-      version: 7,
+      version: 8,
       bottomWettingModel: "legacy",
       thermalCflDiagnosticsEnabled: true,
       thermalCflTarget: 0.75,
       temperatureSubstepsMode: "auto",
       manualTemperatureSubsteps: 1,
+      temperatureTransportScheme: "upwind",
       waxMassProjectionInterval: 8,
     });
   });
 
-  it("migrates v3 recipes to the legacy playable boundary", () => {
+  it("migrates v3 recipes to the legacy playable boundary and Upwind transport", () => {
     expect(
       decodePhase3Recipe(
         '{"version":3,"thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1}',
@@ -80,12 +98,13 @@ describe("Phase 3 versioned recipe", () => {
         '{"version":4,"bottomWettingModel":"wall-free-energy","thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1}',
       ),
     ).toEqual({
-      version: 7,
+      version: 8,
       bottomWettingModel: "wall-free-energy",
       thermalCflDiagnosticsEnabled: false,
       thermalCflTarget: 0.9,
       temperatureSubstepsMode: "auto",
       manualTemperatureSubsteps: 1,
+      temperatureTransportScheme: "upwind",
       waxMassProjectionInterval: 8,
     });
   });
@@ -96,14 +115,46 @@ describe("Phase 3 versioned recipe", () => {
         '{"version":5,"bottomWettingModel":"wall-free-energy","thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1,"waxMassProjectionInterval":16}',
       ),
     ).toEqual({
-      version: 7,
+      version: 8,
       bottomWettingModel: "wall-free-energy",
       thermalCflDiagnosticsEnabled: false,
       thermalCflTarget: 0.9,
       temperatureSubstepsMode: "auto",
       manualTemperatureSubsteps: 1,
+      temperatureTransportScheme: "upwind",
       waxMassProjectionInterval: 16,
     });
+  });
+
+  it("migrates v7 recipes to Upwind transport without changing other fields", () => {
+    expect(
+      decodePhase3Recipe(
+        '{"version":7,"bottomWettingModel":"legacy-projection-bottom-film","thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"manual","manualTemperatureSubsteps":4,"waxMassProjectionInterval":8}',
+      ),
+    ).toEqual({
+      version: 8,
+      bottomWettingModel: "legacy-projection-bottom-film",
+      thermalCflDiagnosticsEnabled: false,
+      thermalCflTarget: 0.9,
+      temperatureSubstepsMode: "manual",
+      manualTemperatureSubsteps: 4,
+      temperatureTransportScheme: "upwind",
+      waxMassProjectionInterval: 8,
+    });
+  });
+
+  it("rejects an invalid transport scheme in a v8 recipe", () => {
+    expect(() =>
+      decodePhase3Recipe(
+        '{"version":8,"bottomWettingModel":"legacy","thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1,"temperatureTransportScheme":"flux-limited","waxMassProjectionInterval":8}',
+      ),
+    ).toThrow();
+    expect(() =>
+      encodePhase3Recipe({
+        ...DEFAULT_PHASE3_RECIPE,
+        temperatureTransportScheme: "flux-limited" as never,
+      }),
+    ).toThrow();
   });
 
   it("rejects an invalid new recipe atomically", () => {

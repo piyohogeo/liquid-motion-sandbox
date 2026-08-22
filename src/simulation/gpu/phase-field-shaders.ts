@@ -30,8 +30,8 @@ struct MaterialUniforms {
 
 struct CflUniforms {
   diagnosticsEnabled: u32, cflTarget: f32, physicalTimestep: f32,
-  temperatureTimestep: f32, effectiveSubsteps: u32,
-  padding0: u32, padding1: u32, padding2: u32,
+  temperatureTimestep: f32, effectiveSubsteps: u32, scheme: u32,
+  padding1: u32, padding2: u32,
 }
 struct CflStatistics {
   evaluatedCellUpdates: atomic<u32>,
@@ -46,6 +46,11 @@ struct CflStatistics {
   minimumTemperatureReverseOrdered: atomic<u32>,
   maximumTemperatureOrdered: atomic<u32>,
   nonFiniteTemperatureCellUpdates: atomic<u32>,
+  maximumBacktraceDistanceBits: atomic<u32>,
+  wallClippedDepartureCount: atomic<u32>,
+  periodicWrappedDepartureCount: atomic<u32>,
+  nonFiniteVelocityCount: atomic<u32>,
+  diffusionRequiredSubsteps: atomic<u32>,
 }
 
 @group(0) @binding(0) var<storage, read> distributions: ${d.arrayType};
@@ -96,6 +101,11 @@ var<workgroup> maximumEffectiveCfl: array<f32, 64>;
 var<workgroup> minimumTemperature: array<f32, 64>;
 var<workgroup> maximumTemperature: array<f32, 64>;
 var<workgroup> invalidTemperature: array<u32, 64>;
+var<workgroup> maximumBacktraceDistance: array<f32, 64>;
+var<workgroup> wallClipped: array<u32, 64>;
+var<workgroup> periodicWrapped: array<u32, 64>;
+var<workgroup> invalidVelocity: array<u32, 64>;
+var<workgroup> diffusionRequired: array<u32, 64>;
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) localIndex: u32) {
@@ -133,11 +143,36 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_
   let temperatureValue = temperature[indexAt(safePosition)];
   let temperatureFinite = inside && isFiniteValue(temperatureValue);
   let effectiveTotal = rawTotal / f32(cfl.effectiveSubsteps);
+  let velocityFinite = inside && isFiniteValue(centerVelocity.x) && isFiniteValue(centerVelocity.y);
+  let backtraceDistance = length(centerVelocity) * cfl.temperatureTimestep;
+  let backtraceFinite = velocityFinite && isFiniteValue(backtraceDistance);
+  let arrivalCenter = vec2<f32>(id.xy) + vec2<f32>(0.5);
+  let departure = arrivalCenter - centerVelocity * cfl.temperatureTimestep;
+  let departureInside =
+    departure.x >= 0.5 && departure.x <= f32(flow.grid.x) - 0.5 &&
+    departure.y >= 0.5 && departure.y <= f32(flow.grid.y) - 0.5;
+  let wallClippedDeparture = inside && backtraceFinite && !periodic() && !departureInside;
+  let wrappedDeparture = inside && backtraceFinite && periodic() && !departureInside;
+  let diffusionRequiredSubsteps = select(
+    1u,
+    max(1u, u32(ceil(diffusionCfl / cfl.cflTarget))),
+    valid,
+  );
+  let requiredFromTotal = select(
+    1u,
+    max(1u, u32(ceil(rawTotal / cfl.cflTarget))),
+    valid,
+  );
+  let requiredForScheme = select(
+    requiredFromTotal,
+    diffusionRequiredSubsteps,
+    cfl.scheme == 1u,
+  );
   evaluated[localIndex] = select(0u, 1u, inside);
   invalidCfl[localIndex] = select(0u, 1u, inside && !valid);
   beforeExceeded[localIndex] = select(0u, 1u, valid && rawTotal > cfl.cflTarget);
   afterExceeded[localIndex] = select(0u, 1u, valid && effectiveTotal > cfl.cflTarget);
-  requiredSubsteps[localIndex] = select(0u, max(1u, u32(ceil(rawTotal / cfl.cflTarget))), valid);
+  requiredSubsteps[localIndex] = select(0u, requiredForScheme, valid);
   maximumDiffusionCfl[localIndex] = select(0.0, diffusionCfl, valid);
   maximumAdvectionCfl[localIndex] = select(0.0, outgoingAdvectionCfl, valid);
   maximumTotalCfl[localIndex] = select(0.0, rawTotal, valid);
@@ -145,6 +180,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_
   minimumTemperature[localIndex] = select(3.0e38, temperatureValue, temperatureFinite);
   maximumTemperature[localIndex] = select(-3.0e38, temperatureValue, temperatureFinite);
   invalidTemperature[localIndex] = select(0u, 1u, inside && !temperatureFinite);
+  maximumBacktraceDistance[localIndex] = select(0.0, backtraceDistance, backtraceFinite);
+  wallClipped[localIndex] = select(0u, 1u, wallClippedDeparture);
+  periodicWrapped[localIndex] = select(0u, 1u, wrappedDeparture);
+  invalidVelocity[localIndex] = select(0u, 1u, inside && !velocityFinite);
+  diffusionRequired[localIndex] = select(0u, diffusionRequiredSubsteps, valid);
   workgroupBarrier();
   for (var stride = 32u; stride > 0u; stride >>= 1u) {
     if (localIndex < stride) {
@@ -161,6 +201,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_
       minimumTemperature[localIndex] = min(minimumTemperature[localIndex], minimumTemperature[other]);
       maximumTemperature[localIndex] = max(maximumTemperature[localIndex], maximumTemperature[other]);
       invalidTemperature[localIndex] += invalidTemperature[other];
+      maximumBacktraceDistance[localIndex] = max(maximumBacktraceDistance[localIndex], maximumBacktraceDistance[other]);
+      wallClipped[localIndex] += wallClipped[other];
+      periodicWrapped[localIndex] += periodicWrapped[other];
+      invalidVelocity[localIndex] += invalidVelocity[other];
+      diffusionRequired[localIndex] = max(diffusionRequired[localIndex], diffusionRequired[other]);
     }
     workgroupBarrier();
   }
@@ -177,6 +222,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_
     atomicMax(&statistics.minimumTemperatureReverseOrdered, ~orderedFloatBits(minimumTemperature[0]));
     atomicMax(&statistics.maximumTemperatureOrdered, orderedFloatBits(maximumTemperature[0]));
     atomicAdd(&statistics.nonFiniteTemperatureCellUpdates, invalidTemperature[0]);
+    atomicMax(&statistics.maximumBacktraceDistanceBits, bitcast<u32>(maximumBacktraceDistance[0]));
+    atomicAdd(&statistics.wallClippedDepartureCount, wallClipped[0]);
+    atomicAdd(&statistics.periodicWrappedDepartureCount, periodicWrapped[0]);
+    atomicAdd(&statistics.nonFiniteVelocityCount, invalidVelocity[0]);
+    atomicMax(&statistics.diffusionRequiredSubsteps, diffusionRequired[0]);
   }
 }
 `;
@@ -365,6 +415,259 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     0.5 * (centerDiffusivity + diffusivityAt(northPosition)) * (north - center) +
     0.5 * (centerDiffusivity + diffusivityAt(southPosition)) * (south - center);
   let transported = center + cfl.temperatureTimestep * (advection + diffusion);
+  let boundaryCoupling = select(
+    couplingForResponseTime(boundaryResponseTime),
+    0.0,
+    boundaryResponseTime < 0.0,
+  );
+  temperatureDestination[index] = mix(transported, boundaryTarget, boundaryCoupling);
+}
+`;
+};
+
+export const phaseSemiLagrangianTemperatureShader = (
+  precision: DistributionPrecision = "f32",
+): string => {
+  const d = distributionStorageWgsl(precision);
+  return /* wgsl */ `
+${d.enableDirective}
+struct FlowUniforms {
+  grid: vec2<u32>,
+  timestep: f32,
+  carrierThermalDiffusivity: f32,
+  relaxationTime: f32,
+  referenceTemperature: f32,
+  thermalExpansion: f32,
+  gravityY: f32,
+  bottomTemperature: f32,
+  topTemperature: f32,
+  time: f32,
+  scenario: u32,
+  heaterCenterX: f32,
+  heaterWidth: f32,
+  sideTemperature: f32,
+  heaterResponseTime: f32,
+  coolingResponseTime: f32,
+  padding0: u32,
+  padding1: u32,
+  padding2: u32,
+}
+
+struct MaterialUniforms {
+  carrierDensityRatio: f32,
+  dispersedDensityRatio: f32,
+  carrierThermalExpansion: f32,
+  dispersedThermalExpansion: f32,
+  carrierRelaxationTime: f32,
+  dispersedRelaxationTime: f32,
+  surfaceTension: f32,
+  normalEpsilon: f32,
+  boundaryMode: u32,
+  dispersedThermalDiffusivity: f32,
+  bottomWettingCoefficient: f32,
+  padding2: u32,
+}
+
+struct CflUniforms {
+  diagnosticsEnabled: u32, cflTarget: f32, physicalTimestep: f32,
+  temperatureTimestep: f32, effectiveSubsteps: u32,
+  padding0: u32, padding1: u32, padding2: u32,
+}
+
+@group(0) @binding(0) var<storage, read> temperatureSource: array<f32>;
+@group(0) @binding(1) var<storage, read_write> temperatureDestination: array<f32>;
+@group(0) @binding(2) var<storage, read> distributions: ${d.arrayType};
+@group(0) @binding(3) var<uniform> flow: FlowUniforms;
+@group(0) @binding(4) var<storage, read> phase: array<f32>;
+@group(0) @binding(5) var<uniform> material: MaterialUniforms;
+@group(0) @binding(6) var<uniform> cfl: CflUniforms;
+
+fn cellIndex(position: vec2<u32>) -> u32 {
+  return position.y * flow.grid.x + position.x;
+}
+
+fn periodic() -> bool {
+  return flow.scenario == 2u || flow.scenario == 3u;
+}
+
+fn wrapIndex(value: i32, size: i32) -> i32 {
+  let remainder = value % size;
+  return select(remainder, remainder + size, remainder < 0);
+}
+
+fn wrapFloat(value: f32, size: f32) -> f32 {
+  let remainder = value % size;
+  return select(remainder, remainder + size, remainder < 0.0);
+}
+
+fn bilinearSample(
+  field: ptr<storage, array<f32>, read>,
+  position: vec2<f32>,
+) -> f32 {
+  let indexSpace = position - vec2<f32>(0.5);
+  let base = vec2<i32>(floor(indexSpace));
+  let fraction = indexSpace - vec2<f32>(base);
+  var x0 = base.x;
+  var y0 = base.y;
+  var x1 = base.x + 1;
+  var y1 = base.y + 1;
+  if (periodic()) {
+    let dimensions = vec2<i32>(flow.grid);
+    x0 = wrapIndex(x0, dimensions.x);
+    y0 = wrapIndex(y0, dimensions.y);
+    x1 = wrapIndex(x1, dimensions.x);
+    y1 = wrapIndex(y1, dimensions.y);
+  } else {
+    x0 = clamp(x0, 0, i32(flow.grid.x) - 1);
+    y0 = clamp(y0, 0, i32(flow.grid.y) - 1);
+    x1 = clamp(x1, 0, i32(flow.grid.x) - 1);
+    y1 = clamp(y1, 0, i32(flow.grid.y) - 1);
+  }
+  let index00 = u32(y0) * flow.grid.x + u32(x0);
+  let index10 = u32(y0) * flow.grid.x + u32(x1);
+  let index01 = u32(y1) * flow.grid.x + u32(x0);
+  let index11 = u32(y1) * flow.grid.x + u32(x1);
+  let value00 = (*field)[index00];
+  let value10 = (*field)[index10];
+  let value01 = (*field)[index01];
+  let value11 = (*field)[index11];
+  return mix(
+    mix(value00, value10, fraction.x),
+    mix(value01, value11, fraction.x),
+    fraction.y,
+  );
+}
+
+fn velocityAt(position: vec2<u32>) -> vec2<f32> {
+  let offset = cellIndex(position) * 9u;
+  let f0 = ${d.load("distributions", "offset")};
+  let f1 = ${d.load("distributions", "offset + 1u")};
+  let f2 = ${d.load("distributions", "offset + 2u")};
+  let f3 = ${d.load("distributions", "offset + 3u")};
+  let f4 = ${d.load("distributions", "offset + 4u")};
+  let f5 = ${d.load("distributions", "offset + 5u")};
+  let f6 = ${d.load("distributions", "offset + 6u")};
+  let f7 = ${d.load("distributions", "offset + 7u")};
+  let f8 = ${d.load("distributions", "offset + 8u")};
+  let density = max(f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8, 1e-6);
+  return vec2<f32>(
+    f1 - f3 + f5 - f6 - f7 + f8,
+    f2 - f4 + f5 + f6 - f7 - f8,
+  ) / density;
+}
+
+fn couplingForResponseTime(responseTime: f32) -> f32 {
+  if (responseTime <= 0.0) {
+    return 1.0;
+  }
+  return 1.0 - exp(-cfl.temperatureTimestep / responseTime);
+}
+
+fn diffusivityAt(position: vec2<f32>) -> f32 {
+  let phaseValue = clamp(bilinearSample(&phase, position), 0.0, 1.0);
+  return mix(
+    flow.carrierThermalDiffusivity,
+    material.dispersedThermalDiffusivity,
+    phaseValue,
+  );
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= flow.grid.x || id.y >= flow.grid.y) {
+    return;
+  }
+  let index = cellIndex(id.xy);
+  if (flow.scenario == 4u) {
+    temperatureDestination[index] = temperatureSource[index];
+    return;
+  }
+  var boundaryTarget = temperatureSource[index];
+  var boundaryResponseTime = -1.0;
+  if (flow.scenario == 5u) {
+    if (id.y == 0u) {
+      boundaryTarget = flow.topTemperature;
+      boundaryResponseTime = flow.coolingResponseTime;
+    } else if (id.y + 1u == flow.grid.y) {
+      let horizontal = f32(id.x) / f32(flow.grid.x - 1u);
+      let onHeater = abs(horizontal - flow.heaterCenterX) <= 0.5 * flow.heaterWidth;
+      boundaryTarget = select(
+        flow.sideTemperature,
+        flow.bottomTemperature,
+        onHeater,
+      );
+      boundaryResponseTime = select(
+        flow.coolingResponseTime,
+        flow.heaterResponseTime,
+        onHeater,
+      );
+    } else if (id.x == 0u || id.x + 1u == flow.grid.x) {
+      boundaryTarget = flow.sideTemperature;
+      boundaryResponseTime = flow.coolingResponseTime;
+    }
+  }
+  if (
+    flow.scenario != 2u &&
+    flow.scenario != 3u &&
+    flow.scenario != 5u &&
+    id.y == 0u
+  ) {
+    temperatureDestination[index] = flow.topTemperature;
+    return;
+  }
+  if (
+    flow.scenario != 2u &&
+    flow.scenario != 3u &&
+    flow.scenario != 5u &&
+    id.y + 1u == flow.grid.y
+  ) {
+    temperatureDestination[index] = flow.bottomTemperature;
+    return;
+  }
+
+  let velocity = velocityAt(id.xy);
+  let arrivalCenter = vec2<f32>(id.xy) + vec2<f32>(0.5);
+  var departure = arrivalCenter - velocity * cfl.temperatureTimestep;
+  if (periodic()) {
+    departure = vec2<f32>(
+      wrapFloat(departure.x, f32(flow.grid.x)),
+      wrapFloat(departure.y, f32(flow.grid.y)),
+    );
+  } else {
+    departure = clamp(
+      departure,
+      vec2<f32>(0.5),
+      vec2<f32>(flow.grid) - vec2<f32>(0.5),
+    );
+  }
+  let center = bilinearSample(&temperatureSource, departure);
+  let west = bilinearSample(
+    &temperatureSource,
+    departure - vec2<f32>(1.0, 0.0),
+  );
+  let east = bilinearSample(
+    &temperatureSource,
+    departure + vec2<f32>(1.0, 0.0),
+  );
+  let north = bilinearSample(
+    &temperatureSource,
+    departure - vec2<f32>(0.0, 1.0),
+  );
+  let south = bilinearSample(
+    &temperatureSource,
+    departure + vec2<f32>(0.0, 1.0),
+  );
+  let centerDiffusivity = diffusivityAt(departure);
+  let westDiffusivity = diffusivityAt(departure - vec2<f32>(1.0, 0.0));
+  let eastDiffusivity = diffusivityAt(departure + vec2<f32>(1.0, 0.0));
+  let northDiffusivity = diffusivityAt(departure - vec2<f32>(0.0, 1.0));
+  let southDiffusivity = diffusivityAt(departure + vec2<f32>(0.0, 1.0));
+  let diffusion =
+    0.5 * (centerDiffusivity + westDiffusivity) * (west - center) +
+    0.5 * (centerDiffusivity + eastDiffusivity) * (east - center) +
+    0.5 * (centerDiffusivity + northDiffusivity) * (north - center) +
+    0.5 * (centerDiffusivity + southDiffusivity) * (south - center);
+  let transported = center + cfl.temperatureTimestep * diffusion;
   let boundaryCoupling = select(
     couplingForResponseTime(boundaryResponseTime),
     0.0,

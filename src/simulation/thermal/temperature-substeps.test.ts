@@ -27,6 +27,7 @@ describe("temperature-only substeps", () => {
         cflTarget: 0.9,
         substepsMode: "manual",
         manualSubsteps: n,
+        scheme: "upwind",
       }),
     ).not.toThrow();
     expect(effectiveTemperatureSubsteps("manual", n, 64)).toBe(n);

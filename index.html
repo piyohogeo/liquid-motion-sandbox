@@ -191,6 +191,18 @@
               f32 — canonical
             </p>
             <label>
+              Temperature transport scheme
+              <select id="temperature-transport-scheme">
+                <option value="upwind" selected>Upwind — Canonical</option>
+                <option value="semi-lagrangian">
+                  Semi-Lagrangian — Experimental
+                </option>
+              </select>
+            </label>
+            <p id="temperature-transport-scheme-status" class="control-status">
+              Upwind canonical transport.
+            </p>
+            <label>
               Thermal CFL diagnostics (observation only)
               <select id="temperature-cfl-guard">
                 <option value="off" selected>Off</option>
@@ -274,6 +286,26 @@
               <div>
                 <dt>Non-finite temperature cells</dt>
                 <dd id="temperature-cfl-non-finite-temperature">0</dd>
+              </div>
+              <div>
+                <dt>Diffusion-required substeps</dt>
+                <dd id="temperature-cfl-diffusion-required">Unavailable</dd>
+              </div>
+              <div>
+                <dt>Maximum backtrace distance</dt>
+                <dd id="temperature-cfl-backtrace">Unavailable</dd>
+              </div>
+              <div>
+                <dt>Lifetime maximum backtrace distance</dt>
+                <dd id="temperature-cfl-backtrace-lifetime">Unavailable</dd>
+              </div>
+              <div>
+                <dt>Wall-clipped / periodic-wrapped departures</dt>
+                <dd id="temperature-cfl-departure-counts">0 / 0</dd>
+              </div>
+              <div>
+                <dt>Non-finite velocity cells</dt>
+                <dd id="temperature-cfl-non-finite-velocity">0</dd>
               </div>
             </dl>
             <p id="temperature-cfl-warning" class="control-status">

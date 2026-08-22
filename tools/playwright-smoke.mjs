@@ -932,6 +932,12 @@ try {
     }));
     const canvas = document.querySelector("#simulation-canvas");
     const scenario = document.querySelector("#scenario-select");
+    const transportSchemeSelect = document.querySelector(
+      "#temperature-transport-scheme",
+    );
+    const distributionPrecisionSelect = document.querySelector(
+      "#distribution-precision",
+    );
     return {
       title: document.title,
       phase: text("#phase-label"),
@@ -943,6 +949,14 @@ try {
         gridSize: text("#grid-size"),
         passCount: text("#pass-count"),
         fieldMemory: text("#field-memory"),
+        temperatureTransportScheme:
+          transportSchemeSelect instanceof HTMLSelectElement
+            ? transportSchemeSelect.value
+            : null,
+        distributionPrecision:
+          distributionPrecisionSelect instanceof HTMLSelectElement
+            ? distributionPrecisionSelect.value
+            : null,
       },
       unsupportedVisible:
         unsupported instanceof HTMLElement && !unsupported.hidden,

@@ -1,6 +1,8 @@
 import {
   DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS,
+  isTemperatureTransportScheme,
   validateTemperatureTransportSettings,
+  type TemperatureTransportScheme,
   type TemperatureTransportSettings,
 } from "../thermal/temperature-substeps";
 import type { BottomWettingModel } from "./bottom-wetting-boundary";
@@ -29,10 +31,14 @@ export interface Phase3RecipeV6 extends Omit<Phase3RecipeV5, "version"> {
 export interface Phase3RecipeV7 extends Omit<Phase3RecipeV6, "version"> {
   version: 7;
 }
-export type Phase3Recipe = Phase3RecipeV7;
+export interface Phase3RecipeV8 extends Omit<Phase3RecipeV7, "version"> {
+  version: 8;
+  temperatureTransportScheme: TemperatureTransportScheme;
+}
+export type Phase3Recipe = Phase3RecipeV8;
 
 export const DEFAULT_PHASE3_RECIPE: Phase3Recipe = {
-  version: 7,
+  version: 8,
   bottomWettingModel: "legacy",
   thermalCflDiagnosticsEnabled:
     DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.diagnosticsEnabled,
@@ -40,6 +46,7 @@ export const DEFAULT_PHASE3_RECIPE: Phase3Recipe = {
   temperatureSubstepsMode: DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.substepsMode,
   manualTemperatureSubsteps:
     DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.manualSubsteps,
+  temperatureTransportScheme: DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.scheme,
   waxMassProjectionInterval: DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
 };
 
@@ -57,12 +64,13 @@ const recipeFromSettings = (
   bottomWettingModel: BottomWettingModel = "legacy",
   waxMassProjectionInterval: WaxMassProjectionInterval = DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
 ): Phase3Recipe => ({
-  version: 7,
+  version: 8,
   bottomWettingModel,
   thermalCflDiagnosticsEnabled: settings.diagnosticsEnabled,
   thermalCflTarget: settings.cflTarget,
   temperatureSubstepsMode: settings.substepsMode,
   manualTemperatureSubsteps: settings.manualSubsteps,
+  temperatureTransportScheme: settings.scheme,
   waxMassProjectionInterval,
 });
 
@@ -76,6 +84,7 @@ export const decodePhase3Recipe = (encoded: string): Phase3Recipe => {
       cflTarget: parsed.temperatureAdvectionCflTarget,
       substepsMode: "auto",
       manualSubsteps: 1,
+      scheme: "upwind",
     } as TemperatureTransportSettings;
     validateTemperatureTransportSettings(legacy);
     return recipeFromSettings(legacy);
@@ -85,21 +94,32 @@ export const decodePhase3Recipe = (encoded: string): Phase3Recipe => {
     parsed.version !== 4 &&
     parsed.version !== 5 &&
     parsed.version !== 6 &&
-    parsed.version !== 7
+    parsed.version !== 7 &&
+    parsed.version !== 8
   )
     throw new Error("Unsupported Phase 3 recipe version.");
+  if (
+    parsed.version === 8 &&
+    !isTemperatureTransportScheme(parsed.temperatureTransportScheme)
+  ) {
+    throw new Error("Unsupported temperature transport scheme.");
+  }
   const settings = {
     diagnosticsEnabled: parsed.thermalCflDiagnosticsEnabled,
     cflTarget: parsed.thermalCflTarget,
     substepsMode: parsed.temperatureSubstepsMode,
     manualSubsteps: parsed.manualTemperatureSubsteps,
+    scheme: parsed.version === 8 ? parsed.temperatureTransportScheme : "upwind",
   } as TemperatureTransportSettings;
   validateTemperatureTransportSettings(settings);
   const bottomWettingModel =
     parsed.version === 3 ? "legacy" : parsed.bottomWettingModel;
   validateBottomWettingModel(bottomWettingModel);
   const waxMassProjectionInterval =
-    parsed.version === 5 || parsed.version === 6 || parsed.version === 7
+    parsed.version === 5 ||
+    parsed.version === 6 ||
+    parsed.version === 7 ||
+    parsed.version === 8
       ? parsed.waxMassProjectionInterval
       : DEFAULT_WAX_MASS_PROJECTION_INTERVAL;
   validateWaxMassProjectionInterval(waxMassProjectionInterval);
@@ -117,10 +137,14 @@ export const temperatureTransportSettingsFromRecipe = (
   cflTarget: recipe.thermalCflTarget,
   substepsMode: recipe.temperatureSubstepsMode,
   manualSubsteps: recipe.manualTemperatureSubsteps,
+  scheme: recipe.temperatureTransportScheme,
 });
 
 export const encodePhase3Recipe = (recipe: Readonly<Phase3Recipe>): string => {
   validateBottomWettingModel(recipe.bottomWettingModel);
+  if (!isTemperatureTransportScheme(recipe.temperatureTransportScheme)) {
+    throw new Error("Unsupported temperature transport scheme.");
+  }
   validateTemperatureTransportSettings(
     temperatureTransportSettingsFromRecipe(recipe),
   );
