@@ -37,6 +37,7 @@ const createUniforms = (
     bottomWettingCoefficient: -0.5,
     bottomWettingModel,
     interfaceWidthCells: 6,
+    bottomFilmPinnedCoreCells: 0,
   });
 
 describe("phase-field GPU parameter uniforms", () => {

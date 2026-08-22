@@ -1335,15 +1335,17 @@ momentum-consistent mass flux, and not bottom adhesion.
   The existing Kahan compensation residual is reused for the correction write.
 - The interval is a fixed-simulation-step cadence (`Off`, `8`, or `16`), not a
   render-frame or Time-scale cadence. Wall free-energy defaults to `8`; plain
-  Legacy wetting never runs the projection. A third named path,
-  `legacy-projection`, keeps the geometric Legacy wall flux and adds the same
-  periodic projection. Parameter retiming and the fixed `dt` are unchanged.
+  Legacy wetting never runs the projection. Named projection paths
+  `legacy-projection` and `legacy-projection-bottom-film` keep the geometric
+  Legacy wall flux and add the same periodic projection. Parameter retiming and
+  the fixed `dt` are unchanged.
 - `targetWaxMass` is the discrete total phase mass at initialization or state
-  reset. Switching into a projection-enabled path (wall free-energy or
-  legacy-projection) mid-run re-targets to the most recent measured phase mass
-  (or the initial mass if none is available yet) to avoid a sudden large
-  correction. Contact-angle and Time-scale changes do not re-target.
-- The interval is serialized in recipe version 6. Versions 1 through 5 migrate
+  reset. Switching into a projection-enabled path (wall free-energy,
+  legacy-projection, or legacy-projection-bottom-film) mid-run re-targets to
+  the most recent measured phase mass (or the initial mass if none is available
+  yet) to avoid a sudden large correction. Contact-angle and Time-scale changes
+  do not re-target.
+- The interval is serialized in recipe version 7. Versions 1 through 6 migrate
   to the default `8`-step interval without changing the pre-existing boundary
   or temperature settings.
 
@@ -1363,3 +1365,44 @@ Measured Normal-tier comparisons (wall free-energy at interval 8, interval 16,
 and Off versus Legacy wetting) remain pending on the target hardware. Until
 those measurements exist, the wall free-energy path stays labelled Experimental
 rather than a validated Physical boundary.
+
+## Assisted bottom Wax film (`legacy-projection-bottom-film`)
+
+An Assisted/Sandbox boundary path keeps a thin Wax film pinned across the full
+bottom width while preserving total Wax mass. It is explicitly **not** local
+conservation, **not** a momentum-consistent mass flux, **not** a contact-angle
+boundary, and **not** bottom adhesion.
+
+- A two-cell **pinned core** (`phi = 1`) is enforced inside the existing phase
+  update; no extra full-screen pass is added. Pinned cells reset their Kahan
+  compensation residual. Only the phase composition is pinned — the temperature
+  and fluid fields are still Wax and still evolve.
+- Above the pinned core a **minimum transition film** decays smoothly to zero
+  using the same `0.5 * (1 + tanh(2 * (core - d) / W))` profile and the same
+  interface-width convention as the flat Wax-layer initialization.
+- On each projection step the updated phase is reduced for `M = sum(phi)`,
+  the bottom-film deficit `D = sum(max(0, minimum - phi))`, and sign-split
+  interface weights `addWeight = q * (1 - clamp(phi))` and
+  `removeWeight = q * clamp(phi)`, with the film band excluded.
+- Let `E = targetWaxMass - M`. The bottom refill is `D * scale` and the
+  interface transfer is `(E - D) * scale`, so their sum equals `E` and the
+  post-projection mass returns to the target. A shared scale factor (bounded by
+  the measured add/remove interface weight) keeps the bottom refill and
+  interface transfer consistent; any unapplied amount is reported as a residual
+  and re-measured next projection. Pure phase interiors are never padded and
+  the field is never post-clamped.
+- The reduction reuses the existing workgroup-shared hierarchical reduction
+  with an extended partial-sum entry; no single global atomic is reintroduced,
+  no per-step CPU readback is added, and no additional full-screen pass is
+  introduced relative to the other projection paths.
+
+The known side effect is that maintaining the bottom film non-locally moves Wax
+from the interface (and therefore potentially from floating blobs) to the bottom
+wall. This is the cost of the explicit bottom minimum constraint and must be
+measured, not assumed, before the mode can be judged.
+
+Browser verification on the development adapter (Low tier, headed Chrome,
+flat 16% layer, default parameters) showed the pinned core retained `phi = 1`
+with 100% bottom coverage, bounded phase, zero non-finite cells, and no WebGPU
+validation errors. Normal-tier comparisons at Time scale x64 and Parameter
+retiming x1/x2 remain pending on the target hardware.

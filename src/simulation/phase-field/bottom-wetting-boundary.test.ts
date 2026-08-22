@@ -7,6 +7,7 @@ import {
   bottomWallNormalAdvectivePhaseFlux,
   conservativeVolumeDistributionWeight,
   DEFAULT_BOTTOM_WETTING_BOUNDARY,
+  isBottomFilmModel,
   isImpermeablePhaseBoundaryMode,
   isWallFreeEnergyModel,
   PHASE_BOUNDARY_MODE,
@@ -214,5 +215,34 @@ describe("bottom Wax wetting boundary", () => {
     expect(usesPeriodicMassProjection("legacy")).toBe(false);
     expect(usesPeriodicMassProjection("legacy-projection")).toBe(true);
     expect(usesPeriodicMassProjection("wall-free-energy")).toBe(true);
+  });
+
+  it("treats the bottom-film model as legacy ghost, projection-enabled, and film-enabled", () => {
+    const ghostY = grid.height;
+    const legacy = samplePhaseWithBottomWetting(
+      ramp,
+      grid,
+      2,
+      ghostY,
+      45,
+      6,
+      "legacy",
+    );
+    const film = samplePhaseWithBottomWetting(
+      ramp,
+      grid,
+      2,
+      ghostY,
+      45,
+      6,
+      "legacy-projection-bottom-film",
+    );
+    expect(film).toBe(legacy);
+    expect(isWallFreeEnergyModel("legacy-projection-bottom-film")).toBe(false);
+    expect(usesPeriodicMassProjection("legacy-projection-bottom-film")).toBe(
+      true,
+    );
+    expect(isBottomFilmModel("legacy-projection-bottom-film")).toBe(true);
+    expect(isBottomFilmModel("legacy-projection")).toBe(false);
   });
 });

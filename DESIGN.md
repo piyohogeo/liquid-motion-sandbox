@@ -288,6 +288,13 @@ experimental boundary.
 - Optional disclosed stabilizers or weak behavioral assistance.
 - Every assistance term is independently switchable and serialized.
 - UI states the equation or force being changed.
+- The Assisted `Mass projection + bottom Wax` path maintains a two-cell pinned
+  Wax core across the full bottom width and conserves total Wax mass by
+  non-locally transferring Wax between the bottom film and the remaining
+  interface at a fixed simulation-step cadence. It is a numerical stabilization
+  (a bottom minimum-film constraint), not local conservation, not a
+  momentum-consistent mass flux, not a contact-angle boundary, and not bottom
+  adhesion. It is opt-in and does not change the default behavior.
 
 ### Visual
 

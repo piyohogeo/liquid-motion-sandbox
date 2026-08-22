@@ -179,6 +179,24 @@ const waxMassProjectionReductions = requiredElement<HTMLElement>(
 const waxMassProjectionAverage = requiredElement<HTMLElement>(
   "wax-mass-projection-average",
 );
+const bottomFilmDiagnostics = requiredElement<HTMLElement>(
+  "bottom-film-diagnostics",
+);
+const bottomFilmState = requiredElement<HTMLElement>("bottom-film-state");
+const bottomFilmCore = requiredElement<HTMLElement>("bottom-film-core");
+const bottomFilmTransition = requiredElement<HTMLElement>(
+  "bottom-film-transition",
+);
+const bottomFilmTarget = requiredElement<HTMLElement>("bottom-film-target");
+const bottomFilmDeficit = requiredElement<HTMLElement>("bottom-film-deficit");
+const bottomFilmRequested = requiredElement<HTMLElement>(
+  "bottom-film-requested",
+);
+const bottomFilmApplied = requiredElement<HTMLElement>("bottom-film-applied");
+const bottomFilmTransfer = requiredElement<HTMLElement>("bottom-film-transfer");
+const bottomFilmResidual = requiredElement<HTMLElement>("bottom-film-residual");
+const bottomFilmMinPhi = requiredElement<HTMLElement>("bottom-film-min-phi");
+const bottomFilmCoverage = requiredElement<HTMLElement>("bottom-film-coverage");
 const carrierRelaxationTime = requiredElement<HTMLInputElement>(
   "carrier-relaxation-time",
 );
@@ -790,6 +808,42 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
       projection.lastProjectionSimulationStep === null
         ? "—"
         : String(projection.lastProjectionSimulationStep);
+    const film = projection.bottomFilm;
+    bottomFilmDiagnostics.hidden = !film.enabled;
+    if (film.enabled) {
+      bottomFilmState.textContent = "Enabled";
+      bottomFilmCore.textContent = `${film.pinnedCoreCells} cells`;
+      bottomFilmTransition.textContent = `${film.transitionCells.toFixed(1)} cells`;
+      bottomFilmTarget.textContent = film.minimumFilmTargetMass.toFixed(2);
+      bottomFilmDeficit.textContent =
+        film.bottomDeficitBeforeProjection === null
+          ? "Unavailable"
+          : film.bottomDeficitBeforeProjection.toFixed(4);
+      bottomFilmRequested.textContent =
+        film.bottomRefillRequested === null
+          ? "Unavailable"
+          : film.bottomRefillRequested.toFixed(4);
+      bottomFilmApplied.textContent =
+        film.bottomRefillApplied === null
+          ? "Unavailable"
+          : film.bottomRefillApplied.toFixed(4);
+      bottomFilmTransfer.textContent =
+        film.interfaceMassTransfer === null
+          ? "Unavailable"
+          : film.interfaceMassTransfer.toExponential(3);
+      bottomFilmResidual.textContent =
+        film.unappliedProjectionResidual === null
+          ? "Unavailable"
+          : film.unappliedProjectionResidual.toExponential(3);
+      bottomFilmMinPhi.textContent =
+        film.bottomFilmMinimumPhi === null
+          ? "Unavailable"
+          : film.bottomFilmMinimumPhi.toFixed(4);
+      bottomFilmCoverage.textContent =
+        film.bottomFilmCoverageRatio === null
+          ? "Unavailable"
+          : `${(film.bottomFilmCoverageRatio * 100).toFixed(2)}%`;
+    }
   }
   const phaseBoundTolerance =
     phaseFieldScenario === "thermal-flow-advection" ||
@@ -1129,6 +1183,7 @@ const updateBottomWettingModel = (announce = true): void => {
   if (
     model !== "legacy" &&
     model !== "legacy-projection" &&
+    model !== "legacy-projection-bottom-film" &&
     model !== "wall-free-energy"
   ) {
     throw new Error("Unsupported bottom wetting model selection.");
@@ -1136,6 +1191,8 @@ const updateBottomWettingModel = (announce = true): void => {
   phase2Solver?.setBottomWettingModel(model);
   const projectionText =
     "Experimental periodic mass projection. Total Wax mass error is re-projected onto the full-domain interface at a fixed step interval; it is not local conservation, momentum-consistent mass flux, or bottom adhesion.";
+  const filmText =
+    "Assisted/Sandbox bottom Wax film. A two-cell pinned Wax core is maintained at the bottom wall while total mass is conserved by non-locally transferring Wax between the interface and the bottom film. It is not local conservation, momentum-consistent mass flux, a contact-angle boundary, or bottom adhesion.";
   const legacyStatus =
     "Default compatibility path. It preserves the previously playable floor-contact behavior and lower pass count, but is not a strict impermeable or mass-conserving wall.";
   requiredElement("bottom-wetting-model-status").textContent =
@@ -1143,13 +1200,17 @@ const updateBottomWettingModel = (announce = true): void => {
       ? legacyStatus
       : model === "legacy-projection"
         ? `Legacy geometric wall flux with periodic mass projection. ${projectionText}`
-        : projectionText;
+        : model === "legacy-projection-bottom-film"
+          ? filmText
+          : projectionText;
   requiredElement("bottom-wetting-model-metric").textContent =
     model === "legacy"
       ? "Legacy · Playable compatibility"
       : model === "legacy-projection"
         ? "Legacy + mass projection · Experimental"
-        : "Wall free energy · Experimental";
+        : model === "legacy-projection-bottom-film"
+          ? "Mass projection + bottom Wax · Assisted"
+          : "Wall free energy · Experimental";
   requiredElement("pass-count").textContent = String(
     phase2Solver?.getPassesPerStep() ?? runtime.passesPerStep,
   );
@@ -1160,7 +1221,9 @@ const updateBottomWettingModel = (announce = true): void => {
         ? "Selected legacy playable wetting boundary. Simulation state was preserved."
         : model === "legacy-projection"
           ? "Selected legacy wetting with periodic mass projection. Simulation state was preserved."
-          : "Selected experimental wall-free-energy boundary with periodic mass projection. Simulation state was preserved.";
+          : model === "legacy-projection-bottom-film"
+            ? "Selected Assisted bottom Wax film with periodic mass projection. Simulation state was preserved."
+            : "Selected experimental wall-free-energy boundary with periodic mass projection. Simulation state was preserved.";
   }
 };
 

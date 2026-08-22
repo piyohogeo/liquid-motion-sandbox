@@ -62,4 +62,22 @@ describe("GPU conservative phase wall flux", () => {
       "massError * weight / totalWeight",
     );
   });
+
+  it("pins the bottom Wax core and reduces the film deficit", () => {
+    expect(phaseFieldUpdateShader).toContain("bottomFilmPinnedCoreCells");
+    expect(phaseFieldUpdateShader).toContain("destination[index] = 1.0");
+    expect(phaseFieldUpdateShader).toContain("compensation[index] = 0.0");
+    expect(waxMassProjectionPartialShader).toContain("bottomDeficit");
+    expect(waxMassProjectionPartialShader).toContain("bottomFilmMinimumPhase");
+    expect(waxMassProjectionPartialShader).toContain("addWeight");
+    expect(waxMassProjectionPartialShader).toContain("removeWeight");
+    expect(waxMassProjectionCorrectionShader).toContain("pinnedCoreCells");
+    expect(waxMassProjectionCorrectionShader).toContain("bottomRefillApplied");
+    expect(waxMassProjectionCorrectionShader).toContain(
+      "interfaceTransferApplied",
+    );
+    expect(waxMassProjectionCorrectionShader).toContain(
+      "unappliedResidualBits",
+    );
+  });
 });

@@ -507,6 +507,10 @@ struct PhaseUniforms {
   normalEpsilon: f32,
   boundaryMode: u32,
   bottomWettingCoefficient: f32,
+  bottomFilmPinnedCoreCells: u32,
+  padding0: u32,
+  padding1: u32,
+  padding2: u32,
 }
 
 @group(0) @binding(0) var<storage, read> source: array<f32>;
@@ -595,6 +599,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let updated = phaseAt(cell) + correctedIncrement;
   compensation[index] = (updated - phaseAt(cell)) - correctedIncrement;
   destination[index] = updated;
+  if (params.bottomFilmPinnedCoreCells > 0u &&
+      id.y >= params.grid.y - params.bottomFilmPinnedCoreCells) {
+    destination[index] = 1.0;
+    compensation[index] = 0.0;
+  }
 }
 `;
 
@@ -609,14 +618,19 @@ struct ProjectionUniforms {
   reduceInputCount: u32,
   reduceOutputOffset: u32,
   finalOffset: u32,
-  padding0: u32,
-  padding1: u32,
-  padding2: u32,
+  pinnedCoreCells: u32,
+  interfaceWidthCells: f32,
+  padding: u32,
 }
 
 struct ProjectionPartial {
   mass: f32,
   weight: f32,
+  bottomDeficit: f32,
+  addWeight: f32,
+  removeWeight: f32,
+  bottomMinimumPhi: f32,
+  bottomCoverage: f32,
 }
 
 @group(0) @binding(0) var<storage, read> phase: array<f32>;
@@ -625,6 +639,23 @@ struct ProjectionPartial {
 
 var<workgroup> partialMass: array<f32, 64>;
 var<workgroup> partialWeight: array<f32, 64>;
+var<workgroup> partialBottomDeficit: array<f32, 64>;
+var<workgroup> partialAddWeight: array<f32, 64>;
+var<workgroup> partialRemoveWeight: array<f32, 64>;
+var<workgroup> partialBottomMinimumPhi: array<f32, 64>;
+var<workgroup> partialBottomCoverage: array<f32, 64>;
+
+fn bottomFilmMinimumPhase(distance: f32) -> f32 {
+  if (params.pinnedCoreCells == 0u) {
+    return 0.0;
+  }
+  if (distance < f32(params.pinnedCoreCells)) {
+    return 1.0;
+  }
+  return 0.5 * (1.0 + tanh(
+    2.0 * (f32(params.pinnedCoreCells) - distance) / params.interfaceWidthCells,
+  ));
+}
 
 @compute @workgroup_size(8, 8)
 fn main(
@@ -637,17 +668,47 @@ fn main(
     min(id.x, params.gridWidth - 1u);
   let value = phase[cell];
   let clamped = clamp(value, 0.0, 1.0);
+  let weight = max(0.0, 4.0 * clamped * (1.0 - clamped));
+  let distance = f32(params.gridHeight - 1u - min(id.y, params.gridHeight - 1u));
+  let minimum = bottomFilmMinimumPhase(distance);
+  let inFilmBand = minimum > 0.0;
+  let inCore = inside && distance < f32(params.pinnedCoreCells);
   partialMass[localIndex] = select(0.0, value, inside);
-  partialWeight[localIndex] = select(
+  partialWeight[localIndex] = select(0.0, weight, inside);
+  partialBottomDeficit[localIndex] = select(
     0.0,
-    max(0.0, 4.0 * clamped * (1.0 - clamped)),
+    max(0.0, minimum - value),
     inside,
+  );
+  partialAddWeight[localIndex] = select(
+    0.0,
+    weight * (1.0 - clamped),
+    inside && !inFilmBand,
+  );
+  partialRemoveWeight[localIndex] = select(
+    0.0,
+    weight * clamped,
+    inside && !inFilmBand,
+  );
+  partialBottomMinimumPhi[localIndex] = select(3.0e38, value, inCore);
+  partialBottomCoverage[localIndex] = select(
+    0.0,
+    select(0.0, 1.0, value >= 0.5),
+    inCore,
   );
   workgroupBarrier();
   for (var stride = 32u; stride > 0u; stride >>= 1u) {
     if (localIndex < stride) {
       partialMass[localIndex] += partialMass[localIndex + stride];
       partialWeight[localIndex] += partialWeight[localIndex + stride];
+      partialBottomDeficit[localIndex] += partialBottomDeficit[localIndex + stride];
+      partialAddWeight[localIndex] += partialAddWeight[localIndex + stride];
+      partialRemoveWeight[localIndex] += partialRemoveWeight[localIndex + stride];
+      partialBottomMinimumPhi[localIndex] = min(
+        partialBottomMinimumPhi[localIndex],
+        partialBottomMinimumPhi[localIndex + stride],
+      );
+      partialBottomCoverage[localIndex] += partialBottomCoverage[localIndex + stride];
     }
     workgroupBarrier();
   }
@@ -656,6 +717,11 @@ fn main(
     let level0 = workgroup.y * workgroupsX + workgroup.x;
     partial[level0].mass = partialMass[0];
     partial[level0].weight = partialWeight[0];
+    partial[level0].bottomDeficit = partialBottomDeficit[0];
+    partial[level0].addWeight = partialAddWeight[0];
+    partial[level0].removeWeight = partialRemoveWeight[0];
+    partial[level0].bottomMinimumPhi = partialBottomMinimumPhi[0];
+    partial[level0].bottomCoverage = partialBottomCoverage[0];
   }
 }
 `;
@@ -671,14 +737,19 @@ struct ProjectionUniforms {
   reduceInputCount: u32,
   reduceOutputOffset: u32,
   finalOffset: u32,
-  padding0: u32,
-  padding1: u32,
-  padding2: u32,
+  pinnedCoreCells: u32,
+  interfaceWidthCells: f32,
+  padding: u32,
 }
 
 struct ProjectionPartial {
   mass: f32,
   weight: f32,
+  bottomDeficit: f32,
+  addWeight: f32,
+  removeWeight: f32,
+  bottomMinimumPhi: f32,
+  bottomCoverage: f32,
 }
 
 @group(0) @binding(0) var<storage, read_write> partial: array<ProjectionPartial>;
@@ -686,6 +757,11 @@ struct ProjectionPartial {
 
 var<workgroup> partialMass: array<f32, 64>;
 var<workgroup> partialWeight: array<f32, 64>;
+var<workgroup> partialBottomDeficit: array<f32, 64>;
+var<workgroup> partialAddWeight: array<f32, 64>;
+var<workgroup> partialRemoveWeight: array<f32, 64>;
+var<workgroup> partialBottomMinimumPhi: array<f32, 64>;
+var<workgroup> partialBottomCoverage: array<f32, 64>;
 
 @compute @workgroup_size(64)
 fn main(
@@ -699,17 +775,51 @@ fn main(
     min(inputIndex, params.reduceInputCount - 1u);
   partialMass[localIndex] = select(0.0, partial[safeIndex].mass, inside);
   partialWeight[localIndex] = select(0.0, partial[safeIndex].weight, inside);
+  partialBottomDeficit[localIndex] = select(
+    0.0,
+    partial[safeIndex].bottomDeficit,
+    inside,
+  );
+  partialAddWeight[localIndex] = select(0.0, partial[safeIndex].addWeight, inside);
+  partialRemoveWeight[localIndex] = select(0.0, partial[safeIndex].removeWeight, inside);
+  partialBottomMinimumPhi[localIndex] = select(
+    3.0e38,
+    partial[safeIndex].bottomMinimumPhi,
+    inside,
+  );
+  partialBottomCoverage[localIndex] = select(
+    0.0,
+    partial[safeIndex].bottomCoverage,
+    inside,
+  );
   workgroupBarrier();
   for (var stride = 32u; stride > 0u; stride >>= 1u) {
     if (localIndex < stride) {
       partialMass[localIndex] += partialMass[localIndex + stride];
       partialWeight[localIndex] += partialWeight[localIndex + stride];
+      partialBottomDeficit[localIndex] += partialBottomDeficit[localIndex + stride];
+      partialAddWeight[localIndex] += partialAddWeight[localIndex + stride];
+      partialRemoveWeight[localIndex] += partialRemoveWeight[localIndex + stride];
+      partialBottomMinimumPhi[localIndex] = min(
+        partialBottomMinimumPhi[localIndex],
+        partialBottomMinimumPhi[localIndex + stride],
+      );
+      partialBottomCoverage[localIndex] += partialBottomCoverage[localIndex + stride];
     }
     workgroupBarrier();
   }
   if (localIndex == 0u) {
     partial[params.reduceOutputOffset + workgroup.x].mass = partialMass[0];
     partial[params.reduceOutputOffset + workgroup.x].weight = partialWeight[0];
+    partial[params.reduceOutputOffset + workgroup.x].bottomDeficit =
+      partialBottomDeficit[0];
+    partial[params.reduceOutputOffset + workgroup.x].addWeight = partialAddWeight[0];
+    partial[params.reduceOutputOffset + workgroup.x].removeWeight =
+      partialRemoveWeight[0];
+    partial[params.reduceOutputOffset + workgroup.x].bottomMinimumPhi =
+      partialBottomMinimumPhi[0];
+    partial[params.reduceOutputOffset + workgroup.x].bottomCoverage =
+      partialBottomCoverage[0];
   }
 }
 `;
@@ -725,14 +835,19 @@ struct ProjectionUniforms {
   reduceInputCount: u32,
   reduceOutputOffset: u32,
   finalOffset: u32,
-  padding0: u32,
-  padding1: u32,
-  padding2: u32,
+  pinnedCoreCells: u32,
+  interfaceWidthCells: f32,
+  padding: u32,
 }
 
 struct ProjectionPartial {
   mass: f32,
   weight: f32,
+  bottomDeficit: f32,
+  addWeight: f32,
+  removeWeight: f32,
+  bottomMinimumPhi: f32,
+  bottomCoverage: f32,
 }
 
 struct ProjectionDiagnostics {
@@ -740,6 +855,12 @@ struct ProjectionDiagnostics {
   latestErrorBits: u32,
   latestCorrectionBits: u32,
   maximumAbsoluteErrorBits: u32,
+  bottomDeficitBits: u32,
+  bottomRefillAppliedBits: u32,
+  interfaceTransferBits: u32,
+  unappliedResidualBits: u32,
+  bottomMinimumPhiBits: u32,
+  bottomCoverageBits: u32,
 }
 
 @group(0) @binding(0) var<storage, read_write> phase: array<f32>;
@@ -747,6 +868,18 @@ struct ProjectionDiagnostics {
 @group(0) @binding(2) var<uniform> params: ProjectionUniforms;
 @group(0) @binding(3) var<storage, read> partial: array<ProjectionPartial>;
 @group(0) @binding(4) var<storage, read_write> diagnostics: ProjectionDiagnostics;
+
+fn bottomFilmMinimumPhase(distance: f32) -> f32 {
+  if (params.pinnedCoreCells == 0u) {
+    return 0.0;
+  }
+  if (distance < f32(params.pinnedCoreCells)) {
+    return 1.0;
+  }
+  return 0.5 * (1.0 + tanh(
+    2.0 * (f32(params.pinnedCoreCells) - distance) / params.interfaceWidthCells,
+  ));
+}
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -768,18 +901,79 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       max(previousMaximum, abs(massError)),
     );
   }
-  if (!(totalWeight > params.weightEpsilon)) {
+  if (params.pinnedCoreCells == 0u) {
+    if (!(totalWeight > params.weightEpsilon)) {
+      return;
+    }
+    let index = id.y * params.gridWidth + id.x;
+    let phaseValue = phase[index];
+    let clamped = clamp(phaseValue, 0.0, 1.0);
+    let weight = max(0.0, 4.0 * clamped * (1.0 - clamped));
+    let increment = massError * weight / totalWeight;
+    let correctedIncrement = increment - compensation[index];
+    let updated = phaseValue + correctedIncrement;
+    compensation[index] = (updated - phaseValue) - correctedIncrement;
+    phase[index] = updated;
+    return;
+  }
+  let bottomDeficit = partial[params.finalOffset].bottomDeficit;
+  let addWeightSum = partial[params.finalOffset].addWeight;
+  let removeWeightSum = partial[params.finalOffset].removeWeight;
+  let requestedTransfer = massError - bottomDeficit;
+  var scale = 1.0;
+  if (requestedTransfer > params.weightEpsilon) {
+    scale = select(
+      0.0,
+      min(1.0, requestedTransfer / addWeightSum),
+      addWeightSum > params.weightEpsilon,
+    );
+  } else if (requestedTransfer < -params.weightEpsilon) {
+    scale = select(
+      0.0,
+      min(1.0, -requestedTransfer / removeWeightSum),
+      removeWeightSum > params.weightEpsilon,
+    );
+  }
+  let bottomRefillApplied = bottomDeficit * scale;
+  let interfaceTransferApplied = requestedTransfer * scale;
+  if (id.x == 0u && id.y == 0u) {
+    diagnostics.bottomDeficitBits = bitcast<u32>(bottomDeficit);
+    diagnostics.bottomRefillAppliedBits = bitcast<u32>(bottomRefillApplied);
+    diagnostics.interfaceTransferBits = bitcast<u32>(interfaceTransferApplied);
+    diagnostics.unappliedResidualBits = bitcast<u32>(
+      massError - (bottomRefillApplied + interfaceTransferApplied),
+    );
+    diagnostics.bottomMinimumPhiBits = bitcast<u32>(
+      partial[params.finalOffset].bottomMinimumPhi,
+    );
+    diagnostics.bottomCoverageBits = bitcast<u32>(
+      partial[params.finalOffset].bottomCoverage,
+    );
+  }
+  if (scale <= 0.0) {
     return;
   }
   let index = id.y * params.gridWidth + id.x;
   let phaseValue = phase[index];
   let clamped = clamp(phaseValue, 0.0, 1.0);
-  let weight = max(0.0, 4.0 * clamped * (1.0 - clamped));
-  let increment = massError * weight / totalWeight;
-  let correctedIncrement = increment - compensation[index];
-  let updated = phaseValue + correctedIncrement;
-  compensation[index] = (updated - phaseValue) - correctedIncrement;
-  phase[index] = updated;
+  let distance = f32(params.gridHeight - 1u - id.y);
+  let minimum = bottomFilmMinimumPhase(distance);
+  var increment = 0.0;
+  if (minimum > 0.0) {
+    increment = max(0.0, minimum - phaseValue) * scale;
+  } else if (interfaceTransferApplied > 0.0) {
+    let weight = max(0.0, 4.0 * clamped * (1.0 - clamped));
+    increment = interfaceTransferApplied * weight * (1.0 - clamped) / addWeightSum;
+  } else if (interfaceTransferApplied < 0.0) {
+    let weight = max(0.0, 4.0 * clamped * (1.0 - clamped));
+    increment = interfaceTransferApplied * weight * clamped / removeWeightSum;
+  }
+  if (increment != 0.0) {
+    let correctedIncrement = increment - compensation[index];
+    let updated = phaseValue + correctedIncrement;
+    compensation[index] = (updated - phaseValue) - correctedIncrement;
+    phase[index] = updated;
+  }
 }
 `;
 

@@ -9,7 +9,7 @@ import {
 describe("Phase 3 versioned recipe", () => {
   it("round-trips observation diagnostics, temperature substeps, and the wall-free-energy path", () => {
     const recipe = {
-      version: 6 as const,
+      version: 7 as const,
       bottomWettingModel: "wall-free-energy" as const,
       thermalCflDiagnosticsEnabled: true,
       thermalCflTarget: 0.75,
@@ -22,8 +22,21 @@ describe("Phase 3 versioned recipe", () => {
 
   it("round-trips the legacy-projection path", () => {
     const recipe = {
-      version: 6 as const,
+      version: 7 as const,
       bottomWettingModel: "legacy-projection" as const,
+      thermalCflDiagnosticsEnabled: false,
+      thermalCflTarget: 0.9,
+      temperatureSubstepsMode: "auto" as const,
+      manualTemperatureSubsteps: 1 as const,
+      waxMassProjectionInterval: 8 as const,
+    };
+    expect(decodePhase3Recipe(encodePhase3Recipe(recipe))).toEqual(recipe);
+  });
+
+  it("round-trips the Assisted bottom-film path", () => {
+    const recipe = {
+      version: 7 as const,
+      bottomWettingModel: "legacy-projection-bottom-film" as const,
       thermalCflDiagnosticsEnabled: false,
       thermalCflTarget: 0.9,
       temperatureSubstepsMode: "auto" as const,
@@ -43,7 +56,7 @@ describe("Phase 3 versioned recipe", () => {
         '{"version":2,"temperatureAdvectionCflGuardEnabled":true,"temperatureAdvectionCflTarget":0.75}',
       ),
     ).toEqual({
-      version: 6,
+      version: 7,
       bottomWettingModel: "legacy",
       thermalCflDiagnosticsEnabled: true,
       thermalCflTarget: 0.75,
@@ -67,7 +80,7 @@ describe("Phase 3 versioned recipe", () => {
         '{"version":4,"bottomWettingModel":"wall-free-energy","thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1}',
       ),
     ).toEqual({
-      version: 6,
+      version: 7,
       bottomWettingModel: "wall-free-energy",
       thermalCflDiagnosticsEnabled: false,
       thermalCflTarget: 0.9,
@@ -83,7 +96,7 @@ describe("Phase 3 versioned recipe", () => {
         '{"version":5,"bottomWettingModel":"wall-free-energy","thermalCflDiagnosticsEnabled":false,"thermalCflTarget":0.9,"temperatureSubstepsMode":"auto","manualTemperatureSubsteps":1,"waxMassProjectionInterval":16}',
       ),
     ).toEqual({
-      version: 6,
+      version: 7,
       bottomWettingModel: "wall-free-energy",
       thermalCflDiagnosticsEnabled: false,
       thermalCflTarget: 0.9,

@@ -4,11 +4,15 @@ export interface BottomWettingBoundary {
 }
 
 export type BottomWettingModel =
-  "legacy" | "legacy-projection" | "wall-free-energy";
+  | "legacy"
+  | "legacy-projection"
+  | "legacy-projection-bottom-film"
+  | "wall-free-energy";
 
 export const BOTTOM_WETTING_MODELS: readonly BottomWettingModel[] = [
   "legacy",
   "legacy-projection",
+  "legacy-projection-bottom-film",
   "wall-free-energy",
 ];
 
@@ -17,17 +21,26 @@ export const isBottomWettingModel = (
 ): value is BottomWettingModel =>
   value === "legacy" ||
   value === "legacy-projection" ||
+  value === "legacy-projection-bottom-film" ||
   value === "wall-free-energy";
 
 // The periodic Wax mass projection is enabled for the wall free-energy
-// boundary and for the opt-in legacy-projection path. Plain legacy never runs
-// it. This is a numerical stabilization, not a boundary model.
+// boundary and for the opt-in legacy-projection and legacy-projection-bottom-film
+// paths. Plain legacy never runs it. This is a numerical stabilization, not a
+// boundary model.
 export const usesPeriodicMassProjection = (
   model: BottomWettingModel,
-): boolean => model === "wall-free-energy" || model === "legacy-projection";
+): boolean =>
+  model === "wall-free-energy" ||
+  model === "legacy-projection" ||
+  model === "legacy-projection-bottom-film";
+
+// The Assisted bottom-film path keeps a pinned Wax core at the bottom wall.
+export const isBottomFilmModel = (model: BottomWettingModel): boolean =>
+  model === "legacy-projection-bottom-film";
 
 // Ghost sampling at the bottom wall: only wall-free-energy uses the cubic wall
-// energy; both legacy and legacy-projection use the geometric legacy relation.
+// energy; the other models use the geometric legacy relation.
 export const isWallFreeEnergyModel = (model: BottomWettingModel): boolean =>
   model === "wall-free-energy";
 

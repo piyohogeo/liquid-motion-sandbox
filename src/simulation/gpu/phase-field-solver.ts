@@ -49,11 +49,16 @@ import {
   bottomContactAngleCotangent,
   bottomWallEnergyCoefficient,
   DEFAULT_BOTTOM_WETTING_BOUNDARY,
+  isBottomFilmModel,
   usesPeriodicMassProjection,
   validateBottomWettingBoundary,
   type BottomWettingBoundary,
   type BottomWettingModel,
 } from "../phase-field/bottom-wetting-boundary";
+import {
+  bottomFilmTargetMass,
+  DEFAULT_BOTTOM_FILM_PINNED_CORE_CELLS,
+} from "../phase-field/bottom-film";
 import {
   DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
   isWaxMassProjectionEnabled,
@@ -94,8 +99,9 @@ const DIAGNOSTIC_U32_COUNT = 27;
 const DIAGNOSTIC_BYTES = DIAGNOSTIC_U32_COUNT * Uint32Array.BYTES_PER_ELEMENT;
 const ROW_DIAGNOSTIC_BYTES = 8;
 const CFL_STATISTICS_BYTES = 48;
-const PROJECTION_DIAGNOSTIC_BYTES = 16;
+const PROJECTION_DIAGNOSTIC_BYTES = 40;
 const PROJECTION_REDUCE_WORKGROUP_SIZE = 64;
+const PHASE_FIELD_UNIFORM_BYTES = 48;
 export const DEFAULT_PHASE_FIELD_MOBILITY = 0.1;
 
 interface ProjectionLevels {
@@ -187,6 +193,19 @@ export interface PhaseFieldDiagnostics {
     reductionDispatchesPerProjection: number;
     correctionDispatchesPerProjection: number;
     averageAdditionalDispatchesPerStep: number;
+    bottomFilm: {
+      enabled: boolean;
+      pinnedCoreCells: number;
+      transitionCells: number;
+      minimumFilmTargetMass: number;
+      bottomDeficitBeforeProjection: number | null;
+      bottomRefillRequested: number | null;
+      bottomRefillApplied: number | null;
+      interfaceMassTransfer: number | null;
+      unappliedProjectionResidual: number | null;
+      bottomFilmMinimumPhi: number | null;
+      bottomFilmCoverageRatio: number | null;
+    };
   };
 }
 
@@ -342,7 +361,7 @@ export class PhaseFieldSolver {
     this.phaseCompensationBuffer = createField("Phase update compensation");
     this.projectionPartialBuffer = device.createBuffer({
       label: "Wax mass projection partial sums",
-      size: this.projectionLevels.totalEntries * 8,
+      size: this.projectionLevels.totalEntries * 28,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     this.projectionDiagnosticsBuffer = device.createBuffer({
@@ -409,7 +428,7 @@ export class PhaseFieldSolver {
     ];
     this.phaseUniformBuffer = device.createBuffer({
       label: "Phase-field uniforms",
-      size: 32,
+      size: PHASE_FIELD_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.flowUniformBuffer = device.createBuffer({
@@ -978,7 +997,7 @@ export class PhaseFieldSolver {
 
   getPhase3Recipe(): Phase3Recipe {
     return {
-      version: 6,
+      version: 7,
       bottomWettingModel: this.bottomWettingBoundary.model,
       thermalCflDiagnosticsEnabled:
         this.temperatureTransportSettings.diagnosticsEnabled,
@@ -1150,7 +1169,7 @@ export class PhaseFieldSolver {
     this.device.queue.writeBuffer(
       this.projectionPartialBuffer,
       0,
-      new Uint32Array(this.projectionLevels.totalEntries * 2),
+      new Uint32Array(this.projectionLevels.totalEntries * 7),
     );
     this.device.queue.writeBuffer(
       this.projectionDiagnosticsBuffer,
@@ -1778,6 +1797,33 @@ export class PhaseFieldSolver {
       correctionDispatchesPerProjection: 1,
       averageAdditionalDispatchesPerStep:
         this.getAverageAdditionalDispatchesPerStep(),
+      bottomFilm: this.emptyBottomFilmDiagnostics(),
+    };
+  }
+
+  private emptyBottomFilmDiagnostics(): PhaseFieldDiagnostics["projection"]["bottomFilm"] {
+    const pinnedCoreCells = this.getBottomFilmPinnedCoreCells();
+    const interfaceWidthCells = this.getBottomFilmInterfaceWidthCells();
+    return {
+      enabled: pinnedCoreCells > 0,
+      pinnedCoreCells,
+      transitionCells: interfaceWidthCells,
+      minimumFilmTargetMass:
+        pinnedCoreCells > 0
+          ? bottomFilmTargetMass(
+              this.grid.width,
+              this.grid.height,
+              pinnedCoreCells,
+              interfaceWidthCells,
+            )
+          : 0,
+      bottomDeficitBeforeProjection: null,
+      bottomRefillRequested: null,
+      bottomRefillApplied: null,
+      interfaceMassTransfer: null,
+      unappliedProjectionResidual: null,
+      bottomFilmMinimumPhi: null,
+      bottomFilmCoverageRatio: null,
     };
   }
 
@@ -1785,6 +1831,13 @@ export class PhaseFieldSolver {
     values: Uint32Array,
   ): PhaseFieldDiagnostics["projection"] {
     const projected = this.projectionCount > 0;
+    const filmEnabled = this.getBottomFilmPinnedCoreCells() > 0;
+    const bottomDeficit = projected ? this.bitsToFloat(values[4] ?? 0) : null;
+    const bottomMinimumPhiRaw = projected
+      ? this.bitsToFloat(values[8] ?? 0)
+      : null;
+    const bottomCoverage = projected ? this.bitsToFloat(values[9] ?? 0) : null;
+    const coreCellCount = this.getBottomFilmPinnedCoreCells() * this.grid.width;
     return {
       ...this.emptyProjectionDiagnostics(),
       latestPreProjectionMass: projected
@@ -1799,6 +1852,30 @@ export class PhaseFieldSolver {
       maximumAbsolutePreProjectionError: projected
         ? this.bitsToFloat(values[3] ?? 0)
         : null,
+      bottomFilm: {
+        ...this.emptyBottomFilmDiagnostics(),
+        bottomDeficitBeforeProjection: filmEnabled ? bottomDeficit : null,
+        bottomRefillRequested: filmEnabled ? bottomDeficit : null,
+        bottomRefillApplied:
+          filmEnabled && projected ? this.bitsToFloat(values[5] ?? 0) : null,
+        interfaceMassTransfer:
+          filmEnabled && projected ? this.bitsToFloat(values[6] ?? 0) : null,
+        unappliedProjectionResidual:
+          filmEnabled && projected ? this.bitsToFloat(values[7] ?? 0) : null,
+        bottomFilmMinimumPhi:
+          filmEnabled &&
+          bottomMinimumPhiRaw !== null &&
+          bottomMinimumPhiRaw < 3e37
+            ? bottomMinimumPhiRaw
+            : null,
+        bottomFilmCoverageRatio:
+          filmEnabled &&
+          coreCellCount > 0 &&
+          bottomCoverage !== null &&
+          bottomCoverage < 3e37
+            ? bottomCoverage / coreCellCount
+            : null,
+      },
     };
   }
 
@@ -1820,6 +1897,8 @@ export class PhaseFieldSolver {
     view.setUint32(24, reduceInputCount, true);
     view.setUint32(28, reduceOutputOffset, true);
     view.setUint32(32, this.projectionLevels.finalOffset, true);
+    view.setUint32(36, this.getBottomFilmPinnedCoreCells(), true);
+    view.setFloat32(40, this.getBottomFilmInterfaceWidthCells(), true);
     return data;
   }
 
@@ -1898,12 +1977,23 @@ export class PhaseFieldSolver {
               this.bottomWettingBoundary.contactAngleDegrees,
             ),
       bottomWettingModel: this.bottomWettingBoundary.model,
-      interfaceWidthCells:
-        this.scenario === "liquid-motion"
-          ? this.liquidMotionInitialization.diffuseInterfaceWidthFraction *
-            this.grid.height
-          : 6,
+      interfaceWidthCells: this.getBottomFilmInterfaceWidthCells(),
+      bottomFilmPinnedCoreCells: this.getBottomFilmPinnedCoreCells(),
     });
+  }
+
+  private getBottomFilmPinnedCoreCells(): number {
+    return this.scenario === "liquid-motion" &&
+      isBottomFilmModel(this.bottomWettingBoundary.model)
+      ? DEFAULT_BOTTOM_FILM_PINNED_CORE_CELLS
+      : 0;
+  }
+
+  private getBottomFilmInterfaceWidthCells(): number {
+    return this.scenario === "liquid-motion"
+      ? this.liquidMotionInitialization.diffuseInterfaceWidthFraction *
+          this.grid.height
+      : 6;
   }
 
   private getGpuParameters(): PhaseFieldGpuParameters {

@@ -26,10 +26,13 @@ export interface Phase3RecipeV5 extends Omit<Phase3RecipeV4, "version"> {
 export interface Phase3RecipeV6 extends Omit<Phase3RecipeV5, "version"> {
   version: 6;
 }
-export type Phase3Recipe = Phase3RecipeV6;
+export interface Phase3RecipeV7 extends Omit<Phase3RecipeV6, "version"> {
+  version: 7;
+}
+export type Phase3Recipe = Phase3RecipeV7;
 
 export const DEFAULT_PHASE3_RECIPE: Phase3Recipe = {
-  version: 6,
+  version: 7,
   bottomWettingModel: "legacy",
   thermalCflDiagnosticsEnabled:
     DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.diagnosticsEnabled,
@@ -54,7 +57,7 @@ const recipeFromSettings = (
   bottomWettingModel: BottomWettingModel = "legacy",
   waxMassProjectionInterval: WaxMassProjectionInterval = DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
 ): Phase3Recipe => ({
-  version: 6,
+  version: 7,
   bottomWettingModel,
   thermalCflDiagnosticsEnabled: settings.diagnosticsEnabled,
   thermalCflTarget: settings.cflTarget,
@@ -81,7 +84,8 @@ export const decodePhase3Recipe = (encoded: string): Phase3Recipe => {
     parsed.version !== 3 &&
     parsed.version !== 4 &&
     parsed.version !== 5 &&
-    parsed.version !== 6
+    parsed.version !== 6 &&
+    parsed.version !== 7
   )
     throw new Error("Unsupported Phase 3 recipe version.");
   const settings = {
@@ -95,7 +99,7 @@ export const decodePhase3Recipe = (encoded: string): Phase3Recipe => {
     parsed.version === 3 ? "legacy" : parsed.bottomWettingModel;
   validateBottomWettingModel(bottomWettingModel);
   const waxMassProjectionInterval =
-    parsed.version === 5 || parsed.version === 6
+    parsed.version === 5 || parsed.version === 6 || parsed.version === 7
       ? parsed.waxMassProjectionInterval
       : DEFAULT_WAX_MASS_PROJECTION_INTERVAL;
   validateWaxMassProjectionInterval(waxMassProjectionInterval);

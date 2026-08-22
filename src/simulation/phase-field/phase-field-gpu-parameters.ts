@@ -19,6 +19,7 @@ export interface PhaseFieldUniformInputs {
   bottomWettingCoefficient: number;
   bottomWettingModel: BottomWettingModel;
   interfaceWidthCells: number;
+  bottomFilmPinnedCoreCells: number;
 }
 
 const f32 = (value: number): number => Math.fround(value);
@@ -154,7 +155,7 @@ export const createPhaseFieldUniformData = (
   materialView.setFloat32(36, gpu.waxThermalDiffusivity, true);
   materialView.setFloat32(40, inputs.bottomWettingCoefficient, true);
 
-  const phase = new ArrayBuffer(32);
+  const phase = new ArrayBuffer(48);
   const phaseView = new DataView(phase);
   phaseView.setUint32(0, inputs.gridWidth, true);
   phaseView.setUint32(4, inputs.gridHeight, true);
@@ -175,6 +176,7 @@ export const createPhaseFieldUniformData = (
     true,
   );
   phaseView.setFloat32(28, inputs.bottomWettingCoefficient, true);
+  phaseView.setUint32(32, inputs.bottomFilmPinnedCoreCells, true);
 
   return { flow, material, phase, gpuParameters: gpu };
 };
