@@ -566,10 +566,15 @@ wetting compatibility model.
 
 ### Future mixed-precision storage probe
 
-The canonical solver currently stores and computes D2Q9 distributions, phase,
+The canonical solver stores and computes D2Q9 distributions, phase,
 temperature, phase compensation, mass-projection reductions, and diagnostics in
-f32. A future performance probe may consider a mixed-precision path that stores
-only the D2Q9 distribution buffers in f16.
+f32. An experimental mixed-precision path that stores only the D2Q9
+distribution buffers in f16 is implemented as an opt-in Numerical / Sandbox
+setting (`?precision=f16`, selectable in the Phase 3 controls), with f32 as the
+canonical default. The chosen route uses the WGSL `shader-f16` feature with
+`array<f16>` distribution storage; the adapter is feature-detected, and
+unsupported devices silently keep the f32 path. Adoption as a default remains
+an open technical decision pending the mandatory probes below.
 
 Candidate path:
 

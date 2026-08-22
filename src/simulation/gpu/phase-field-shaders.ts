@@ -1,6 +1,15 @@
 import { createBottomWettingPhaseSamplerWgsl } from "../phase-field/bottom-wetting-boundary";
+import {
+  distributionStorageWgsl,
+  type DistributionPrecision,
+} from "./distribution-precision";
 
-export const temperatureAdvectionCflPrepassShader = /* wgsl */ `
+export const temperatureAdvectionCflPrepassShader = (
+  precision: DistributionPrecision = "f32",
+): string => {
+  const d = distributionStorageWgsl(precision);
+  return /* wgsl */ `
+${d.enableDirective}
 struct FlowUniforms {
   grid: vec2<u32>, timestep: f32, carrierThermalDiffusivity: f32,
   relaxationTime: f32, referenceTemperature: f32, thermalExpansion: f32,
@@ -39,7 +48,7 @@ struct CflStatistics {
   nonFiniteTemperatureCellUpdates: atomic<u32>,
 }
 
-@group(0) @binding(0) var<storage, read> distributions: array<f32>;
+@group(0) @binding(0) var<storage, read> distributions: ${d.arrayType};
 @group(0) @binding(1) var<storage, read> phase: array<f32>;
 @group(0) @binding(2) var<uniform> flow: FlowUniforms;
 @group(0) @binding(3) var<uniform> material: MaterialUniforms;
@@ -62,11 +71,11 @@ fn diffusivityAt(position: vec2<u32>) -> f32 {
 }
 fn velocityAt(position: vec2<u32>) -> vec2<f32> {
   let offset = indexAt(position) * 9u;
-  let f0 = distributions[offset]; let f1 = distributions[offset + 1u];
-  let f2 = distributions[offset + 2u]; let f3 = distributions[offset + 3u];
-  let f4 = distributions[offset + 4u]; let f5 = distributions[offset + 5u];
-  let f6 = distributions[offset + 6u]; let f7 = distributions[offset + 7u];
-  let f8 = distributions[offset + 8u];
+  let f0 = ${d.load("distributions", "offset")}; let f1 = ${d.load("distributions", "offset + 1u")};
+  let f2 = ${d.load("distributions", "offset + 2u")}; let f3 = ${d.load("distributions", "offset + 3u")};
+  let f4 = ${d.load("distributions", "offset + 4u")}; let f5 = ${d.load("distributions", "offset + 5u")};
+  let f6 = ${d.load("distributions", "offset + 6u")}; let f7 = ${d.load("distributions", "offset + 7u")};
+  let f8 = ${d.load("distributions", "offset + 8u")};
   let density = max(f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8, 1e-6);
   return vec2<f32>(f1 - f3 + f5 - f6 - f7 + f8, f2 - f4 + f5 + f6 - f7 - f8) / density;
 }
@@ -171,8 +180,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_
   }
 }
 `;
+};
 
-export const phaseTemperatureTransportShader = /* wgsl */ `
+export const phaseTemperatureTransportShader = (
+  precision: DistributionPrecision = "f32",
+): string => {
+  const d = distributionStorageWgsl(precision);
+  return /* wgsl */ `
+${d.enableDirective}
 struct FlowUniforms {
   grid: vec2<u32>,
   timestep: f32,
@@ -218,7 +233,7 @@ struct CflUniforms {
 
 @group(0) @binding(0) var<storage, read> temperatureSource: array<f32>;
 @group(0) @binding(1) var<storage, read_write> temperatureDestination: array<f32>;
-@group(0) @binding(2) var<storage, read> distributions: array<f32>;
+@group(0) @binding(2) var<storage, read> distributions: ${d.arrayType};
 @group(0) @binding(3) var<uniform> flow: FlowUniforms;
 @group(0) @binding(4) var<storage, read> phase: array<f32>;
 @group(0) @binding(5) var<uniform> material: MaterialUniforms;
@@ -254,15 +269,15 @@ fn couplingForResponseTime(responseTime: f32) -> f32 {
 
 fn velocityAt(position: vec2<u32>) -> vec2<f32> {
   let offset = cellIndex(position) * 9u;
-  let f0 = distributions[offset];
-  let f1 = distributions[offset + 1u];
-  let f2 = distributions[offset + 2u];
-  let f3 = distributions[offset + 3u];
-  let f4 = distributions[offset + 4u];
-  let f5 = distributions[offset + 5u];
-  let f6 = distributions[offset + 6u];
-  let f7 = distributions[offset + 7u];
-  let f8 = distributions[offset + 8u];
+  let f0 = ${d.load("distributions", "offset")};
+  let f1 = ${d.load("distributions", "offset + 1u")};
+  let f2 = ${d.load("distributions", "offset + 2u")};
+  let f3 = ${d.load("distributions", "offset + 3u")};
+  let f4 = ${d.load("distributions", "offset + 4u")};
+  let f5 = ${d.load("distributions", "offset + 5u")};
+  let f6 = ${d.load("distributions", "offset + 6u")};
+  let f7 = ${d.load("distributions", "offset + 7u")};
+  let f8 = ${d.load("distributions", "offset + 8u")};
   let density = max(f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8, 1e-6);
   return vec2<f32>(
     f1 - f3 + f5 - f6 - f7 + f8,
@@ -358,8 +373,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   temperatureDestination[index] = mix(transported, boundaryTarget, boundaryCoupling);
 }
 `;
+};
 
-export const phaseDependentCollisionShader = /* wgsl */ `
+export const phaseDependentCollisionShader = (
+  precision: DistributionPrecision = "f32",
+): string => {
+  const d = distributionStorageWgsl(precision);
+  return /* wgsl */ `
+${d.enableDirective}
 struct FlowUniforms {
   grid: vec2<u32>,
   timestep: f32,
@@ -389,8 +410,8 @@ struct MaterialUniforms {
   padding2: u32,
 }
 
-@group(0) @binding(0) var<storage, read> distributionsSource: array<f32>;
-@group(0) @binding(1) var<storage, read_write> distributionsPostCollision: array<f32>;
+@group(0) @binding(0) var<storage, read> distributionsSource: ${d.arrayType};
+@group(0) @binding(1) var<storage, read_write> distributionsPostCollision: ${d.arrayType};
 @group(0) @binding(2) var<storage, read> temperature: array<f32>;
 @group(0) @binding(3) var<uniform> flow: FlowUniforms;
 @group(0) @binding(4) var<storage, read> phase: array<f32>;
@@ -445,7 +466,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   var density = 0.0;
   var rawMomentum = vec2<f32>(0.0);
   for (var direction = 0u; direction < 9u; direction++) {
-    let distribution = distributionsSource[offset + direction];
+    let distribution = ${d.load("distributionsSource", "offset + direction")};
     density += distribution;
     rawMomentum += distribution * directions[direction];
   }
@@ -490,15 +511,23 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let forcingTerm = weights[direction] *
       (3.0 * dot(latticeVelocity - velocity, force) +
         9.0 * directionDotVelocity * directionDotForce);
-    let distribution = distributionsSource[offset + direction];
-    distributionsPostCollision[offset + direction] = distribution -
-      inverseRelaxationTime * (distribution - equilibrium) +
-      forcePrefactor * forcingTerm;
+    let distribution = ${d.load("distributionsSource", "offset + direction")};
+    ${d.store(
+      "distributionsPostCollision",
+      "offset + direction",
+      "distribution - inverseRelaxationTime * (distribution - equilibrium) + forcePrefactor * forcingTerm",
+    )}
   }
 }
 `;
+};
 
-export const phaseFieldUpdateShader = /* wgsl */ `
+export const phaseFieldUpdateShader = (
+  precision: DistributionPrecision = "f32",
+): string => {
+  const d = distributionStorageWgsl(precision);
+  return /* wgsl */ `
+${d.enableDirective}
 struct PhaseUniforms {
   grid: vec2<u32>,
   timestep: f32,
@@ -516,7 +545,7 @@ struct PhaseUniforms {
 @group(0) @binding(0) var<storage, read> source: array<f32>;
 @group(0) @binding(1) var<storage, read_write> destination: array<f32>;
 @group(0) @binding(2) var<uniform> params: PhaseUniforms;
-@group(0) @binding(3) var<storage, read> distributions: array<f32>;
+@group(0) @binding(3) var<storage, read> distributions: ${d.arrayType};
 @group(0) @binding(4) var<storage, read_write> compensation: array<f32>;
 
 fn indexAt(position: vec2<i32>) -> u32 {
@@ -555,7 +584,7 @@ fn velocityAt(position: vec2<i32>) -> vec2<f32> {
   var density = 0.0;
   var momentum = vec2<f32>(0.0);
   for (var direction = 0u; direction < 9u; direction++) {
-    let distribution = distributions[offset + direction];
+    let distribution = ${d.load("distributions", "offset + direction")};
     density += distribution;
     momentum += distribution * directions[direction];
   }
@@ -606,6 +635,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 }
 `;
+};
 
 export const waxMassProjectionPartialShader = /* wgsl */ `
 struct ProjectionUniforms {
@@ -977,7 +1007,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
-export const phaseFieldDiagnosticsShader = /* wgsl */ `
+export const phaseFieldDiagnosticsShader = (
+  precision: DistributionPrecision = "f32",
+): string => {
+  const d = distributionStorageWgsl(precision);
+  return /* wgsl */ `
+${d.enableDirective}
 struct PhaseUniforms {
   grid: vec2<u32>,
   timestep: f32,
@@ -1026,7 +1061,7 @@ struct RowDiagnostic {
 @group(0) @binding(0) var<storage, read> phase: array<f32>;
 @group(0) @binding(1) var<storage, read_write> output: DiagnosticOutput;
 @group(0) @binding(2) var<uniform> params: PhaseUniforms;
-@group(0) @binding(3) var<storage, read> distributions: array<f32>;
+@group(0) @binding(3) var<storage, read> distributions: ${d.arrayType};
 @group(0) @binding(4) var<storage, read> temperature: array<f32>;
 @group(0) @binding(5) var<storage, read_write> rows: array<RowDiagnostic>;
 
@@ -1099,7 +1134,7 @@ fn main(
   let temperatureInvalid = inside && isNonFinite(temperatureValue);
   var distributionInvalid = false;
   for (var direction = 0u; direction < 9u; direction++) {
-    let distribution = distributions[offset + direction];
+    let distribution = ${d.load("distributions", "offset + direction")};
     distributionInvalid = distributionInvalid || (inside && isNonFinite(distribution));
     density += distribution;
     momentum += distribution * directions[direction];
@@ -1238,6 +1273,7 @@ fn main(
   }
 }
 `;
+};
 
 export const phaseFieldRenderShader = /* wgsl */ `
 struct RenderUniforms {

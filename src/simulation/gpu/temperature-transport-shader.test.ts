@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  phaseTemperatureTransportShader,
-  temperatureAdvectionCflPrepassShader,
+  phaseTemperatureTransportShader as phaseTemperatureTransportShaderSource,
+  temperatureAdvectionCflPrepassShader as temperatureAdvectionCflPrepassShaderSource,
 } from "./phase-field-shaders";
+
+const phaseTemperatureTransportShader = phaseTemperatureTransportShaderSource();
+const temperatureAdvectionCflPrepassShader =
+  temperatureAdvectionCflPrepassShaderSource();
 
 describe("temperature transport shader contract", () => {
   it("keeps CFL observation read-only with respect to simulation fields", () => {

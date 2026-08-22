@@ -1,3 +1,8 @@
+import {
+  distributionStorageWgsl,
+  type DistributionPrecision,
+} from "./distribution-precision";
+
 export const temperatureTransportShader = /* wgsl */ `
 struct SimulationUniforms {
   grid: vec2<u32>,
@@ -196,7 +201,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
-export const streamingShader = /* wgsl */ `
+export const streamingShader = (
+  precision: DistributionPrecision = "f32",
+): string => {
+  const d = distributionStorageWgsl(precision);
+  return /* wgsl */ `
+${d.enableDirective}
 struct SimulationUniforms {
   grid: vec2<u32>,
   timestep: f32,
@@ -211,8 +221,8 @@ struct SimulationUniforms {
   scenario: u32,
 }
 
-@group(0) @binding(0) var<storage, read> distributionsPostCollision: array<f32>;
-@group(0) @binding(1) var<storage, read_write> distributionsDestination: array<f32>;
+@group(0) @binding(0) var<storage, read> distributionsPostCollision: ${d.arrayType};
+@group(0) @binding(1) var<storage, read_write> distributionsDestination: ${d.arrayType};
 @group(0) @binding(2) var<uniform> params: SimulationUniforms;
 
 const directions = array<vec2<i32>, 9>(
@@ -249,6 +259,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 }
 `;
+};
 
 export const singlePhaseDiagnosticsShader = /* wgsl */ `
 struct SimulationUniforms {

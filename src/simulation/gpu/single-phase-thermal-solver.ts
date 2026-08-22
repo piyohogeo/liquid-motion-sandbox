@@ -155,7 +155,9 @@ export class SinglePhaseThermalSolver {
     this.streamingPipeline = device.createComputePipeline({
       label: "D2Q9 link bounce-back streaming",
       layout: "auto",
-      compute: { module: device.createShaderModule({ code: streamingShader }) },
+      compute: {
+        module: device.createShaderModule({ code: streamingShader() }),
+      },
     });
     this.diagnosticsPipeline = device.createComputePipeline({
       label: "Single-phase diagnostics reduction",

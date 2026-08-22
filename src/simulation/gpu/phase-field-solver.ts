@@ -86,6 +86,11 @@ import {
   waxMassProjectionReduceShader,
 } from "./phase-field-shaders";
 import { streamingShader } from "./single-phase-shaders";
+import {
+  distributionStorageWgsl,
+  encodeDistributionStorage,
+  type DistributionPrecision,
+} from "./distribution-precision";
 
 export const PHASE_FIELD_WIDTH = 256;
 export const PHASE_FIELD_HEIGHT = 512;
@@ -332,6 +337,7 @@ export class PhaseFieldSolver {
     private readonly scenario: PhaseFieldScenario,
     private readonly grid: PhaseFieldGridSize,
     private readonly liquidMotionInitialization: HorizontalWaxLayerParameters,
+    private readonly distributionPrecision: DistributionPrecision,
   ) {
     this.clock = new FixedStepClock({
       timestepSeconds: PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
@@ -414,10 +420,13 @@ export class PhaseFieldSolver {
       createField("Phase 2 temperature A"),
       createField("Phase 2 temperature B"),
     ];
+    const distributionBytesPerValue = distributionStorageWgsl(
+      this.distributionPrecision,
+    ).bytesPerValue;
     const createDistributions = (label: string): GPUBuffer =>
       device.createBuffer({
         label,
-        size: grid.width * grid.height * 9 * 4,
+        size: grid.width * grid.height * 9 * distributionBytesPerValue,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
     this.distributionBuffers = [
@@ -483,7 +492,9 @@ export class PhaseFieldSolver {
       label: "Conservative Allen-Cahn update",
       layout: "auto",
       compute: {
-        module: device.createShaderModule({ code: phaseFieldUpdateShader }),
+        module: device.createShaderModule({
+          code: phaseFieldUpdateShader(this.distributionPrecision),
+        }),
       },
     });
     this.projectionPartialPipeline = device.createComputePipeline({
@@ -518,7 +529,9 @@ export class PhaseFieldSolver {
       layout: "auto",
       compute: {
         module: device.createShaderModule({
-          code: temperatureAdvectionCflPrepassShader,
+          code: temperatureAdvectionCflPrepassShader(
+            this.distributionPrecision,
+          ),
         }),
       },
     });
@@ -527,7 +540,7 @@ export class PhaseFieldSolver {
       layout: "auto",
       compute: {
         module: device.createShaderModule({
-          code: phaseTemperatureTransportShader,
+          code: phaseTemperatureTransportShader(this.distributionPrecision),
         }),
       },
     });
@@ -536,21 +549,25 @@ export class PhaseFieldSolver {
       layout: "auto",
       compute: {
         module: device.createShaderModule({
-          code: phaseDependentCollisionShader,
+          code: phaseDependentCollisionShader(this.distributionPrecision),
         }),
       },
     });
     this.streamingPipeline = device.createComputePipeline({
       label: "Phase 2 D2Q9 streaming",
       layout: "auto",
-      compute: { module: device.createShaderModule({ code: streamingShader }) },
+      compute: {
+        module: device.createShaderModule({
+          code: streamingShader(this.distributionPrecision),
+        }),
+      },
     });
     this.diagnosticsPipeline = device.createComputePipeline({
       label: "Phase-field diagnostics",
       layout: "auto",
       compute: {
         module: device.createShaderModule({
-          code: phaseFieldDiagnosticsShader,
+          code: phaseFieldDiagnosticsShader(this.distributionPrecision),
         }),
       },
     });
@@ -800,6 +817,7 @@ export class PhaseFieldSolver {
       height: PHASE_FIELD_HEIGHT,
     },
     liquidMotionInitialization: HorizontalWaxLayerParameters = DEFAULT_HORIZONTAL_WAX_LAYER,
+    distributionPrecision: DistributionPrecision = "f32",
   ): Promise<PhaseFieldSolver> {
     validateGridSize(grid);
     validateHorizontalWaxLayerParameters(liquidMotionInitialization);
@@ -807,11 +825,16 @@ export class PhaseFieldSolver {
       powerPreference: "high-performance",
     });
     if (!adapter) throw new Error("No compatible WebGPU adapter was found.");
-    const requiredFeatures: GPUFeatureName[] = adapter.features.has(
-      "timestamp-query",
-    )
-      ? ["timestamp-query"]
-      : [];
+    const supportsShaderF16 = adapter.features.has("shader-f16");
+    const effectivePrecision: DistributionPrecision =
+      distributionPrecision === "f16" && supportsShaderF16 ? "f16" : "f32";
+    const requiredFeatures: GPUFeatureName[] = [];
+    if (adapter.features.has("timestamp-query")) {
+      requiredFeatures.push("timestamp-query");
+    }
+    if (effectivePrecision === "f16") {
+      requiredFeatures.push("shader-f16");
+    }
     const device = await adapter.requestDevice({ requiredFeatures });
     device.pushErrorScope("validation");
     const solver = new PhaseFieldSolver(
@@ -822,6 +845,7 @@ export class PhaseFieldSolver {
       scenario,
       grid,
       liquidMotionInitialization,
+      effectivePrecision,
     );
     const error = await device.popErrorScope();
     if (error) {
@@ -1188,8 +1212,12 @@ export class PhaseFieldSolver {
       controlledVelocityX,
       0,
     );
+    const distributionWrite = encodeDistributionStorage(
+      distributions,
+      this.distributionPrecision,
+    );
     for (const buffer of this.distributionBuffers) {
-      this.device.queue.writeBuffer(buffer, 0, distributions);
+      this.device.queue.writeBuffer(buffer, 0, distributionWrite);
     }
     const temperature = new Float32Array(phase.length);
     for (let y = 0; y < this.grid.height; y += 1) {
@@ -1242,11 +1270,12 @@ export class PhaseFieldSolver {
           this.device.limits.maxComputeWorkgroupsPerDimension.toLocaleString(),
       },
       timestampQueries: this.timestampQuerySet !== null,
+      distributionPrecision: this.distributionPrecision,
       fieldMemoryBytes:
         phase.byteLength * 2 +
         phase.byteLength +
         temperature.byteLength * 2 +
-        distributions.byteLength * 2 +
+        distributionWrite.byteLength * 2 +
         this.grid.height * ROW_DIAGNOSTIC_BYTES +
         CFL_STATISTICS_BYTES,
     });

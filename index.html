@@ -181,6 +181,16 @@
             </p>
             <h3>Experimental numerical sandbox</h3>
             <label>
+              D2Q9 storage precision (experimental)
+              <select id="distribution-precision">
+                <option value="f32" selected>f32 — canonical</option>
+                <option value="f16">f16 — D2Q9 storage only</option>
+              </select>
+            </label>
+            <p id="distribution-precision-status" class="control-status">
+              f32 — canonical
+            </p>
+            <label>
               Thermal CFL diagnostics (observation only)
               <select id="temperature-cfl-guard">
                 <option value="off" selected>Off</option>

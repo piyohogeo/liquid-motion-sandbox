@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  phaseFieldUpdateShader,
+  phaseFieldUpdateShader as phaseFieldUpdateShaderSource,
   waxMassProjectionCorrectionShader,
   waxMassProjectionPartialShader,
   waxMassProjectionReduceShader,
 } from "./phase-field-shaders";
+
+const phaseFieldUpdateShader = phaseFieldUpdateShaderSource();
 
 describe("GPU conservative phase wall flux", () => {
   it("keeps every physical face impermeable except the prescribed bottom wall-energy face", () => {

@@ -26,6 +26,7 @@ export interface ProbeInfo {
   adapter: Record<string, string>;
   timestampQueries: boolean;
   fieldMemoryBytes: number;
+  distributionPrecision?: "f32" | "f16";
 }
 
 export interface ProbeCallbacks {

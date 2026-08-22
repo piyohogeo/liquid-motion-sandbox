@@ -44,6 +44,7 @@ import {
 } from "./simulation/gpu/single-phase-thermal-solver";
 import type { BottomWettingModel } from "./simulation/phase-field/bottom-wetting-boundary";
 import type { WaxMassProjectionInterval } from "./simulation/phase-field/wax-mass-projection";
+import type { DistributionPrecision } from "./simulation/gpu/distribution-precision";
 import { isVideoCaptureSupported, VideoRecorder } from "./capture/recorder";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
@@ -205,6 +206,12 @@ const pauseSimulation = requiredElement<HTMLButtonElement>("pause-simulation");
 const stepSimulation = requiredElement<HTMLButtonElement>("step-simulation");
 const pointerTool = requiredElement<HTMLSelectElement>("pointer-tool");
 const pointerToolStatus = requiredElement<HTMLElement>("pointer-tool-status");
+const distributionPrecision = requiredElement<HTMLSelectElement>(
+  "distribution-precision",
+);
+const distributionPrecisionStatus = requiredElement<HTMLElement>(
+  "distribution-precision-status",
+);
 const benchmarkRecorder = new BenchmarkRecorder();
 const searchParameters = new URLSearchParams(location.search);
 const requestedSolver = searchParameters.get("solver");
@@ -229,6 +236,8 @@ const phaseFieldGrid = {
   width: PHASE_FIELD_WIDTH,
   height: PHASE_FIELD_HEIGHT,
 };
+const requestedDistributionPrecision: DistributionPrecision =
+  searchParameters.get("precision") === "f16" ? "f16" : "f32";
 const requestedCase = searchParameters.get("case");
 const liquidMotionInitialization = phase3Enabled
   ? horizontalWaxLayerParametersFromSearch(searchParameters)
@@ -427,6 +436,11 @@ if (phase2Enabled) {
     : "Diffuse interface";
   scenarioControl.hidden = false;
   phase3Controls.hidden = !phase3Enabled;
+  distributionPrecision.value = requestedDistributionPrecision;
+  distributionPrecisionStatus.textContent =
+    requestedDistributionPrecision === "f16"
+      ? "f16 requested — verifying shader-f16 support on start"
+      : "f32 — canonical";
   if (phase3Enabled) renderRetimingPreview();
   const phaseScenarios: Array<[PhaseFieldScenario, string]> = phase3Enabled
     ? [
@@ -593,6 +607,14 @@ const renderInfo = (info: ProbeInfo): void => {
   requiredElement("timestamp-support").textContent = info.timestampQueries
     ? "Available"
     : "Unavailable";
+  if (info.distributionPrecision) {
+    distributionPrecisionStatus.textContent =
+      info.distributionPrecision === "f16"
+        ? "f16 — experimental (D2Q9 storage only)"
+        : requestedDistributionPrecision === "f16"
+          ? "f32 — shader-f16 unavailable, fell back to canonical"
+          : "f32 — canonical";
+  }
   adapterDetails.replaceChildren(
     ...Object.entries(info.adapter).map(([label, value]) => {
       const row = document.createElement("div");
@@ -1096,6 +1118,15 @@ scenarioSelect.addEventListener("change", () => {
   }
   location.search = parameters.toString();
 });
+distributionPrecision.addEventListener("change", () => {
+  const parameters = new URLSearchParams(location.search);
+  if (distributionPrecision.value === "f16") {
+    parameters.set("precision", "f16");
+  } else {
+    parameters.delete("precision");
+  }
+  location.search = parameters.toString();
+});
 resetSimulation.addEventListener("click", () => location.reload());
 resetState.addEventListener("click", () => {
   phase0Probe?.resetState();
@@ -1596,6 +1627,7 @@ const start = async (): Promise<void> => {
         phaseFieldScenario,
         phaseFieldGrid,
         liquidMotionInitialization,
+        requestedDistributionPrecision,
       );
       if (phase3Enabled) {
         updateBottomWettingModel(false);
