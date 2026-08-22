@@ -85,6 +85,64 @@ body {
   pointer-events: none;
 }
 
+.capture-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding: 0.6rem;
+  border: 1px solid rgb(246 244 255 / 18%);
+  border-radius: 0.6rem;
+  background: rgb(9 7 19 / 40%);
+}
+
+.control-group .capture-controls button,
+.control-group .capture-controls .record-download {
+  width: auto;
+  margin-top: 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 0.45rem;
+  color: rgb(246 244 255 / 86%);
+  background: rgb(255 255 255 / 7%);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.control-group .capture-controls button:hover:not(:disabled),
+.control-group .capture-controls .record-download:hover {
+  background: rgb(255 255 255 / 13%);
+}
+
+.control-group .capture-controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.record-status {
+  color: rgb(246 244 255 / 62%);
+  font-size: 0.74rem;
+}
+
+.record-status[data-state="recording"] {
+  color: #ffb0b8;
+}
+
+.record-status[data-state="error"] {
+  color: #ff9aa2;
+}
+
+.record-elapsed {
+  min-width: 3.2rem;
+  color: rgb(246 244 255 / 72%);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .eyebrow {
   margin: 0 0 0.65rem;
   color: #d0b6ff;

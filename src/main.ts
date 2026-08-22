@@ -45,6 +45,7 @@ import {
   type SinglePhaseViewMode,
 } from "./simulation/gpu/single-phase-thermal-solver";
 import type { BottomWettingModel } from "./simulation/phase-field/bottom-wetting-boundary";
+import { isVideoCaptureSupported, VideoRecorder } from "./capture/recorder";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -83,6 +84,11 @@ const validationResult = requiredElement<HTMLElement>("validation-result");
 const adapterDetails = requiredElement<HTMLElement>("adapter-details");
 const downloadReport = requiredElement<HTMLButtonElement>("download-report");
 const reportStatus = requiredElement<HTMLElement>("report-status");
+const recordToggle = requiredElement<HTMLButtonElement>("record-toggle");
+const recordStatus = requiredElement<HTMLElement>("record-status");
+const recordElapsed = requiredElement<HTMLElement>("record-elapsed");
+const recordDownload = requiredElement<HTMLAnchorElement>("record-download");
+const recordDiscard = requiredElement<HTMLButtonElement>("record-discard");
 const viewControl = requiredElement<HTMLElement>("view-control");
 const viewMode = requiredElement<HTMLSelectElement>("view-mode");
 const scenarioControl = requiredElement<HTMLElement>("scenario-control");
@@ -1315,6 +1321,89 @@ canvas.addEventListener("pointermove", (event) => {
 pointerTool.addEventListener("change", () => {
   canvas.style.cursor = pointerTool.value === "none" ? "default" : "crosshair";
 });
+
+const videoRecorder = new VideoRecorder(canvas, 60);
+let recordElapsedTimer: number | null = null;
+
+const clearRecordElapsedTimer = (): void => {
+  if (recordElapsedTimer !== null) {
+    window.clearInterval(recordElapsedTimer);
+    recordElapsedTimer = null;
+  }
+};
+
+const resetRecordToggle = (): void => {
+  recordToggle.textContent = "Record video";
+  recordToggle.setAttribute("aria-pressed", "false");
+};
+
+const hideRecordOutputs = (): void => {
+  recordDownload.hidden = true;
+  recordDownload.removeAttribute("href");
+  recordDiscard.hidden = true;
+};
+
+const stopRecording = async (): Promise<void> => {
+  clearRecordElapsedTimer();
+  const recording = await videoRecorder.stop();
+  resetRecordToggle();
+  if (recording) {
+    recordDownload.href = videoRecorder.createObjectUrl(recording.blob);
+    recordDownload.download = `liquid-motion-${new Date()
+      .toISOString()
+      .replaceAll(":", "-")}.${recording.extension}`;
+    recordDownload.hidden = false;
+    recordDiscard.hidden = false;
+    recordStatus.textContent = `Ready to download ${recording.durationSeconds.toFixed(1)} s · ${recording.extension.toUpperCase()}`;
+    recordStatus.dataset.state = "ready";
+  } else {
+    hideRecordOutputs();
+    recordStatus.textContent = "Recording stopped without video data.";
+    recordStatus.dataset.state = "error";
+  }
+};
+
+const toggleRecording = (): void => {
+  if (videoRecorder.isRecording) {
+    void stopRecording();
+    return;
+  }
+  const format = videoRecorder.start();
+  if (!format) {
+    recordToggle.disabled = true;
+    recordStatus.textContent = "Recording unsupported in this browser.";
+    recordStatus.dataset.state = "error";
+    return;
+  }
+  recordToggle.textContent = "Stop recording";
+  recordToggle.setAttribute("aria-pressed", "true");
+  recordStatus.textContent = `Recording ${format.extension.toUpperCase()}`;
+  recordStatus.dataset.state = "recording";
+  recordElapsed.textContent = "0.0 s";
+  hideRecordOutputs();
+  recordElapsedTimer = window.setInterval(() => {
+    recordElapsed.textContent = `${videoRecorder.elapsedSeconds.toFixed(1)} s`;
+  }, 200);
+};
+
+const discardRecording = (): void => {
+  videoRecorder.discard();
+  videoRecorder.revokeObjectUrl();
+  resetRecordToggle();
+  hideRecordOutputs();
+  recordStatus.textContent = "Discarded.";
+  recordStatus.dataset.state = "";
+};
+
+recordToggle.addEventListener("click", toggleRecording);
+recordDiscard.addEventListener("click", discardRecording);
+window.addEventListener("beforeunload", () => videoRecorder.dispose());
+
+if (!isVideoCaptureSupported(canvas)) {
+  recordToggle.disabled = true;
+  recordStatus.textContent = "Recording unsupported in this browser.";
+  recordStatus.dataset.state = "error";
+}
 
 const start = async (): Promise<void> => {
   if (!("gpu" in navigator)) {
