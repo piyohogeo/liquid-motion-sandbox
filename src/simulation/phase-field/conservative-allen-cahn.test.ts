@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   advanceConservativeAllenCahn,
+  crossesStrictNoFluxPhaseWall,
+  evaluateConservativeAllenCahnFaceFlux,
   evaluatePhaseFieldStability,
   type ConservativeAllenCahnStep,
   type PhaseFieldGrid,
@@ -21,6 +23,67 @@ const step: ConservativeAllenCahnStep = {
 const cellCount = grid.width * grid.height;
 
 describe("conservative Allen-Cahn finite-volume candidate", () => {
+  const wallFaces = [
+    { a: [-1, 4], b: [0, 4] },
+    { a: [grid.width - 1, 4], b: [grid.width, 4] },
+    { a: [4, -1], b: [4, 0] },
+    { a: [4, grid.height - 1], b: [4, grid.height] },
+  ] as const;
+
+  it("zeros complete flux on every neutral no-flux physical wall", () => {
+    for (const face of wallFaces) {
+      const input = {
+        grid,
+        boundary: "no-flux" as const,
+        ...face,
+        faceVelocity: 0.37,
+        upwindPhase: 0.73,
+        mobility: 0.4,
+        phaseGradient: -0.21,
+        compressionNormalComponent: 0.18,
+      };
+      expect(crossesStrictNoFluxPhaseWall(input)).toBe(true);
+      expect(evaluateConservativeAllenCahnFaceFlux(input)).toBe(0);
+    }
+  });
+
+  it("temporarily restores the legacy bottom-wetting wall-face flux path", () => {
+    const face = wallFaces[2];
+    const input = {
+      grid,
+      boundary: "bottom-wetting" as const,
+      ...face,
+      faceVelocity: 0.37,
+      upwindPhase: 0.73,
+      mobility: 0.4,
+      phaseGradient: -0.21,
+      compressionNormalComponent: 0.18,
+    };
+    expect(crossesStrictNoFluxPhaseWall(input)).toBe(false);
+    expect(evaluateConservativeAllenCahnFaceFlux(input)).toBeCloseTo(0.4261);
+    expect(
+      evaluateConservativeAllenCahnFaceFlux({
+        ...input,
+        boundary: "no-flux",
+      }),
+    ).toBe(0);
+  });
+
+  it("wraps periodic faces and evaluates their complete flux", () => {
+    const input = {
+      grid,
+      boundary: "periodic" as const,
+      a: [-1, 4] as const,
+      b: [0, 4] as const,
+      faceVelocity: 0.37,
+      upwindPhase: 0.73,
+      mobility: 0.4,
+      phaseGradient: -0.21,
+      compressionNormalComponent: 0.18,
+    };
+    expect(crossesStrictNoFluxPhaseWall(input)).toBe(false);
+    expect(evaluateConservativeAllenCahnFaceFlux(input)).toBeCloseTo(0.4261);
+  });
   it("preserves a uniform phase field at rest", () => {
     const phase = new Float64Array(cellCount).fill(0.37);
     const zero = new Float64Array(cellCount);
@@ -82,6 +145,70 @@ describe("conservative Allen-Cahn finite-volume candidate", () => {
     expect(Math.min(...phase)).toBeGreaterThanOrEqual(-1e-6);
     expect(Math.max(...phase)).toBeLessThanOrEqual(1 + 1e-6);
   });
+
+  it.each([5, 15, 45, 90, 135, 165])(
+    "keeps the temporary legacy %s degree bottom-wetting update finite with measurable mass drift",
+    (bottomContactAngleDegrees) => {
+      const phase = createDiffuseDroplet(grid.width / 2, grid.height - 3);
+      const velocityX = new Float64Array(cellCount).fill(0.08);
+      const velocityY = new Float64Array(cellCount).fill(0.12);
+      const initialMass = sum(phase);
+      const result = advanceConservativeAllenCahn(
+        phase,
+        velocityX,
+        velocityY,
+        grid,
+        {
+          ...step,
+          mobility: 0.4,
+          boundary: "bottom-wetting",
+          bottomContactAngleDegrees,
+        },
+      );
+      expect([...result].every(Number.isFinite)).toBe(true);
+      const massDrift = sum(result) - initialMass;
+      expect(massDrift).toBeTypeOf("number");
+      expect(Number.isFinite(massDrift)).toBe(true);
+    },
+  );
+
+  it("uses the contact-angle ghost value in the restored mode-2 wall flux", () => {
+    const phase = createDiffuseDroplet(grid.width / 2, grid.height - 3);
+    const zero = new Float64Array(cellCount);
+    const wetting = advanceConservativeAllenCahn(phase, zero, zero, grid, {
+      ...step,
+      mobility: 0.4,
+      boundary: "bottom-wetting",
+      bottomContactAngleDegrees: 15,
+    });
+    const nonWetting = advanceConservativeAllenCahn(phase, zero, zero, grid, {
+      ...step,
+      mobility: 0.4,
+      boundary: "bottom-wetting",
+      bottomContactAngleDegrees: 135,
+    });
+    expect([...wetting]).not.toEqual([...nonWetting]);
+    expect(sum(wetting) - sum(phase)).not.toBeCloseTo(
+      sum(nonWetting) - sum(phase),
+      12,
+    );
+  });
+
+  it.each([0, 1])(
+    "keeps uniform phi=%s unchanged at bottom-wetting walls",
+    (value) => {
+      const phase = new Float64Array(cellCount).fill(value);
+      const velocityX = new Float64Array(cellCount);
+      const velocityY = new Float64Array(cellCount);
+      expect([
+        ...advanceConservativeAllenCahn(phase, velocityX, velocityY, grid, {
+          ...step,
+          boundary: "bottom-wetting",
+          bottomContactAngleDegrees: 15,
+        }),
+      ]).toEqual([...phase]);
+    },
+  );
 
   it("advects the phase centroid at the prescribed constant velocity", () => {
     let phase = createDiffuseDroplet();

@@ -1,3 +1,8 @@
+import {
+  bottomWallNormalGradient,
+  validateBottomWettingBoundary,
+} from "./bottom-wetting-boundary";
+
 export interface PhaseFieldGrid {
   width: number;
   height: number;
@@ -10,8 +15,54 @@ export interface ConservativeAllenCahnStep {
   mobility: number;
   interfaceWidth: number;
   normalEpsilon?: number;
-  boundary?: "periodic" | "no-flux";
+  boundary?: "periodic" | "no-flux" | "bottom-wetting";
+  bottomContactAngleDegrees?: number;
 }
+
+export interface ConservativeAllenCahnFaceFluxInput {
+  grid: Pick<PhaseFieldGrid, "width" | "height">;
+  boundary: NonNullable<ConservativeAllenCahnStep["boundary"]>;
+  a: readonly [number, number];
+  b: readonly [number, number];
+  faceVelocity: number;
+  upwindPhase: number;
+  mobility: number;
+  phaseGradient: number;
+  compressionNormalComponent: number;
+}
+
+export const crossesStrictNoFluxPhaseWall = (
+  input: Pick<
+    ConservativeAllenCahnFaceFluxInput,
+    "grid" | "boundary" | "a" | "b"
+  >,
+): boolean =>
+  input.boundary === "no-flux" &&
+  [...input.a, ...input.b].some((coordinate, index) =>
+    index % 2 === 0
+      ? coordinate < 0 || coordinate >= input.grid.width
+      : coordinate < 0 || coordinate >= input.grid.height,
+  );
+
+export const evaluateConservativeAllenCahnFaceFlux = (
+  input: Readonly<ConservativeAllenCahnFaceFluxInput>,
+): number => {
+  if (crossesStrictNoFluxPhaseWall(input)) return 0;
+  const values = [
+    input.faceVelocity,
+    input.upwindPhase,
+    input.mobility,
+    input.phaseGradient,
+    input.compressionNormalComponent,
+  ];
+  if (values.some((value) => !Number.isFinite(value)) || input.mobility < 0) {
+    throw new Error("Conservative Allen-Cahn face flux inputs must be finite.");
+  }
+  return (
+    input.faceVelocity * input.upwindPhase -
+    input.mobility * (input.phaseGradient - input.compressionNormalComponent)
+  );
+};
 
 export interface PhaseFieldStability {
   advectiveCourant: number;
@@ -78,65 +129,129 @@ export const advanceConservativeAllenCahn = (
   }
 
   const epsilon = step.normalEpsilon ?? 1e-9;
-  const normalX = new Float64Array(cellCount);
-  const normalY = new Float64Array(cellCount);
-  const compression = new Float64Array(cellCount);
-  for (let y = 0; y < grid.height; y += 1) {
-    for (let x = 0; x < grid.width; x += 1) {
-      const index = cellIndex(x, y, grid);
-      const west = finiteAt(source, cellIndex(x - 1, y, grid, step.boundary));
-      const east = finiteAt(source, cellIndex(x + 1, y, grid, step.boundary));
-      const north = finiteAt(source, cellIndex(x, y - 1, grid, step.boundary));
-      const south = finiteAt(source, cellIndex(x, y + 1, grid, step.boundary));
-      const gradientX = (east - west) / (2 * grid.cellWidth);
-      const gradientY = (south - north) / (2 * grid.cellHeight);
-      const magnitude = Math.hypot(gradientX, gradientY);
-      if (magnitude > epsilon) {
-        normalX[index] = gradientX / magnitude;
-        normalY[index] = gradientY / magnitude;
-      }
-      const phase = finiteAt(source, index);
-      compression[index] = (4 * phase * (1 - phase)) / step.interfaceWidth;
-    }
+  const boundary = step.boundary ?? "periodic";
+  const bottomContactAngleDegrees = step.bottomContactAngleDegrees ?? 90;
+  if (boundary === "bottom-wetting") {
+    validateBottomWettingBoundary({
+      contactAngleDegrees: bottomContactAngleDegrees,
+    });
   }
+  const phaseAt = (x: number, y: number): number => {
+    if (boundary === "bottom-wetting" && y >= grid.height) {
+      const wallY = grid.height - 1;
+      const wallX = Math.min(grid.width - 1, Math.max(0, x));
+      const westX = Math.max(0, wallX - 1);
+      const eastX = Math.min(grid.width - 1, wallX + 1);
+      const wallPhase = finiteAt(source, wallY * grid.width + wallX);
+      const tangentialGradient =
+        0.5 *
+        (finiteAt(source, wallY * grid.width + eastX) -
+          finiteAt(source, wallY * grid.width + westX));
+      return (
+        wallPhase +
+        (y - wallY) *
+          bottomWallNormalGradient(
+            tangentialGradient,
+            bottomContactAngleDegrees,
+          )
+      );
+    }
+    return finiteAt(source, cellIndex(x, y, grid, boundary));
+  };
+  const normalAt = (x: number, y: number): readonly [number, number] => {
+    const gradientX =
+      (phaseAt(x + 1, y) - phaseAt(x - 1, y)) / (2 * grid.cellWidth);
+    const gradientY =
+      (phaseAt(x, y + 1) - phaseAt(x, y - 1)) / (2 * grid.cellHeight);
+    const magnitude = Math.hypot(gradientX, gradientY);
+    return magnitude > epsilon
+      ? [gradientX / magnitude, gradientY / magnitude]
+      : [0, 0];
+  };
+  const compressionAt = (x: number, y: number): number => {
+    const phase = phaseAt(x, y);
+    return (4 * phase * (1 - phase)) / step.interfaceWidth;
+  };
 
   const xFlux = (leftX: number, rightX: number, y: number): number => {
-    if (step.boundary === "no-flux" && (leftX < 0 || rightX >= grid.width)) {
-      return 0;
+    const face = {
+      grid,
+      boundary,
+      a: [leftX, y] as const,
+      b: [rightX, y] as const,
+    };
+    if (crossesStrictNoFluxPhaseWall(face)) {
+      return evaluateConservativeAllenCahnFaceFlux({
+        ...face,
+        faceVelocity: velocityX[cellIndex(leftX, y, grid, boundary)] ?? 0,
+        upwindPhase: phaseAt(leftX, y),
+        mobility: step.mobility,
+        phaseGradient: 0,
+        compressionNormalComponent: 0,
+      });
     }
-    const left = cellIndex(leftX, y, grid, step.boundary);
-    const right = cellIndex(rightX, y, grid, step.boundary);
+    const left = cellIndex(leftX, y, grid, boundary);
+    const right = cellIndex(rightX, y, grid, boundary);
     const faceVelocity =
       0.5 * (finiteAt(velocityX, left) + finiteAt(velocityX, right));
-    const upwindPhase = finiteAt(source, faceVelocity >= 0 ? left : right);
-    const gradient =
-      (finiteAt(source, right) - finiteAt(source, left)) / grid.cellWidth;
+    const leftPhase = phaseAt(leftX, y);
+    const rightPhase = phaseAt(rightX, y);
+    const upwindPhase = faceVelocity >= 0 ? leftPhase : rightPhase;
+    const gradient = (rightPhase - leftPhase) / grid.cellWidth;
+    const leftNormal = normalAt(leftX, y)[0];
+    const rightNormal = normalAt(rightX, y)[0];
     const sharpeningAtFace =
       0.25 *
-      ((compression[left] ?? 0) + (compression[right] ?? 0)) *
-      ((normalX[left] ?? 0) + (normalX[right] ?? 0));
-    return (
-      faceVelocity * upwindPhase - step.mobility * (gradient - sharpeningAtFace)
-    );
+      (compressionAt(leftX, y) + compressionAt(rightX, y)) *
+      (leftNormal + rightNormal);
+    return evaluateConservativeAllenCahnFaceFlux({
+      ...face,
+      faceVelocity,
+      upwindPhase,
+      mobility: step.mobility,
+      phaseGradient: gradient,
+      compressionNormalComponent: sharpeningAtFace,
+    });
   };
   const yFlux = (x: number, topY: number, bottomY: number): number => {
-    if (step.boundary === "no-flux" && (topY < 0 || bottomY >= grid.height)) {
-      return 0;
+    const face = {
+      grid,
+      boundary,
+      a: [x, topY] as const,
+      b: [x, bottomY] as const,
+    };
+    if (crossesStrictNoFluxPhaseWall(face)) {
+      return evaluateConservativeAllenCahnFaceFlux({
+        ...face,
+        faceVelocity: velocityY[cellIndex(x, topY, grid, boundary)] ?? 0,
+        upwindPhase: phaseAt(x, topY),
+        mobility: step.mobility,
+        phaseGradient: 0,
+        compressionNormalComponent: 0,
+      });
     }
-    const top = cellIndex(x, topY, grid, step.boundary);
-    const bottom = cellIndex(x, bottomY, grid, step.boundary);
+    const top = cellIndex(x, topY, grid, boundary);
+    const bottom = cellIndex(x, bottomY, grid, boundary);
     const faceVelocity =
       0.5 * (finiteAt(velocityY, top) + finiteAt(velocityY, bottom));
-    const upwindPhase = finiteAt(source, faceVelocity >= 0 ? top : bottom);
-    const gradient =
-      (finiteAt(source, bottom) - finiteAt(source, top)) / grid.cellHeight;
+    const topPhase = phaseAt(x, topY);
+    const bottomPhase = phaseAt(x, bottomY);
+    const upwindPhase = faceVelocity >= 0 ? topPhase : bottomPhase;
+    const gradient = (bottomPhase - topPhase) / grid.cellHeight;
+    const topNormal = normalAt(x, topY)[1];
+    const bottomNormal = normalAt(x, bottomY)[1];
     const sharpeningAtFace =
       0.25 *
-      ((compression[top] ?? 0) + (compression[bottom] ?? 0)) *
-      ((normalY[top] ?? 0) + (normalY[bottom] ?? 0));
-    return (
-      faceVelocity * upwindPhase - step.mobility * (gradient - sharpeningAtFace)
-    );
+      (compressionAt(x, topY) + compressionAt(x, bottomY)) *
+      (topNormal + bottomNormal);
+    return evaluateConservativeAllenCahnFaceFlux({
+      ...face,
+      faceVelocity,
+      upwindPhase,
+      mobility: step.mobility,
+      phaseGradient: gradient,
+      compressionNormalComponent: sharpeningAtFace,
+    });
   };
 
   for (let y = 0; y < grid.height; y += 1) {
@@ -157,7 +272,7 @@ const cellIndex = (
   grid: PhaseFieldGrid,
   boundary: ConservativeAllenCahnStep["boundary"] = "periodic",
 ): number => {
-  if (boundary === "no-flux") {
+  if (boundary !== "periodic") {
     const clampedX = Math.min(grid.width - 1, Math.max(0, x));
     const clampedY = Math.min(grid.height - 1, Math.max(0, y));
     return clampedY * grid.width + clampedX;

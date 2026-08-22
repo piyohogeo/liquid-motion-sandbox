@@ -7,7 +7,20 @@ export interface BottomWettingGrid {
   height: number;
 }
 
-export const MIN_BOTTOM_CONTACT_ANGLE_DEGREES = 15;
+export const PHASE_BOUNDARY_MODE = {
+  periodic: 0,
+  neutralNoFlux: 1,
+  bottomWetting: 2,
+} as const;
+
+export type PhaseBoundaryMode =
+  (typeof PHASE_BOUNDARY_MODE)[keyof typeof PHASE_BOUNDARY_MODE];
+
+export const isImpermeablePhaseBoundaryMode = (
+  mode: PhaseBoundaryMode,
+): boolean => mode === PHASE_BOUNDARY_MODE.neutralNoFlux;
+
+export const MIN_BOTTOM_CONTACT_ANGLE_DEGREES = 5;
 export const MAX_BOTTOM_CONTACT_ANGLE_DEGREES = 165;
 export const DEFAULT_BOTTOM_WETTING_BOUNDARY: BottomWettingBoundary = {
   contactAngleDegrees: 15,
@@ -80,9 +93,21 @@ export const createBottomWettingPhaseSamplerWgsl = (configuration: {
   cotangentExpression: string;
   phaseArrayName: string;
 }): string => `
+const PHASE_BOUNDARY_PERIODIC: u32 = ${PHASE_BOUNDARY_MODE.periodic}u;
+const PHASE_BOUNDARY_NEUTRAL_NO_FLUX: u32 = ${PHASE_BOUNDARY_MODE.neutralNoFlux}u;
+const PHASE_BOUNDARY_BOTTOM_WETTING: u32 = ${PHASE_BOUNDARY_MODE.bottomWetting}u;
+
+fn crossesNeutralNoFluxPhaseBoundary(a: vec2<i32>, b: vec2<i32>) -> bool {
+  let dimensions = vec2<i32>(${configuration.gridExpression});
+  return ${configuration.boundaryModeExpression} == PHASE_BOUNDARY_NEUTRAL_NO_FLUX && (
+    any(a < vec2<i32>(0)) || any(a >= dimensions) ||
+    any(b < vec2<i32>(0)) || any(b >= dimensions)
+  );
+}
+
 fn resolvedPhasePosition(position: vec2<i32>) -> vec2<u32> {
   let dimensions = vec2<i32>(${configuration.gridExpression});
-  if (${configuration.boundaryModeExpression} == 0u) {
+  if (${configuration.boundaryModeExpression} == PHASE_BOUNDARY_PERIODIC) {
     return vec2<u32>((position + dimensions) % dimensions);
   }
   return vec2<u32>(clamp(position, vec2<i32>(0), dimensions - 1));
@@ -98,7 +123,7 @@ fn rawPhaseAt(position: vec2<i32>) -> f32 {
 fn phaseAt(position: vec2<i32>) -> f32 {
   let dimensions = vec2<i32>(${configuration.gridExpression});
   let clampedValue = rawPhaseAt(position);
-  if (${configuration.boundaryModeExpression} != 2u || position.y < dimensions.y) {
+  if (${configuration.boundaryModeExpression} != PHASE_BOUNDARY_BOTTOM_WETTING || position.y < dimensions.y) {
     return clampedValue;
   }
   let wallY = dimensions.y - 1;

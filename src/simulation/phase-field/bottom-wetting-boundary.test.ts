@@ -4,6 +4,8 @@ import {
   bottomContactAngleCotangent,
   bottomWallNormalGradient,
   DEFAULT_BOTTOM_WETTING_BOUNDARY,
+  isImpermeablePhaseBoundaryMode,
+  PHASE_BOUNDARY_MODE,
   samplePhaseWithBottomWetting,
   validateBottomWettingBoundary,
   wallNormalConservativePhaseFlux,
@@ -18,6 +20,18 @@ const ramp = new Float64Array([
 describe("bottom Wax wetting boundary", () => {
   it("uses the provisional 15 degree Phase 3 default", () => {
     expect(DEFAULT_BOTTOM_WETTING_BOUNDARY.contactAngleDegrees).toBe(15);
+  });
+
+  it("defines only neutral mode as strict no-flux during the legacy rollback", () => {
+    expect(isImpermeablePhaseBoundaryMode(PHASE_BOUNDARY_MODE.periodic)).toBe(
+      false,
+    );
+    expect(
+      isImpermeablePhaseBoundaryMode(PHASE_BOUNDARY_MODE.neutralNoFlux),
+    ).toBe(true);
+    expect(
+      isImpermeablePhaseBoundaryMode(PHASE_BOUNDARY_MODE.bottomWetting),
+    ).toBe(false);
   });
 
   it("reproduces neutral clamped ghost sampling exactly at 90 degrees", () => {
@@ -40,6 +54,22 @@ describe("bottom Wax wetting boundary", () => {
       ramp[3 * grid.width + 2]!,
     );
   });
+
+  it.each([
+    [5, -1],
+    [15, -1],
+    [45, -1],
+    [90, 0],
+    [135, 1],
+    [165, 1],
+  ] as const)(
+    "keeps the %s degree wall-gradient sign convention",
+    (angle, sign) => {
+      const gradient = bottomWallNormalGradient(0.25, angle);
+      if (sign === 0) expect(gradient === 0).toBe(true);
+      else expect(Math.sign(gradient)).toBe(sign);
+    },
+  );
 
   it("leaves top and side ghost sampling neutral", () => {
     expect(samplePhaseWithBottomWetting(ramp, grid, 2, -1, 45)).toBe(ramp[2]);
@@ -82,7 +112,7 @@ describe("bottom Wax wetting boundary", () => {
     }
   });
 
-  it.each([Number.NaN, Number.POSITIVE_INFINITY, 0, 14.9, 165.1, 180])(
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, 0, 4.9, 165.1, 180])(
     "rejects invalid contact angle %s",
     (contactAngleDegrees) => {
       expect(() =>
@@ -90,4 +120,10 @@ describe("bottom Wax wetting boundary", () => {
       ).toThrow("Bottom contact angle");
     },
   );
+
+  it("accepts the 5 degree lower bound", () => {
+    expect(() =>
+      validateBottomWettingBoundary({ contactAngleDegrees: 5 }),
+    ).not.toThrow();
+  });
 });

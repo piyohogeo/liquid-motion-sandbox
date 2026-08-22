@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { deriveRetimedParameters } from "./parameter-retiming";
+import { PHASE_BOUNDARY_MODE } from "./bottom-wetting-boundary";
 import {
   createPhaseFieldUniformData,
   resolvePhaseFieldGpuParameters,
@@ -85,5 +86,27 @@ describe("phase-field GPU parameter uniforms", () => {
       7,
     );
     expect(uniforms.gpuParameters.carrierRelaxationTime).toBeCloseTo(0.8, 7);
+  });
+
+  it("writes explicit periodic, neutral, and bottom-wetting phase modes", () => {
+    const boundaryMode = (scenario: string) => {
+      const uniforms = createUniforms(1, scenario);
+      return {
+        material: new DataView(uniforms.material).getUint32(32, true),
+        phase: new DataView(uniforms.phase).getUint32(24, true),
+      };
+    };
+    expect(boundaryMode("capillary-droplet")).toEqual({
+      material: PHASE_BOUNDARY_MODE.periodic,
+      phase: PHASE_BOUNDARY_MODE.periodic,
+    });
+    expect(boundaryMode("wall-no-flux")).toEqual({
+      material: PHASE_BOUNDARY_MODE.neutralNoFlux,
+      phase: PHASE_BOUNDARY_MODE.neutralNoFlux,
+    });
+    expect(boundaryMode("liquid-motion")).toEqual({
+      material: PHASE_BOUNDARY_MODE.bottomWetting,
+      phase: PHASE_BOUNDARY_MODE.bottomWetting,
+    });
   });
 });

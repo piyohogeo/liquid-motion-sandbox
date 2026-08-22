@@ -422,13 +422,16 @@ phi_ghost(k) = phi_wall + k * g_n
 
 for an outside ghost sample `k` lattice cells below the bottom row. A shared
 WGSL sampler generates this convention for both the Allen-Cahn interface normal
-and the collision pass curvature/capillary force. The Allen-Cahn bottom face
-continues to return zero complete phase flux, so the boundary does not inject
-Wax. Top and side ghost samples remain clamped neutral. Heater and non-heater
+and the collision pass curvature/capillary force. Neutral mode 1 is the
+verified no-flux boundary and returns zero complete phase flux at every
+physical face. Bottom-wetting mode 2 temporarily uses the contact-angle ghost
+together with its legacy wall-face flux evaluation path; it is not a verified
+impermeable or mass-conserving wetting boundary. Top and side ghost samples
+remain clamped neutral. Heater and non-heater
 bottom segments receive the same condition; temperature boundaries and D2Q9
 bounce-back are unchanged. No extra GPU pass or full-field readback was added.
 
-The `Bottom contact angle` physical wall control accepts 15 through 165 degrees
+The `Bottom contact angle` physical wall control accepts 5 through 165 degrees
 in 5-degree increments and updates both uniforms without resetting phase,
 temperature, momentum, or simulation step. `Reset state only` preserves it.
 The full page reset returns to the provisional 15-degree Wax-wetting value.
@@ -487,6 +490,197 @@ coalescence, controlled-rise, and controlled-fall GPU cases all remained Pass
 with zero non-finite cells. A 45-degree flat-layer Phase 3 smoke test also
 passed at Low and Normal: both sustained 59.9 FPS/steps per second, used four
 passes, and reported drift `-1.232e-6` / `-1.101e-5`, respectively.
+
+### Temporary rollback of the mode-2 complete phase-flux correction
+
+The attempted impermeable-wall correction made both neutral mode 1 and
+bottom-wetting mode 2 return zero complete phase flux at physical faces. User
+testing then exposed a visible regression: Wax at 15 degrees detached from the
+floor in previously floor-contacting x1 and x2 recipes. The current wetting
+model has no wall free-energy or named Bottom adhesion term to replace whatever
+attachment the old mode-2 wall flux supplied. The correction is therefore
+limitedly rolled back: mode 1 remains strict and verified no-flux, while mode 2
+again evaluates the complete wall-face expression from the clamped wall
+velocity and contact-angle ghost phase. Periodic mode still wraps.
+
+The contact-angle ghost sampler, `g_n = -cot(theta) * abs(g_t)` sign convention,
+gradient, interface normal, curvature, capillary force, and measured-angle
+diagnostics are unchanged. No phase pinning, Wax injection, hidden force,
+precursor film, or automatic physics retiming was added. Because the restored
+mode-2 flux can cross the nominal wall face, mode 2 must not be described as a
+strict impermeable or validated mass-conserving Physical boundary. It is a
+temporary compatibility state. A future mass-conserving wall free-energy
+condition or explicit, named and switchable Bottom adhesion model must replace
+this accidental coupling.
+
+CPU reference tests exercise all four strict mode-1 wall directions with
+nonzero velocity and verify zero complete flux. Separate regression tests
+verify that mode 2 follows the legacy nonzero face-flux path, differs from mode
+1, incorporates contact-angle ghost values into an actual update, remains
+finite, and exposes its mass drift for measurement. Periodic wrapping, uniform
+phase, and contact-angle signs at 5, 15, 45, 90, 135, and 165 degrees remain
+covered. The following Low-tier GPU measurements describe the superseded
+strict-mode-2 regression state (state B), not the current implementation:
+
+| Case | Step | Mass drift | Bottom phi | Measured angle | Max speed | Phase range |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Sessile 15 degrees | 1,872 | `-5.098e-7` | 118.451 | 51.5 degrees | `1.993e-4` | `[0, 1.000001]` |
+| Sessile 45 degrees | 1,873 | `-5.951e-7` | 119.131 | 66.7 degrees | `1.258e-4` | `[0, 1.000001]` |
+| Sessile 90 degrees | 1,882 | `-5.951e-7` | 120.010 | 90.7 degrees | `3.607e-6` | `[0, 1.000002]` |
+| Sessile 135 degrees | 1,881 | `-3.393e-7` | 120.878 | 114.4 degrees | `1.265e-4` | `[0, 1.000001]` |
+| Flat layer x1 | 5,797 | `1.648e-7` | 255.797 | unavailable | `2.496e-2` | `[0, 1.001043]` |
+| Flat layer x2 | 4,512 | `-2.146e-8` | 255.271 | unavailable | `1.232e-1` | `[0, 1.002271]` |
+| Flat layer x4 | 4,772 | `-1.146e-7` | 255.026 | unavailable | `2.130e-1` | `[0, 1.007303]` |
+| Flat x4, base surface/buoyancy `0.005/0.000375` | 4,577 | `-4.871e-7` | 255.109 | unavailable | `8.795e-2` | `[0, 1.001277]` |
+
+All samples remained finite with temperature range `[0, 1]` and no browser or
+WebGPU validation errors. Contact-angle directionality was retained. No flat
+layer sample completely detached or recontacted during this interval, so the
+superseded correction established wall impermeability but did not establish
+adhesion or a sustained detach/reattach cycle. The x4 low-force comparison reduced speed
+and phase overshoot; neither hidden wall attraction nor a precursor film was
+added.
+
+After restoring the old mode-2 path (state C), a browser run with the requested
+Low flat layer, 15-degree angle, Time scale 1x, CFL observation off, and Auto
+temperature substeps retained floor contact through 601--640 steps in x1, x2,
+x4, and the low-force x4 variant. Separation stayed `None`, the first-detachment
+step remained unavailable, all fields were finite, and there were no console,
+page, request, or WebGPU errors. At about 60 physical steps/s the x1/x2 samples
+ended with bottom phase mass `255.930` / `255.726` and phase-mass drift
+`-1.641e-5` / `-6.708e-5`.
+
+An accelerated step-equivalent run extended the comparison past 4,096 steps;
+the acceleration changes wall time only, not solver timestep or recipe values:
+
+| State C case | Step | Floor contact | First detachment | Mass drift | Bottom phi | Max speed | Phase range |
+| --- | ---: | --- | --- | ---: | ---: | ---: | --- |
+| x1 | 4,430 | retained | none | `-1.253e-4` | 255.867 | `1.888e-2` | `[0, 1.000080]` |
+| x2 | 4,571 | retained | none | `-5.009e-4` | 255.477 | `1.225e-1` | `[0, 1.000382]` |
+| x4 | 4,618 | retained | none | `-1.983e-3` | 254.279 | `2.104e-1` | `[0, 1.004855]` |
+| x4, base surface/buoyancy `0.005/0.000375` | 4,254 | retained | none | `-4.644e-4` | 255.691 | `8.645e-2` | `[0, 1.000576]` |
+
+Temperature stayed `[0, 1]` and non-finite count stayed zero. A flat layer has
+no localized bottom contact line, so the measured contact-angle diagnostic was
+`Unavailable`; bottom phase mass and separation were used for floor-contact
+tracking. State A was not checked out or reconstructed because this was a
+non-destructive limited rollback, but the restored WGSL condition is the same
+mode-1-only early return shown by the pre-change diff, making the A and C wall
+flux code paths equivalent. The available short state-B measurements also did
+not reproduce the reported longer-run detachment, so the claim that only B
+detaches remains based on the user-visible regression rather than this bounded
+browser window. The much larger state-C mode-2 mass drift confirms that the
+legacy path is only a temporary playability compatibility measure.
+
+## Phase 3 exit verification protocol
+
+The existing Playwright smoke runner has a `--phase3-completion` mode for the
+default flat-layer recipe. It reads the product controls rather than carrying a
+second copy of the physical values, rejects any Parameter retiming value other
+than `1`, enables observation-only Thermal CFL diagnostics, selects the
+requested Time scale, and then uses `Reset state only` to begin at step zero.
+The product and recipe Time scale default remains `1x`; the verification mode
+defaults to `64x` solely to execute more unchanged fixed-timestep steps per wall
+second. This is not Parameter retiming and does not change solver `dt`, thermal
+coefficients, forces, relaxation times, or pass ordering.
+
+The runner accepts `--duration-ms`, `--duration-minutes`, `--max-steps`,
+`--sample-ms`, `--time-scale`, and `--report-name`. Examples, with a separately
+started local development server, are:
+
+```powershell
+$env:LIQUID_MOTION_URL='http://127.0.0.1:5173/?solver=phase3&quality=normal'
+node tools/playwright-smoke.mjs --phase3-completion --time-scale 64 --duration-ms 20000 --max-steps 10000 --sample-ms 250 --report-name phase3-x64-short
+node tools/playwright-smoke.mjs --phase3-completion --time-scale 1 --duration-minutes 4 --max-steps 10000 --sample-ms 1000 --report-name phase3-x1-smoke
+node tools/playwright-smoke.mjs --phase3-completion --time-scale 64 --duration-minutes 30 --sample-ms 1000 --report-name phase3-x64-30min
+node tools/playwright-smoke.mjs --phase3-operations --duration-ms 2000 --report-name phase3-operations
+node tools/analyze-phase3-cycle.mjs test-results/playwright/phase3-x64-30min.json test-results/playwright/phase3-x1-smoke.json test-results/playwright/phase3-operations.json
+```
+
+The compact row diagnostic defines a separation candidate as at least one row
+with no Wax-dominant cells between the bottom-connected layer and Wax above it.
+The analyzer accepts complete detachment only after that condition and positive
+detached Wax mass persist for three consecutive samples. It then requires the
+highest Wax position to rise by at least one Normal-grid cell. Transient gaps
+do not pass. Reconnection and subsequent accepted detachment are counted but
+are not required. The runner stops early on compact non-finite detection or a
+retiming failure report and retains the last samples. Generated JSON,
+screenshots, and other machine-specific outputs stay under ignored
+`test-results/`; they are not source artifacts.
+
+### 2026-08-22 Normal-grid exit measurement
+
+The measured recipe matched the product defaults: 16% horizontal bottom Wax
+layer, initial temperature `0.550`, heater center/width/temperature
+`0.50/0.70/1.00`, side cooling `0.40`, carrier/Wax diffusivity `0.020/0.100`,
+buoyancy `1.50e-3`, surface tension `2.00e-2`, bottom contact angle 15 degrees,
+and carrier/Wax relaxation time `1.00/1.50`. The grid was `512 x 1024`, the
+initial phase mass was `83886.08`, the workload used four solver passes and 46
+MiB of primary GPU fields, Parameter retiming remained `1x`, and Temperature
+substeps Auto therefore resolved to one. Time scale `64x` changed only how many
+fixed-dt steps were requested per wall second.
+
+The short `64x` run reached compact-diagnostic step 10,688 with no non-finite or
+browser errors. The corresponding `1x` smoke reached step 10,030 in 167.6
+seconds at 60.0 display FPS and 60.0 physical steps/s. The nearest samples were
+steps 9,664 and 10,030: maximum interface height was identical at `0.1626`,
+phase-average temperature differed by `-0.0015`, maximum speed by `-0.00152`,
+and phase-mass drift by `4.6e-6`. Neck width differed by `-0.0274`; the samples
+were 366 steps apart. This bounded comparison found no large Time-scale-induced
+change in early growth, while avoiding a claim of bit-identical trajectories.
+The x1 startup minima were 34.0 display FPS and 53.9 steps/s; both p05 values
+were 59.9, so the sustained playable interval met the 55 threshold while the
+one-sample startup dip remains visible in the report.
+
+The full `64x` run completed 1,800.012 wall seconds and sampled through step
+1,485,245. Compact events were:
+
+| Event | Wall time | Simulation step | Key diagnostic |
+| --- | ---: | ---: | --- |
+| Neck below 95% row width | 6.1 s | 5,568 | neck `0.9023` |
+| Interface rise by at least two cells | 10.1 s | 9,664 | height `0.1626` |
+| Three-sample complete separation | 522.0 s | 434,240 | separation y `0.4067`, detached mass `47968.35` |
+| Further one-cell upward motion | 523.0 s | 435,264 | height `0.9966`, detached mass `47503.62` |
+| First reconnection | 706.7 s | 586,560 | separation absent |
+| First accepted redetachment | 745.1 s | 618,304 | separation y `0.0913`, detached mass `8901.91` |
+
+The separation condition persisted for a longest run of 1,047 samples. One
+reconnection and one later three-sample redetachment were measured. This does
+not prove indefinite cycling or a complete cool/sink/reheat/rise cycle. At the
+first accepted separation the highest Wax was already near the top boundary;
+the required post-separation rise was one additional Normal cell, so this is a
+minimal mechanical rise confirmation rather than a large free-flight distance.
+
+The accelerated workload could not sustain its requested 3,840 steps/s. Across
+the run display FPS reached a minimum of `1.0` with p05 `6.3`; submitted physical
+steps/s ranged from `66.2` to `2341.5` with p05 `807.4`. GPU solver step time was
+`0.39` ms minimum, `1.27` ms p95, and `1.46` ms maximum. The application kept
+the fixed timestep and coefficients unchanged. Normal `1x`, rather than the
+accelerated diagnostic presentation, is the playable path and held 60 FPS.
+
+No compact non-finite value, console error, page error, failed request, or
+WebGPU validation error occurred. Maximum speed was `0.1681`; phase spanned
+`[0, 1.005778]` and temperature `[0, 1.000061]`. However phase-mass drift ranged
+from `-1.011e-2` to `+2.300e-2`, ended at `+2.074e-2`, and was already
+`-2.144e-3` at accepted separation. The UI correctly ended in `Fail` despite
+finite fields. No compensating threshold was invented: product mass-drift
+acceptance remains undefined, and the temporary mode-2 wall flux is not a
+strict mass-conserving boundary.
+
+Pause, exact single step, resume, live Time scale change without state reset,
+Heat/Cool pointer tools, `Reset state only` with parameter preservation, and
+`Reset parameters & state` with default restoration all passed on the Normal
+default recipe. The finite default did not trigger automatic non-finite stop;
+that failure path remains covered by the focused diagnostic/report tests rather
+than by deliberately destabilizing this recipe.
+
+**Verdict: Playable Phase 3 checkpoint, not Phase 3 Complete.** The flat layer,
+unassisted natural separation, subsequent upward movement, finite-through-rise
+state, reproducible `64x` path, Normal `1x` playability, and measured performance
+requirements are demonstrated. Completion is blocked by large long-run
+phase-mass drift and the absence of a defined accepted drift limit. A
+mass-conserving wetting/adhesion boundary must replace the temporary mode-2
+wall-flux behavior before promoting this checkpoint to Complete.
 
 The reported heater-bridge state was not reproduced as a deterministic case in
 this checkpoint. Falling-Wax reattachment, removal of a long-lived heater

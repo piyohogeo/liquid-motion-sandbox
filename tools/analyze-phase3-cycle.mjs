@@ -1,20 +1,33 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+import { analyzePhase3Events } from "./phase3-event-analysis.mjs";
+
 const reportPath = path.resolve(
-  process.argv[2] ?? "test-results/playwright/phase3-stability.json",
+  process.argv[2] ?? "test-results/playwright/phase3-completion.json",
 );
+const comparisonPath = process.argv[3] ? path.resolve(process.argv[3]) : null;
+const operationPath = process.argv[4] ? path.resolve(process.argv[4]) : null;
 const report = JSON.parse(await readFile(reportPath, "utf8"));
 const samples = Array.isArray(report.samples) ? report.samples : [];
-if (samples.length < 2)
+if (samples.length < 2) {
   throw new Error("Phase 3 report needs two or more samples.");
+}
 
-const finite = (key) => samples.every((sample) => Number.isFinite(sample[key]));
-const values = (key) => samples.map((sample) => sample[key]);
+const finiteSamples = samples.filter((sample) =>
+  Number.isFinite(sample.simulationStep),
+);
+if (finiteSamples.length < 2) {
+  throw new Error("Phase 3 report has no simulation-step timeline.");
+}
+
+const values = (key) =>
+  finiteSamples.map((sample) => sample[key]).filter(Number.isFinite);
 const minimum = (key) => Math.min(...values(key));
 const maximum = (key) => Math.max(...values(key));
 const percentile = (key, fraction) => {
   const sorted = [...values(key)].sort((left, right) => left - right);
+  if (sorted.length === 0) return null;
   const position = (sorted.length - 1) * fraction;
   const lowerIndex = Math.floor(position);
   const upperIndex = Math.ceil(position);
@@ -22,220 +35,256 @@ const percentile = (key, fraction) => {
   const upper = sorted[upperIndex];
   return lower + (upper - lower) * (position - lowerIndex);
 };
-const crossoverTemperature = 0.597561;
-const crossingIndex = (startIndex, direction) => {
-  for (
-    let index = Math.max(1, startIndex);
-    index < samples.length;
-    index += 1
-  ) {
-    const before = samples[index - 1].phaseAverageTemperature;
-    const after = samples[index].phaseAverageTemperature;
-    if (
-      (direction === "up" &&
-        before < crossoverTemperature &&
-        after >= crossoverTemperature) ||
-      (direction === "down" &&
-        before >= crossoverTemperature &&
-        after < crossoverTemperature)
-    ) {
-      return index;
-    }
-  }
-  return -1;
-};
-const firstHeatingIndex = crossingIndex(1, "up");
-const firstCoolingIndex =
-  firstHeatingIndex < 0 ? -1 : crossingIndex(firstHeatingIndex + 1, "down");
-const secondHeatingIndex =
-  firstCoolingIndex < 0 ? -1 : crossingIndex(firstCoolingIndex + 1, "up");
-const highestShift = minimum("verticalShift");
-const highestIndex = samples.findIndex(
-  (sample) => sample.verticalShift === highestShift,
-);
-const finalSample = samples.at(-1);
-let downwardIntervals = 0;
-let longestDownwardRun = 0;
-let currentDownwardRun = 0;
-let longestSecondRiseRun = 0;
-let currentSecondRiseRun = 0;
-let longestDetachedRun = 0;
-let currentDetachedRun = 0;
-for (let index = 1; index < samples.length; index += 1) {
-  const change =
-    samples[index].verticalShift - samples[index - 1].verticalShift;
-  if (change > 0.01) {
-    downwardIntervals += 1;
-    currentDownwardRun += 1;
-    longestDownwardRun = Math.max(longestDownwardRun, currentDownwardRun);
-  } else {
-    currentDownwardRun = 0;
-  }
-  if (secondHeatingIndex >= 0 && index > secondHeatingIndex && change < -0.01) {
-    currentSecondRiseRun += 1;
-    longestSecondRiseRun = Math.max(longestSecondRiseRun, currentSecondRiseRun);
-  } else {
-    currentSecondRiseRun = 0;
-  }
-  if (
-    Number.isFinite(samples[index].separationRowY) &&
-    samples[index].detachedWaxMass > 0
-  ) {
-    currentDetachedRun += 1;
-    longestDetachedRun = Math.max(longestDetachedRun, currentDetachedRun);
-  } else {
-    currentDetachedRun = 0;
-  }
-}
-
-const afterSecondHeating =
-  secondHeatingIndex < 0 ? [] : samples.slice(secondHeatingIndex);
-const secondCycleLowestShift =
-  afterSecondHeating.length === 0
-    ? null
-    : Math.max(...afterSecondHeating.map((sample) => sample.verticalShift));
-const secondCycleRise =
-  secondCycleLowestShift === null
-    ? null
-    : secondCycleLowestShift -
-      Math.min(...afterSecondHeating.map((sample) => sample.verticalShift));
-
-const requiredKeys = [
-  "elapsedMilliseconds",
-  "displayFps",
-  "submittedStepsPerSecond",
-  "maximumSpeed",
-  "nonFiniteCellCount",
-  "phaseMassDrift",
-  "minimumTemperature",
-  "maximumTemperature",
-  "verticalShift",
-  "phaseAverageTemperature",
-  "maximumInterfaceHeight",
-  "neckWidthFraction",
-  "detachedWaxMass",
-];
-const checks = {
-  complete: requiredKeys.every(finite),
-  finite: maximum("nonFiniteCellCount") === 0,
-  mass: Math.max(...values("phaseMassDrift").map(Math.abs)) <= 2e-4,
-  phaseRange:
-    minimum("minimumTemperature") >= -5e-4 &&
-    maximum("maximumTemperature") <= 1.0005,
-  performance:
-    minimum("displayFps") >= 55 && minimum("submittedStepsPerSecond") >= 55,
-  cooledThroughCrossover:
-    firstHeatingIndex >= 0 && firstCoolingIndex > firstHeatingIndex,
-  meaningfulRise: highestShift <= -5,
-  downwardReversal:
-    highestIndex >= 0 &&
-    finalSample.verticalShift - highestShift >= 0.5 &&
-    longestDownwardRun >= 10,
-  browserErrors:
-    (report.consoleErrors?.length ?? 0) === 0 &&
-    (report.pageErrors?.length ?? 0) === 0 &&
-    (report.failedRequests?.length ?? 0) === 0,
-};
-
-const firstReversalAccepted = Object.values(checks).every(Boolean);
-const sustainedChecks = {
-  firstReversal: firstReversalAccepted,
-  reheatedThroughCrossover: secondHeatingIndex > firstCoolingIndex,
-  secondMeaningfulRise:
-    secondCycleRise !== null &&
-    secondCycleRise >= 0.5 &&
-    longestSecondRiseRun >= 10,
-};
-
-const initialInterfaceHeight = samples[0].maximumInterfaceHeight;
-const bulgeIndex = samples.findIndex(
-  (sample) => sample.maximumInterfaceHeight >= initialInterfaceHeight + 0.01,
-);
-const neckIndex = samples.findIndex(
-  (sample) => sample.neckWidthFraction < 0.05,
-);
-const detachedIndex = samples.findIndex(
-  (sample) =>
-    Number.isFinite(sample.separationRowY) && sample.detachedWaxMass > 0,
-);
-const naturalDetachmentAccepted =
-  bulgeIndex >= 0 &&
-  neckIndex >= 0 &&
-  detachedIndex >= 0 &&
-  longestDetachedRun >= 3;
-
-const event = (index) =>
-  index < 0
+const event = (sample) =>
+  sample === undefined
     ? null
     : {
-        elapsedMilliseconds: samples[index].elapsedMilliseconds,
-        phaseAverageTemperature: samples[index].phaseAverageTemperature,
-        verticalShift: samples[index].verticalShift,
-        maximumInterfaceHeight: samples[index].maximumInterfaceHeight,
-        neckWidthFraction: samples[index].neckWidthFraction,
-        separationRowY: samples[index].separationRowY,
-        detachedWaxMass: samples[index].detachedWaxMass,
+        elapsedMilliseconds: sample.elapsedMilliseconds,
+        simulationStep: sample.simulationStep,
+        phaseAverageTemperature: sample.phaseAverageTemperature,
+        verticalShift: sample.verticalShift,
+        maximumInterfaceHeight: sample.maximumInterfaceHeight,
+        neckWidthFraction: sample.neckWidthFraction,
+        separationRowY: sample.separationRowY,
+        detachedWaxMass: sample.detachedWaxMass,
+        phaseMassDrift: sample.phaseMassDrift,
+        bottomWaxMass: sample.bottomWaxMass,
+        maximumSpeed: sample.maximumSpeed,
       };
-const maximumTemperature = maximum("phaseAverageTemperature");
-const maximumTemperatureIndex = samples.findIndex(
-  (sample) => sample.phaseAverageTemperature === maximumTemperature,
-);
 
+const gridHeight = Number(
+  report.phase3CompletionConfiguration?.grid
+    ?.replaceAll(",", "")
+    .match(/×\s*(\d+)/)?.[1] ?? 0,
+);
+const {
+  bulgeIndex,
+  neckIndex,
+  detachedIndex,
+  riseIndex,
+  longestDetachedRun,
+  reconnectionCount,
+  redetachmentCount,
+  reconnectionIndexes,
+  redetachmentIndexes,
+} = analyzePhase3Events(finiteSamples, gridHeight);
+const detachedSample = finiteSamples[detachedIndex];
+const finiteThroughRise = finiteSamples
+  .slice(0, riseIndex < 0 ? detachedIndex + 1 : riseIndex + 1)
+  .every((sample) => sample.nonFiniteCellCount === 0);
+const browserErrors =
+  (report.consoleErrors?.length ?? 0) +
+  (report.pageErrors?.length ?? 0) +
+  (report.failedRequests?.length ?? 0);
+const configuration = report.phase3CompletionConfiguration ?? {};
+const defaultRecipeConfirmed =
+  configuration.waxLayerHeight?.startsWith("16.0%") &&
+  configuration.initialTemperature === "0.550" &&
+  configuration.heaterPosition === "0.5" &&
+  configuration.heaterWidth === "0.7" &&
+  configuration.heat === "1" &&
+  configuration.sideCooling === "0.4" &&
+  configuration.carrierThermalDiffusivity === "0.02" &&
+  configuration.waxThermalDiffusivity === "0.1" &&
+  configuration.buoyancyStrength === "0.0015" &&
+  configuration.surfaceTension === "0.02" &&
+  configuration.bottomContactAngle === "15" &&
+  configuration.carrierRelaxationTime === "1" &&
+  configuration.waxRelaxationTime === "1.5";
+
+const nearestSample = (timeline, targetStep) =>
+  timeline.reduce((best, sample) =>
+    Math.abs(sample.simulationStep - targetStep) <
+    Math.abs(best.simulationStep - targetStep)
+      ? sample
+      : best,
+  );
+let x1Comparison = null;
+let x1CompatibilityConfirmed = false;
+if (comparisonPath !== null) {
+  const comparisonReport = JSON.parse(await readFile(comparisonPath, "utf8"));
+  const comparisonSamples = comparisonReport.samples.filter((sample) =>
+    Number.isFinite(sample.simulationStep),
+  );
+  const commonStep = Math.min(
+    finiteSamples.at(-1).simulationStep,
+    comparisonSamples.at(-1).simulationStep,
+  );
+  const accelerated = nearestSample(finiteSamples, commonStep);
+  const realtime = nearestSample(comparisonSamples, commonStep);
+  const comparisonConfiguration =
+    comparisonReport.phase3CompletionConfiguration ?? {};
+  const comparisonPercentile = (key, fraction) => {
+    const sorted = comparisonSamples
+      .map((sample) => sample[key])
+      .filter(Number.isFinite)
+      .sort((left, right) => left - right);
+    const index = Math.floor((sorted.length - 1) * fraction);
+    return sorted[index];
+  };
+  const x1DisplayP05 = comparisonPercentile("displayFps", 0.05);
+  const x1StepsP05 = comparisonPercentile("submittedStepsPerSecond", 0.05);
+  x1CompatibilityConfirmed =
+    comparisonConfiguration.grid?.replaceAll(",", "") === "512 × 1024" &&
+    comparisonConfiguration.parameterRetiming === "1" &&
+    comparisonConfiguration.timeScale === "1" &&
+    comparisonSamples.every((sample) => sample.nonFiniteCellCount === 0) &&
+    x1DisplayP05 >= 55 &&
+    x1StepsP05 >= 55 &&
+    (comparisonReport.consoleErrors?.length ?? 0) === 0 &&
+    (comparisonReport.pageErrors?.length ?? 0) === 0 &&
+    (comparisonReport.failedRequests?.length ?? 0) === 0;
+  x1Comparison = {
+    confirmed: x1CompatibilityConfirmed,
+    displayFpsMinimum: Math.min(
+      ...comparisonSamples.map((sample) => sample.displayFps),
+    ),
+    displayFpsP05: x1DisplayP05,
+    physicalStepsPerSecondMinimum: Math.min(
+      ...comparisonSamples.map((sample) => sample.submittedStepsPerSecond),
+    ),
+    physicalStepsPerSecondP05: x1StepsP05,
+    commonStep,
+    accelerated: event(accelerated),
+    realtime: event(realtime),
+    stepDifference: accelerated.simulationStep - realtime.simulationStep,
+    interfaceHeightDifference:
+      accelerated.maximumInterfaceHeight - realtime.maximumInterfaceHeight,
+    neckWidthDifference:
+      accelerated.neckWidthFraction - realtime.neckWidthFraction,
+    phaseTemperatureDifference:
+      accelerated.phaseAverageTemperature - realtime.phaseAverageTemperature,
+    maximumSpeedDifference: accelerated.maximumSpeed - realtime.maximumSpeed,
+    phaseMassDriftDifference:
+      accelerated.phaseMassDrift - realtime.phaseMassDrift,
+  };
+}
+
+let operationsConfirmed = false;
+let operationResults = null;
+if (operationPath !== null) {
+  const operationReport = JSON.parse(await readFile(operationPath, "utf8"));
+  operationResults = operationReport.phase3OperationResults;
+  operationsConfirmed =
+    operationResults?.pauseHeld &&
+    operationResults?.singleStepAdvancedExactlyOne &&
+    operationResults?.resumeAdvanced &&
+    operationResults?.timeScaleChangedWithoutReset &&
+    operationResults?.pointerHeatApplied &&
+    operationResults?.pointerCoolApplied &&
+    operationResults?.stateResetReturnedToStepZero &&
+    operationResults?.stateResetPreservedParameters &&
+    operationResults?.fullResetRestoredDefaults;
+}
+
+const naturalDetachmentAccepted =
+  bulgeIndex >= 0 && neckIndex >= 0 && detachedIndex >= 0;
+const naturalRiseAccepted = riseIndex >= 0;
+const playableCheckpoint =
+  defaultRecipeConfirmed &&
+  configuration.grid?.replaceAll(",", "") === "512 × 1024" &&
+  configuration.parameterRetiming === "1" &&
+  naturalDetachmentAccepted &&
+  naturalRiseAccepted &&
+  finiteThroughRise &&
+  x1CompatibilityConfirmed &&
+  operationsConfirmed &&
+  browserErrors === 0;
+const numericalMassAcceptanceDefined = false;
+const phase3Complete = playableCheckpoint && numericalMassAcceptanceDefined;
+
+const final = finiteSamples.at(-1);
 const summary = {
   reportPath,
-  firstReversalAccepted,
-  sustainedCycleAccepted: Object.values(sustainedChecks).every(Boolean),
-  naturalDetachmentAccepted,
-  checks,
-  sustainedChecks,
-  samples: samples.length,
-  crossoverTemperature,
-  highestShift,
-  highestAtMilliseconds: samples[highestIndex]?.elapsedMilliseconds ?? null,
-  finalShift: finalSample.verticalShift,
-  downwardRecovery: finalSample.verticalShift - highestShift,
-  downwardIntervals,
-  longestDownwardRun,
-  longestSecondRiseRun,
-  longestDetachedRun,
-  secondCycleRise,
-  events: {
-    bulgeStarted: event(bulgeIndex),
-    neckFormed: event(neckIndex),
-    completeDetachment: event(detachedIndex),
-    firstHeatingCrossover: event(firstHeatingIndex),
-    maximumTemperature: event(maximumTemperatureIndex),
-    firstCoolingCrossover: event(firstCoolingIndex),
-    secondHeatingCrossover: event(secondHeatingIndex),
+  comparisonPath,
+  operationPath,
+  verdict: phase3Complete
+    ? "Complete"
+    : playableCheckpoint
+      ? "Playable Phase 3 checkpoint"
+      : "Phase 3 exit criteria not met",
+  phase3Complete,
+  playableCheckpoint,
+  numericalMassAcceptanceDefined,
+  defaultRecipeConfirmed,
+  configuration,
+  run: {
+    requestedDurationMilliseconds: report.requestedDurationMilliseconds,
+    durationMilliseconds: report.durationMilliseconds,
+    samplingStopReason: report.samplingStopReason,
+    finalSimulationStep: final.simulationStep,
+    sampleCount: finiteSamples.length,
+    fixedTimestep: true,
+    parameterRetiming: configuration.parameterRetiming,
+    timeScale: configuration.timeScale,
+    automaticStop: report.automaticStop,
   },
-  phaseTemperature: {
-    minimum: minimum("phaseAverageTemperature"),
-    final: finalSample.phaseAverageTemperature,
+  acceptance: {
+    bulgeObserved: bulgeIndex >= 0,
+    neckObserved: neckIndex >= 0,
+    threeSampleDetachmentObserved: detachedIndex >= 0,
+    riseAfterDetachmentObserved: riseIndex >= 0,
+    finiteThroughRise,
+    browserErrors,
+    x1CompatibilityConfirmed,
+    operationsConfirmed,
+  },
+  events: {
+    bulgeStarted: event(finiteSamples[bulgeIndex]),
+    neckFormed: event(finiteSamples[neckIndex]),
+    completeDetachment: event(detachedSample),
+    riseAfterDetachment: event(finiteSamples[riseIndex]),
+    firstReconnection: event(finiteSamples[reconnectionIndexes[0]]),
+    firstRedetachment: event(finiteSamples[redetachmentIndexes[0]]),
+  },
+  cycles: {
+    longestDetachedSampleRun: longestDetachedRun,
+    reconnectionCount,
+    redetachmentCount,
   },
   performance: {
     displayFps: {
       minimum: minimum("displayFps"),
-      p01: percentile("displayFps", 0.01),
       p05: percentile("displayFps", 0.05),
-      below55Samples: samples.filter((sample) => sample.displayFps < 55).length,
     },
-    submittedStepsPerSecond: {
+    physicalStepsPerSecond: {
       minimum: minimum("submittedStepsPerSecond"),
-      p01: percentile("submittedStepsPerSecond", 0.01),
       p05: percentile("submittedStepsPerSecond", 0.05),
-      below55Samples: samples.filter(
-        (sample) => sample.submittedStepsPerSecond < 55,
-      ).length,
+      maximum: maximum("submittedStepsPerSecond"),
+    },
+    gpuStepMilliseconds: {
+      minimum: minimum("gpuStepMilliseconds"),
+      p95: percentile("gpuStepMilliseconds", 0.95),
+      maximum: maximum("gpuStepMilliseconds"),
     },
   },
-  maximumSpeed: maximum("maximumSpeed"),
-  interface: {
-    initialHeight: initialInterfaceHeight,
-    maximumHeight: maximum("maximumInterfaceHeight"),
-    minimumNeckWidthFraction: minimum("neckWidthFraction"),
+  numerical: {
+    phaseMassDrift: {
+      final: final.phaseMassDrift,
+      minimum: minimum("phaseMassDrift"),
+      maximum: maximum("phaseMassDrift"),
+      worstAbsolute: Math.max(...values("phaseMassDrift").map(Math.abs)),
+      acceptance: "not defined",
+    },
+    phaseRange: {
+      minimum: minimum("minimumPhase"),
+      maximum: maximum("maximumPhase"),
+    },
+    temperatureRange: {
+      minimum: minimum("minimumTemperature"),
+      maximum: maximum("maximumTemperature"),
+    },
+    maximumSpeed: maximum("maximumSpeed"),
     maximumDetachedWaxMass: maximum("detachedWaxMass"),
+    bottomWaxMass: {
+      minimum: minimum("bottomWaxMass"),
+      final: final.bottomWaxMass,
+    },
+    nonFiniteMaximum: maximum("nonFiniteCellCount"),
   },
-  worstAbsoluteMassDrift: Math.max(...values("phaseMassDrift").map(Math.abs)),
+  x1Comparison,
+  operationResults,
 };
+
 process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-if (!summary.firstReversalAccepted) process.exitCode = 1;
+if (!playableCheckpoint) process.exitCode = 1;

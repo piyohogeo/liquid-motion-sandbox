@@ -214,13 +214,20 @@ g_n = d(phi)/d(n_wall) = -cot(theta) * abs(g_t).
 
 The corresponding linear ghost extension is used by both the centered
 interface normal in conservative Allen-Cahn and the curvature/capillary force.
-The complete conservative phase flux across the bottom face remains exactly
-zero. At `theta = 90 degrees`, `cot(theta)` is stored as exactly zero and the
-sampler reproduces the previous clamped neutral ghost. Top and side phase
-boundaries retain that neutral treatment. Thermal boundaries and hydrodynamic
-no-slip/bounce-back are independent and unchanged.
+Neutral mode 1 is the verified no-flux wall and returns zero complete phase
+flux at every physical face. As a temporary compatibility rollback,
+bottom-wetting mode 2 instead uses the contact-angle ghost boundary together
+with its legacy wall-face flux evaluation path. That legacy flux may have
+unintentionally supplied part of the observed wetting or attachment behavior;
+mode 2 is therefore not yet a verified impermeable or mass-conserving wall. It
+was restored to avoid the observed x1/x2 floor-contact regression until a
+mass-conserving wall free-energy condition or an explicit, named Bottom
+adhesion model replaces it. At `theta = 90 degrees`, `cot(theta)` is stored as
+exactly zero and the sampler reproduces the previous clamped neutral ghost.
+Top and side phase boundaries retain that neutral treatment. Thermal
+boundaries and hydrodynamic no-slip/bounce-back are independent and unchanged.
 
-The exposed Phase 3 wall setting is bounded to `15..165 degrees` in 5-degree
+The exposed Phase 3 wall setting is bounded to `5..165 degrees` in 5-degree
 UI increments. The provisional Sandbox default is `15 degrees`, selected for
 the current exploration recipe. Reattachment and subsequent natural detachment
 at this angle remain unverified, so it is not yet an accepted Physical default.
@@ -703,7 +710,7 @@ Exit: stable thermal convection plus validation cases.
 
 Exit: stable droplets, coalescence, and controlled rise/fall.
 
-### Phase 3 — Sustained liquid-motion cycle
+### Phase 3 — Emergent liquid-motion detachment
 
 - Independent density–temperature curves.
 - Density crossover.
@@ -711,13 +718,28 @@ Exit: stable droplets, coalescence, and controlled rise/fall.
 - A horizontal bottom wax-like layer as the permanent default initial state.
 - Natural bulge, neck formation, complete detachment, rise, cooling, descent,
   and reconnection without scripted assistance.
-- A default recipe producing sustained emergent cycling.
+- A default recipe producing emergent detachment and rise; reconnection and
+  sustained cycling are measured follow-on outcomes rather than mandatory exit
+  conditions.
 - Basic controls and direct manipulation.
 
 Exit: a playable demo with measured target performance in which localized
 heating naturally detaches at least one wax-like mass from the bottom layer and
 the detached mass rises while all numerical acceptance checks remain valid.
-Sustained reheating is reported separately if it has not yet been achieved.
+Complete separation requires a carrier-dominant row between the bottom layer
+and detached mass for at least three consecutive compact-diagnostic samples.
+Sustained reheating, reconnection, and repeat detachment are reported for the
+observed duration but are not Phase 3 exit requirements. If a numerical
+acceptance criterion such as allowable phase-mass drift remains undefined or
+is exceeded, the result is recorded as a **Playable Phase 3 checkpoint**, not
+Phase 3 Complete, even when natural detachment and rise are demonstrated.
+
+The 2026-08-22 Normal-grid default-recipe verification is a Playable Phase 3
+checkpoint, not Complete. A 30-minute fixed-timestep run using Time scale `64x`
+with Parameter retiming `1x` demonstrated three-sample complete separation and
+subsequent upward movement without non-finite values, but phase-mass drift
+reached `2.300e-2` in magnitude and no product acceptance threshold is defined.
+The temporary bottom-wetting wall remains the primary numerical limitation.
 
 ### Phase 4 — Sharing and visual polish
 

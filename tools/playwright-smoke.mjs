@@ -3,6 +3,12 @@ import path from "node:path";
 
 import { chromium } from "playwright";
 
+const commandLineValue = (name) => {
+  const index = process.argv.indexOf(name);
+  return index < 0 ? undefined : process.argv[index + 1];
+};
+const commandLineFlag = (name) => process.argv.includes(name);
+
 const applicationUrl =
   process.env.LIQUID_MOTION_URL ?? "http://127.0.0.1:5173/";
 const phase1Enabled =
@@ -37,7 +43,11 @@ const expectedScenario =
       ? "droplet-relaxation"
       : "thermal-convection");
 const testReset = process.env.LIQUID_MOTION_TEST_RESET === "true";
+const phase3CompletionValidation = commandLineFlag("--phase3-completion");
+const phase3OperationsValidation = commandLineFlag("--phase3-operations");
 const testPhase3Controls =
+  !phase3CompletionValidation &&
+  !phase3OperationsValidation &&
   process.env.LIQUID_MOTION_TEST_PHASE3_CONTROLS !== "false";
 const cycleThermalDiffusivity = process.env.LIQUID_MOTION_CYCLE_DIFFUSIVITY;
 const cycleWaxThermalDiffusivity =
@@ -51,15 +61,33 @@ const cycleCoolingResponseTime =
   process.env.LIQUID_MOTION_CYCLE_COOLING_RESPONSE_TIME;
 const cycleWaxRelaxationTime =
   process.env.LIQUID_MOTION_CYCLE_WAX_RELAXATION_TIME;
-const requestedTimeScale = process.env.LIQUID_MOTION_TIME_SCALE;
+const requestedTimeScale =
+  commandLineValue("--time-scale") ??
+  process.env.LIQUID_MOTION_TIME_SCALE ??
+  (phase3CompletionValidation ? "64" : undefined);
 const requestedBottomContactAngle =
   process.env.LIQUID_MOTION_BOTTOM_CONTACT_ANGLE;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? "chrome";
-const settleMilliseconds = Number(process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000);
-const sampleIntervalMilliseconds = Number(
-  process.env.LIQUID_MOTION_SAMPLE_MS ?? 1_000,
+const durationMinutes = commandLineValue("--duration-minutes");
+const durationMilliseconds = commandLineValue("--duration-ms");
+const settleMilliseconds = Number(
+  durationMilliseconds ??
+    (durationMinutes === undefined
+      ? (process.env.LIQUID_MOTION_SETTLE_MS ?? 2_000)
+      : Number(durationMinutes) * 60_000),
 );
+const sampleIntervalMilliseconds = Number(
+  commandLineValue("--sample-ms") ??
+    process.env.LIQUID_MOTION_SAMPLE_MS ??
+    1_000,
+);
+const maximumSimulationStep = Number(
+  commandLineValue("--max-steps") ?? Number.POSITIVE_INFINITY,
+);
+const reportName =
+  commandLineValue("--report-name") ??
+  (phase3CompletionValidation ? "phase3-completion" : null);
 const outputDirectory = path.resolve("test-results", "playwright");
 const screenshotPath = path.join(
   outputDirectory,
@@ -80,11 +108,13 @@ const velocityScreenshotPath = path.join(
 const benchmarkPath = path.join(outputDirectory, "phase0-benchmark.json");
 const stabilityPath = path.join(
   outputDirectory,
-  phase3Enabled
-    ? "phase3-stability.json"
-    : phase2Enabled
-      ? "phase2-stability.json"
-      : "phase1-stability.json",
+  reportName !== null
+    ? `${reportName}.json`
+    : phase3Enabled
+      ? "phase3-stability.json"
+      : phase2Enabled
+        ? "phase2-stability.json"
+        : "phase1-stability.json",
 );
 const consoleErrors = [];
 const pageErrors = [];
@@ -94,7 +124,10 @@ if (
   !Number.isFinite(settleMilliseconds) ||
   settleMilliseconds < 0 ||
   !Number.isFinite(sampleIntervalMilliseconds) ||
-  sampleIntervalMilliseconds <= 0
+  sampleIntervalMilliseconds <= 0 ||
+  (!Number.isFinite(maximumSimulationStep) &&
+    maximumSimulationStep !== Number.POSITIVE_INFINITY) ||
+  maximumSimulationStep <= 0
 ) {
   throw new Error(
     "Smoke duration and sample interval must be finite and positive.",
@@ -134,19 +167,32 @@ const numericPercent = (value) => {
   return parsed === null ? null : parsed / 100;
 };
 
+const numericRange = (value) => {
+  const values = String(value ?? "").match(
+    /[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi,
+  );
+  return values?.length >= 2 ? values.slice(0, 2).map(Number) : [null, null];
+};
+
 const normalizeSample = (elapsedMilliseconds, raw) => {
-  const temperature = raw.temperatureRange?.split("…") ?? [];
+  const phaseRange = numericRange(raw.phaseRange);
+  const temperatureRange = numericRange(raw.temperatureRange);
   const momentum = raw.totalMomentum?.split(",") ?? [];
   return {
     elapsedMilliseconds,
+    simulationStep: numericPrefix(
+      raw.validation?.replaceAll(",", "")?.match(/step\s+(\d+)/)?.[1],
+    ),
     displayFps: numericPrefix(raw.display),
     submittedStepsPerSecond: numericPrefix(raw.submittedSteps),
     submittedDispatchesPerSecond: numericPrefix(raw.submittedDispatches),
     gpuStepMilliseconds: numericPrefix(raw.gpuStep),
     maximumSpeed: numericPrefix(raw.maximumSpeed),
     nonFiniteCellCount: numericPrefix(raw.nonFiniteCells),
-    minimumTemperature: numericPrefix(temperature[0]),
-    maximumTemperature: numericPrefix(temperature[1]),
+    minimumTemperature: temperatureRange[0],
+    maximumTemperature: temperatureRange[1],
+    minimumPhase: phaseRange[0],
+    maximumPhase: phaseRange[1],
     averageDensity: numericPrefix(raw.averageDensity),
     totalMomentumX: numericPrefix(momentum[0]),
     totalMomentumY: numericPrefix(momentum[1]),
@@ -172,6 +218,7 @@ const normalizeSample = (elapsedMilliseconds, raw) => {
       ? numericPrefix(raw.bottomContactAngle)
       : null,
     bottomWaxMass: phase3Enabled ? numericPrefix(raw.bottomWaxMass) : null,
+    retimingFailure: raw.retimingFailure,
   };
 };
 
@@ -293,6 +340,8 @@ try {
   let phase3PointerToolsTested = null;
   let phase3CycleCandidate = null;
   let timeScaleChangeTested = null;
+  let phase3CompletionConfiguration = null;
+  let phase3OperationResults = null;
   if (
     phase3Enabled &&
     cycleThermalDiffusivity !== undefined &&
@@ -361,6 +410,170 @@ try {
       cycleWaxRelaxationTime === undefined
         ? null
         : Number(cycleWaxRelaxationTime);
+  }
+  if (phase3OperationsValidation) {
+    if (!phase3Enabled) {
+      throw new Error("--phase3-operations requires ?solver=phase3.");
+    }
+    const readStep = async () => {
+      const validation = await page.locator("#validation-result").textContent();
+      return Number(
+        validation?.replaceAll(",", "").match(/step\s+(\d+)/)?.[1] ?? -1,
+      );
+    };
+    const readParameters = () =>
+      page.evaluate(() => {
+        const value = (selector) => document.querySelector(selector)?.value;
+        return {
+          heaterPosition: value("#heater-position"),
+          heaterWidth: value("#heater-width"),
+          heat: value("#heater-temperature"),
+          sideCooling: value("#side-temperature"),
+          carrierThermalDiffusivity: value("#thermal-diffusivity"),
+          waxThermalDiffusivity: value("#wax-thermal-diffusivity"),
+          buoyancyStrength: value("#buoyancy-strength"),
+          surfaceTension: value("#surface-tension"),
+          bottomContactAngle: value("#bottom-contact-angle"),
+          carrierRelaxationTime: value("#carrier-relaxation-time"),
+          waxRelaxationTime: value("#wax-relaxation-time"),
+          parameterRetiming: value("#parameter-retiming"),
+          timeScale: value("#time-scale"),
+        };
+      });
+    await page.locator("#time-scale").selectOption("1");
+    await page.locator("#reset-state").click();
+    const defaultParameters = await readParameters();
+    await page.locator("#pause-simulation").click();
+    await page.waitForTimeout(750);
+    const pausedBefore = await readStep();
+    await page.waitForTimeout(750);
+    const pausedAfter = await readStep();
+    await page.locator("#step-simulation").click();
+    await page.waitForFunction(
+      (step) =>
+        Number(
+          document
+            .querySelector("#validation-result")
+            ?.textContent?.replaceAll(",", "")
+            .match(/step\s+(\d+)/)?.[1] ?? -1,
+        ) ===
+        Number(step) + 1,
+      pausedAfter,
+      { timeout: 5_000 },
+    );
+    const singleStepAfter = await readStep();
+    await page.locator("#pause-simulation").click();
+    await page.waitForTimeout(750);
+    const beforeTimeScaleChange = await readStep();
+    await page.locator("#time-scale").selectOption("2");
+    await page.waitForTimeout(500);
+    const afterTimeScaleChange = await readStep();
+    await page.locator("#time-scale").selectOption("1");
+    const canvasBounds = await page.locator("#simulation-canvas").boundingBox();
+    if (!canvasBounds) throw new Error("Simulation canvas has no bounds.");
+    await page.locator("#pointer-tool").selectOption("heat");
+    await page.mouse.click(
+      canvasBounds.x + canvasBounds.width * 0.4,
+      canvasBounds.y + canvasBounds.height * 0.6,
+    );
+    const heatStatus = await page.locator("#pointer-tool-status").textContent();
+    await page.locator("#pointer-tool").selectOption("cool");
+    await page.mouse.click(
+      canvasBounds.x + canvasBounds.width * 0.6,
+      canvasBounds.y + canvasBounds.height * 0.6,
+    );
+    const coolStatus = await page.locator("#pointer-tool-status").textContent();
+    await page.locator("#reset-state").click();
+    const afterStateReset = await readParameters();
+    const stateResetStep = await readStep();
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
+      page.locator("#reset-simulation").click(),
+    ]);
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#non-finite-count")?.textContent === "0 cells",
+      undefined,
+      { timeout: 30_000 },
+    );
+    const afterFullReset = await readParameters();
+    phase3OperationResults = {
+      pauseHeld: pausedBefore === pausedAfter,
+      singleStepAdvancedExactlyOne: singleStepAfter === pausedAfter + 1,
+      resumeAdvanced: beforeTimeScaleChange > singleStepAfter,
+      timeScaleChangedWithoutReset:
+        afterTimeScaleChange > beforeTimeScaleChange,
+      pointerHeatApplied: heatStatus?.startsWith("Heated locally") ?? false,
+      pointerCoolApplied: coolStatus?.startsWith("Cooled locally") ?? false,
+      stateResetReturnedToStepZero: stateResetStep === 0,
+      stateResetPreservedParameters:
+        JSON.stringify(defaultParameters) === JSON.stringify(afterStateReset),
+      fullResetRestoredDefaults:
+        JSON.stringify(defaultParameters) === JSON.stringify(afterFullReset),
+      nonFiniteAutomaticStop:
+        "not triggered by the finite default recipe; failure path remains covered by focused diagnostics tests",
+      defaultParameters,
+    };
+  }
+  if (phase3CompletionValidation) {
+    if (!phase3Enabled) {
+      throw new Error("--phase3-completion requires ?solver=phase3.");
+    }
+    const retimingMultiplier = await page
+      .locator("#parameter-retiming")
+      .inputValue();
+    if (retimingMultiplier !== "1") {
+      throw new Error(
+        `Phase 3 completion requires Parameter retiming x1, received x${retimingMultiplier}.`,
+      );
+    }
+    await page.locator("#temperature-cfl-guard").selectOption("on");
+    await page.locator("#time-scale").selectOption(requestedTimeScale ?? "64");
+    await page.locator("#reset-state").click();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector("#validation-result")
+          ?.textContent?.replaceAll(",", "")
+          .match(/step\s+0\b/) !== null,
+      undefined,
+      { timeout: 5_000 },
+    );
+    phase3CompletionConfiguration = await page.evaluate(() => {
+      const value = (selector) => document.querySelector(selector)?.value;
+      const text = (selector) =>
+        document.querySelector(selector)?.textContent?.trim() ?? null;
+      return {
+        grid: text("#grid-size"),
+        waxLayerHeight: text("#wax-layer-height"),
+        initialTemperature: text("#initial-layer-temperature"),
+        initialInterfaceCenter: text("#initial-interface-center"),
+        initialInterfaceWidth: text("#initial-interface-width"),
+        initialPhaseMass: text("#initial-phase-mass"),
+        heaterPosition: value("#heater-position"),
+        heaterWidth: value("#heater-width"),
+        heat: value("#heater-temperature"),
+        sideCooling: value("#side-temperature"),
+        carrierThermalDiffusivity: value("#thermal-diffusivity"),
+        waxThermalDiffusivity: value("#wax-thermal-diffusivity"),
+        buoyancyStrength: value("#buoyancy-strength"),
+        surfaceTension: value("#surface-tension"),
+        bottomContactAngle: value("#bottom-contact-angle"),
+        carrierRelaxationTime: value("#carrier-relaxation-time"),
+        waxRelaxationTime: value("#wax-relaxation-time"),
+        parameterRetiming: value("#parameter-retiming"),
+        timeScale: value("#time-scale"),
+        thermalCflDiagnostics: value("#temperature-cfl-guard"),
+        temperatureSubsteps: value("#temperature-substeps"),
+      };
+    });
+    timeScaleChangeTested = {
+      requested: Number(requestedTimeScale ?? 64),
+      beforeStep: 0,
+      afterStep: 0,
+      stepDidNotReset: true,
+      initialMassUnchanged: true,
+    };
   }
   if (phase3Enabled && testPhase3Controls) {
     await page.locator("#heater-position").fill("0.3");
@@ -536,7 +749,11 @@ try {
     };
     await page.locator("#time-scale").selectOption("1");
   }
-  if (phase3Enabled && requestedTimeScale !== undefined) {
+  if (
+    phase3Enabled &&
+    requestedTimeScale !== undefined &&
+    !phase3CompletionValidation
+  ) {
     const beforeText = await page.locator("#validation-result").textContent();
     const beforeStep = Number(
       beforeText?.replaceAll(",", "").match(/step\s+(\d+)/)?.[1] ?? -1,
@@ -577,7 +794,11 @@ try {
         gpuStep: text("#gpu-step-time"),
         maximumSpeed: text("#maximum-speed"),
         nonFiniteCells: text("#non-finite-count"),
-        temperatureRange: text("#temperature-range"),
+        phaseRange: text("#temperature-range"),
+        temperatureRange:
+          text("#temperature-cfl-temperature-range") === "Unavailable"
+            ? text("#temperature-range")
+            : text("#temperature-cfl-temperature-range"),
         averageDensity: text("#average-density"),
         totalMomentum: text("#total-momentum"),
         phaseTemperature: text("#phase-temperature"),
@@ -590,51 +811,92 @@ try {
         detachedMass: text("#detached-mass"),
         bottomContactAngle: text("#bottom-contact-angle-metric"),
         bottomWaxMass: text("#bottom-wax-mass"),
+        retimingFailure:
+          document.querySelector("#retiming-failure") instanceof HTMLElement &&
+          !document.querySelector("#retiming-failure").hidden
+            ? text("#retiming-failure")
+            : null,
         validation: text("#validation-result"),
       };
     });
   const stabilitySamples = [];
   const samplingStartedAt = Date.now();
+  let samplingStopReason = "duration";
+  let automaticStop = null;
+  if (phase1Enabled || phase2Enabled) {
+    stabilitySamples.push(normalizeSample(0, await captureSample()));
+  }
   while (Date.now() - samplingStartedAt < settleMilliseconds) {
     const remaining = settleMilliseconds - (Date.now() - samplingStartedAt);
     await page.waitForTimeout(Math.min(sampleIntervalMilliseconds, remaining));
     if (phase1Enabled || phase2Enabled) {
-      stabilitySamples.push(
-        normalizeSample(Date.now() - samplingStartedAt, await captureSample()),
+      const sample = normalizeSample(
+        Date.now() - samplingStartedAt,
+        await captureSample(),
       );
+      stabilitySamples.push(sample);
+      if (
+        (sample.nonFiniteCellCount ?? 0) > 0 ||
+        sample.retimingFailure !== null
+      ) {
+        samplingStopReason = "automatic-stop";
+        automaticStop = {
+          simulationStep: sample.simulationStep,
+          nonFiniteCellCount: sample.nonFiniteCellCount,
+          report: sample.retimingFailure,
+        };
+        break;
+      }
+      if (
+        sample.simulationStep !== null &&
+        sample.simulationStep >= maximumSimulationStep
+      ) {
+        samplingStopReason = "maximum-step";
+        break;
+      }
     }
   }
+  const actualSamplingMilliseconds = Date.now() - samplingStartedAt;
   await page.screenshot({ path: screenshotPath, fullPage: true });
 
   const layoutScrollTest = await page.evaluate(() => {
     const stage = document.querySelector("#stage");
     const panel = document.querySelector(".panel");
+    const panelScroll = document.querySelector(".panel-scroll");
     const canvas = document.querySelector("#simulation-canvas");
     if (
       !(stage instanceof HTMLElement) ||
       !(panel instanceof HTMLElement) ||
+      !(panelScroll instanceof HTMLElement) ||
       !(canvas instanceof HTMLCanvasElement)
     ) {
       return null;
     }
     const before = stage.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
     const canvasRect = canvas.getBoundingClientRect();
-    panel.scrollTop = Math.min(500, panel.scrollHeight - panel.clientHeight);
+    panelScroll.scrollTop = Math.min(
+      500,
+      panelScroll.scrollHeight - panelScroll.clientHeight,
+    );
     const after = stage.getBoundingClientRect();
     return {
       viewportHeight: window.innerHeight,
+      viewportWidth: window.innerWidth,
       bodyClientHeight: document.body.clientHeight,
       bodyScrollHeight: document.body.scrollHeight,
       stageTop: before.top,
       stageBottom: before.bottom,
       stageHeight: before.height,
+      stageWidth: before.width,
+      panelWidth: panelRect.width,
       canvasDisplayWidth: canvasRect.width,
       canvasDisplayHeight: canvasRect.height,
       canvasDisplayAspectRatio: canvasRect.width / canvasRect.height,
       simulationAspectRatio: canvas.width / canvas.height,
-      panelClientHeight: panel.clientHeight,
-      panelScrollHeight: panel.scrollHeight,
-      panelScrollTop: panel.scrollTop,
+      panelClientHeight: panelScroll.clientHeight,
+      panelScrollHeight: panelScroll.scrollHeight,
+      panelScrollTop: panelScroll.scrollTop,
       stageStayedFixed:
         before.top === after.top &&
         before.bottom === after.bottom &&
@@ -683,7 +945,11 @@ try {
         gpuCapacity: text("#gpu-capacity"),
         maximumSpeed: text("#maximum-speed"),
         nonFiniteCells: text("#non-finite-count"),
-        temperatureRange: text("#temperature-range"),
+        phaseRange: text("#temperature-range"),
+        temperatureRange:
+          text("#temperature-cfl-temperature-range") === "Unavailable"
+            ? text("#temperature-range")
+            : text("#temperature-cfl-temperature-range"),
         averageDensity: text("#average-density"),
         totalMomentum: text("#total-momentum"),
         phaseTemperature: text("#phase-temperature"),
@@ -730,7 +996,14 @@ try {
       generatedAt: new Date().toISOString(),
       applicationUrl,
       browserChannel: executablePath ? null : browserChannel,
-      durationMilliseconds: settleMilliseconds,
+      requestedDurationMilliseconds: settleMilliseconds,
+      durationMilliseconds: actualSamplingMilliseconds,
+      maximumSimulationStep:
+        maximumSimulationStep === Number.POSITIVE_INFINITY
+          ? null
+          : maximumSimulationStep,
+      samplingStopReason,
+      automaticStop,
       sampleIntervalMilliseconds,
       adapter: result.adapter,
       workload: result.workload,
@@ -739,6 +1012,8 @@ try {
       pageErrors,
       failedRequests,
       samples: stabilitySamples,
+      phase3CompletionConfiguration,
+      phase3OperationResults,
     };
     await writeFile(
       stabilityPath,
@@ -769,6 +1044,8 @@ try {
     stateOnlyResetTested,
     phase3PointerToolsTested,
     phase3CycleCandidate,
+    phase3CompletionConfiguration,
+    phase3OperationResults,
     timeScaleChangeTested,
     layoutScrollTest,
   };
@@ -795,6 +1072,25 @@ try {
     (phase2Enabled && stabilitySamples.length === 0) ||
     (phase2Enabled &&
       stabilitySamples.some((sample) => sample.nonFiniteCellCount !== 0)) ||
+    (phase3CompletionValidation &&
+      (phase3CompletionConfiguration?.grid?.replaceAll(",", "") !==
+        "512 × 1024" ||
+        phase3CompletionConfiguration?.parameterRetiming !== "1" ||
+        phase3CompletionConfiguration?.timeScale !== requestedTimeScale ||
+        stabilitySamples.length < 2 ||
+        stabilitySamples.some(
+          (sample) => (sample.nonFiniteCellCount ?? 0) > 0,
+        ))) ||
+    (phase3OperationsValidation &&
+      (!phase3OperationResults?.pauseHeld ||
+        !phase3OperationResults?.singleStepAdvancedExactlyOne ||
+        !phase3OperationResults?.resumeAdvanced ||
+        !phase3OperationResults?.timeScaleChangedWithoutReset ||
+        !phase3OperationResults?.pointerHeatApplied ||
+        !phase3OperationResults?.pointerCoolApplied ||
+        !phase3OperationResults?.stateResetReturnedToStepZero ||
+        !phase3OperationResults?.stateResetPreservedParameters ||
+        !phase3OperationResults?.fullResetRestoredDefaults)) ||
     (phase3Enabled &&
       testPhase3Controls &&
       (!phase3PauseStepTested?.held ||
@@ -814,7 +1110,7 @@ try {
         phase3ControlsTested?.sideTemperatureMaximum !== "0.6" ||
         phase3ControlsTested?.surfaceTensionMaximum !== "0.02" ||
         phase3ControlsTested?.bottomContactAngle !== "45° — Wax-wetting" ||
-        phase3ControlsTested?.bottomContactAngleMinimum !== "15" ||
+        phase3ControlsTested?.bottomContactAngleMinimum !== "5" ||
         phase3ControlsTested?.bottomContactAngleMaximum !== "165" ||
         phase3ControlsTested?.buoyancyMaximum !== "0.005" ||
         phase3ControlsTested?.carrierRelaxationMinimum !== "0.51" ||

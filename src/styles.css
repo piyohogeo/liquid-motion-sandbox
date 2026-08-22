@@ -32,7 +32,7 @@ body {
 }
 
 .app-shell {
-  --panel-width: clamp(19rem, 25vw, 25rem);
+  --panel-width: clamp(28.5rem, 37.5vw, 37.5rem);
 
   position: relative;
   display: grid;

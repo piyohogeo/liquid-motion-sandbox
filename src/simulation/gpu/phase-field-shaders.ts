@@ -559,11 +559,7 @@ fn velocityAt(position: vec2<i32>) -> vec2<f32> {
 }
 
 fn regularizationFlux(a: vec2<i32>, b: vec2<i32>, axis: u32) -> f32 {
-  let dimensions = vec2<i32>(params.grid);
-  if (
-    params.boundaryMode == 1u &&
-    (any(a < vec2<i32>(0)) || any(b >= dimensions))
-  ) {
+  if (crossesNeutralNoFluxPhaseBoundary(a, b)) {
     return 0.0;
   }
   let gradient = phaseAt(b) - phaseAt(a);

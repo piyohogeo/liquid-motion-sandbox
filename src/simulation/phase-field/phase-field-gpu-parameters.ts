@@ -1,4 +1,5 @@
 import type { RetimedParameters } from "./parameter-retiming";
+import { PHASE_BOUNDARY_MODE } from "./bottom-wetting-boundary";
 
 export interface PhaseFieldGpuParameters extends RetimedParameters {}
 
@@ -131,13 +132,13 @@ export const createPhaseFieldUniformData = (
   materialView.setUint32(
     32,
     inputs.scenario === "liquid-motion" || inputs.scenario === "sessile-droplet"
-      ? 2
+      ? PHASE_BOUNDARY_MODE.bottomWetting
       : inputs.scenario === "wall-no-flux" ||
           inputs.scenario === "thermal-flow-advection" ||
           inputs.scenario === "controlled-rise" ||
           inputs.scenario === "controlled-fall"
-        ? 1
-        : 0,
+        ? PHASE_BOUNDARY_MODE.neutralNoFlux
+        : PHASE_BOUNDARY_MODE.periodic,
     true,
   );
   materialView.setFloat32(36, gpu.waxThermalDiffusivity, true);
@@ -154,13 +155,13 @@ export const createPhaseFieldUniformData = (
   phaseView.setUint32(
     24,
     inputs.scenario === "liquid-motion" || inputs.scenario === "sessile-droplet"
-      ? 2
+      ? PHASE_BOUNDARY_MODE.bottomWetting
       : inputs.scenario === "wall-no-flux" ||
           inputs.scenario === "thermal-flow-advection" ||
           inputs.scenario === "controlled-rise" ||
           inputs.scenario === "controlled-fall"
-        ? 1
-        : 0,
+        ? PHASE_BOUNDARY_MODE.neutralNoFlux
+        : PHASE_BOUNDARY_MODE.periodic,
     true,
   );
   phaseView.setFloat32(28, inputs.bottomContactAngleCotangent, true);
