@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RetimingBaseParameters } from "./parameter-retiming";
 import {
   DEFAULT_PHASE3_QUALITY_TIER,
+  DEFAULT_VERY_LOW_PRESET,
   LOW_BOTTOM_FILM_PINNED_CORE_CELLS,
   LOW_INTERFACE_WIDTH_FRACTION,
   PHASE3_QUALITY_TIER_GRIDS,
@@ -29,13 +30,14 @@ const lowBase: RetimingBaseParameters = {
 };
 
 describe("Phase 3 quality tiers", () => {
-  it("defines Low 256×512 as canonical and Very Low 128×256 as experimental", () => {
+  it("defines Low 256×512 as canonical and Very Low 128×256 as the provisional default", () => {
     expect(PHASE3_QUALITY_TIER_GRIDS.low).toEqual({ width: 256, height: 512 });
     expect(PHASE3_QUALITY_TIER_GRIDS["very-low"]).toEqual({
       width: 128,
       height: 256,
     });
-    expect(DEFAULT_PHASE3_QUALITY_TIER).toBe("low");
+    expect(DEFAULT_PHASE3_QUALITY_TIER).toBe("very-low");
+    expect(DEFAULT_VERY_LOW_PRESET).toBe("similarity-probe");
     expect(VERY_LOW_SPATIAL_RATIO).toBe(0.5);
   });
 

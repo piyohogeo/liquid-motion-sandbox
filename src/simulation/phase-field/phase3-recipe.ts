@@ -13,7 +13,6 @@ import {
   type WaxMassProjectionInterval,
 } from "./wax-mass-projection";
 import {
-  DEFAULT_PHASE3_QUALITY_TIER,
   LOW_BOTTOM_FILM_PINNED_CORE_CELLS,
   validatePhase3QualityTier,
   validateVeryLowPreset,
@@ -69,7 +68,9 @@ export const DEFAULT_PHASE3_RECIPE: Phase3Recipe = {
     DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.manualSubsteps,
   temperatureTransportScheme: DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS.scheme,
   waxMassProjectionInterval: DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
-  qualityTier: DEFAULT_PHASE3_QUALITY_TIER,
+  // The versioned recipe default remains canonical Low; Very Low is the app's
+  // provisional playability default, not the recipe migration target.
+  qualityTier: "low",
   veryLowPreset: null,
   veryLowInterfaceWidthCells: null,
   bottomFilmPinnedCoreCells: LOW_BOTTOM_FILM_PINNED_CORE_CELLS,
@@ -116,7 +117,7 @@ const recipeFromSettings = (
   settings: Readonly<TemperatureTransportSettings>,
   bottomWettingModel: BottomWettingModel = "legacy",
   waxMassProjectionInterval: WaxMassProjectionInterval = DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
-  qualityTier: Phase3QualityTier = DEFAULT_PHASE3_QUALITY_TIER,
+  qualityTier: Phase3QualityTier = "low",
   veryLowPreset: VeryLowPreset | null = null,
   veryLowInterfaceWidthCells: number | null = null,
   bottomFilmPinnedCoreCells: number = LOW_BOTTOM_FILM_PINNED_CORE_CELLS,

@@ -183,25 +183,25 @@
             <label>
               Grid / quality tier
               <select id="quality-tier">
-                <option value="low" selected>Low 256×512 — Canonical</option>
-                <option value="very-low">
-                  Very Low 128×256 — Experimental
+                <option value="low">Low 256×512 — Canonical</option>
+                <option value="very-low" selected>
+                  Very Low 128×256 — Provisional default
                 </option>
               </select>
             </label>
             <label id="very-low-preset-control" hidden>
               Very Low preset
               <select id="very-low-preset">
-                <option value="playable-preview" selected>
-                  Playable preview
+                <option value="playable-preview">Playable preview</option>
+                <option value="similarity-probe" selected>
+                  Similarity probe
                 </option>
-                <option value="similarity-probe">Similarity probe</option>
               </select>
             </label>
             <p id="very-low-notice" class="control-status" hidden>
-              Experimental 128×256 preview for visual and performance
-              evaluation. Coarse interface, curvature, wetting, breakup, and
-              detachment can differ materially from Low.
+              Provisional default 128×256 for visual and performance evaluation.
+              Coarse interface, curvature, wetting, breakup, and detachment can
+              differ materially from Low.
             </p>
             <table class="retiming-table" hidden>
               <thead>

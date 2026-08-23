@@ -1,9 +1,7 @@
 import "./styles.css";
 import { BenchmarkRecorder } from "./diagnostics/benchmark-report";
 import {
-  PHASE_FIELD_HEIGHT,
   PHASE_FIELD_PASSES_PER_STEP,
-  PHASE_FIELD_WIDTH,
   PHASE_FIELD_WORKGROUP_SIZE,
   DEFAULT_PHASE_FIELD_MOBILITY,
   PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
@@ -27,6 +25,7 @@ import {
 } from "./simulation/phase-field/parameter-retiming";
 import {
   DEFAULT_PHASE3_QUALITY_TIER,
+  DEFAULT_VERY_LOW_PRESET,
   LOW_BOTTOM_FILM_PINNED_CORE_CELLS,
   PHASE3_QUALITY_TIER_GRIDS,
   VERY_LOW_BOTTOM_FILM_PINNED_CORE_CELLS,
@@ -290,17 +289,27 @@ const initialHeaterCenterX =
         ? 0.375
         : 0.5;
 const phaseFieldGrid = {
-  width: PHASE_FIELD_WIDTH,
-  height: PHASE_FIELD_HEIGHT,
+  width: PHASE3_QUALITY_TIER_GRIDS[DEFAULT_PHASE3_QUALITY_TIER].width,
+  height: PHASE3_QUALITY_TIER_GRIDS[DEFAULT_PHASE3_QUALITY_TIER].height,
 };
 const requestedDistributionPrecision: DistributionPrecision =
   searchParameters.get("precision") === "f16" ? "f16" : "f32";
 const requestedCase = searchParameters.get("case");
-let liquidMotionInitialization: HorizontalWaxLayerParameters = phase3Enabled
+const searchInitialization = phase3Enabled
   ? horizontalWaxLayerParametersFromSearch(searchParameters)
   : DEFAULT_HORIZONTAL_WAX_LAYER;
 const lowBaseInterfaceWidthFraction =
-  liquidMotionInitialization.diffuseInterfaceWidthFraction;
+  searchInitialization.diffuseInterfaceWidthFraction;
+const defaultVeryLowPreset: VeryLowPreset | null =
+  DEFAULT_PHASE3_QUALITY_TIER === "very-low" ? DEFAULT_VERY_LOW_PRESET : null;
+let liquidMotionInitialization: HorizontalWaxLayerParameters =
+  defaultVeryLowPreset !== null
+    ? {
+        ...searchInitialization,
+        diffuseInterfaceWidthFraction:
+          veryLowPresetGeometry(defaultVeryLowPreset).interfaceWidthFraction,
+      }
+    : searchInitialization;
 const singlePhaseScenario: SinglePhaseScenario =
   phase1Enabled && requestedCase === "uniform-rest"
     ? "uniform-rest"
@@ -368,7 +377,7 @@ let latestMetrics: ProbeMetrics | null = null;
 const phase3RegressionRecorder = new Phase3RegressionRecorder();
 let loadedRegressionBaseline: Phase3RegressionBaseline | null = null;
 let currentQualityTier: Phase3QualityTier = DEFAULT_PHASE3_QUALITY_TIER;
-let currentVeryLowPreset: VeryLowPreset | null = null;
+let currentVeryLowPreset: VeryLowPreset | null = defaultVeryLowPreset;
 
 const setParameterPanelCollapsed = (collapsed: boolean): void => {
   appShell.classList.toggle("panel-collapsed", collapsed);
@@ -501,7 +510,7 @@ const renderVeryLowDerived = (): void => {
   const geometry = veryLowPresetGeometry(
     currentVeryLowPreset ?? "playable-preview",
   );
-  veryLowStatus.textContent = `Very Low ${currentVeryLowPreset} · r=${VERY_LOW_SPATIAL_RATIO} · interface ${geometry.interfaceWidthCells} cells · pinned core ${geometry.pinnedCoreCells} cell · film transition ${geometry.transitionCells} cells. Experimental preview; not physically equivalent to Low.`;
+  veryLowStatus.textContent = `Very Low ${currentVeryLowPreset} · r=${VERY_LOW_SPATIAL_RATIO} · interface ${geometry.interfaceWidthCells} cells · pinned core ${geometry.pinnedCoreCells} cell · film transition ${geometry.transitionCells} cells. Provisional default; not physically equivalent to Low.`;
 };
 
 const retimingWarningLabels = {
@@ -597,6 +606,10 @@ if (phase2Enabled) {
     requestedDistributionPrecision === "f16"
       ? "f16 requested — verifying shader-f16 support on start"
       : "f32 — canonical";
+  qualityTier.value = DEFAULT_PHASE3_QUALITY_TIER;
+  if (defaultVeryLowPreset !== null) {
+    veryLowPreset.value = defaultVeryLowPreset;
+  }
   if (phase3Enabled) {
     renderRetimingPreview();
   }
@@ -2073,6 +2086,18 @@ const callbacks = {
     ),
 };
 
+/** Assisted bottom-film pinned core cells for a tier. */
+const tierPinnedCoreCells = (tier: Phase3QualityTier): number =>
+  tier === "very-low"
+    ? VERY_LOW_BOTTOM_FILM_PINNED_CORE_CELLS
+    : LOW_BOTTOM_FILM_PINNED_CORE_CELLS;
+
+/** Base Allen-Cahn mobility for a tier, before parameter retiming. */
+const tierMobilityBase = (tier: Phase3QualityTier): number =>
+  tier === "very-low"
+    ? deriveVeryLowSimilarityParameters(readRetimingBaseParameters()).mobility
+    : DEFAULT_PHASE_FIELD_MOBILITY;
+
 /**
  * Recreates the solver for the selected quality tier and Very Low preset. A
  * grid or preset change never interpolates or carries the previous state to a
@@ -2124,14 +2149,8 @@ const performTierChange = async (): Promise<void> => {
     `${grid.width} / ${grid.height}`,
   );
 
-  const pinnedCoreCells =
-    tier === "very-low"
-      ? VERY_LOW_BOTTOM_FILM_PINNED_CORE_CELLS
-      : LOW_BOTTOM_FILM_PINNED_CORE_CELLS;
-  const mobilityBase =
-    tier === "very-low"
-      ? deriveVeryLowSimilarityParameters(readRetimingBaseParameters()).mobility
-      : DEFAULT_PHASE_FIELD_MOBILITY;
+  const pinnedCoreCells = tierPinnedCoreCells(tier);
+  const mobilityBase = tierMobilityBase(tier);
 
   const previousSolver = phase2Solver;
   const wasPaused = phase3Paused;
@@ -2204,6 +2223,12 @@ const start = async (): Promise<void> => {
         phaseFieldGrid,
         liquidMotionInitialization,
         requestedDistributionPrecision,
+        {
+          bottomFilmPinnedCoreCells: tierPinnedCoreCells(
+            DEFAULT_PHASE3_QUALITY_TIER,
+          ),
+          mobilityBase: tierMobilityBase(DEFAULT_PHASE3_QUALITY_TIER),
+        },
       );
       if (phase3Enabled) {
         updateBottomWettingModel(false);

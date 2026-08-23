@@ -1,12 +1,12 @@
 import type { RetimingBaseParameters } from "./parameter-retiming";
 
 /**
- * Phase 3 quality tiers and Very Low experimental presets.
+ * Phase 3 quality tiers and Very Low presets.
  *
  * Low 256×512 is the canonical, formal Phase 3 acceptance target. Very Low
- * 128×256 is an Experimental / Numerical / Preview tier for quick visual
- * checks and short performance evaluation only; it is not a substitute for
- * Low, not a claim of physical similarity, and not formal mobile support.
+ * 128×256 is the provisional default tier for quick visual checks and short
+ * performance evaluation; it is not a substitute for Low as the acceptance
+ * target, not a claim of physical similarity, and not formal mobile support.
  */
 export type Phase3QualityTier = "low" | "very-low";
 
@@ -22,8 +22,10 @@ export const VERY_LOW_PRESET_OPTIONS: readonly VeryLowPreset[] = [
   "similarity-probe",
 ];
 
-export const DEFAULT_PHASE3_QUALITY_TIER: Phase3QualityTier = "low";
-export const DEFAULT_VERY_LOW_PRESET: VeryLowPreset = "playable-preview";
+/** Provisional default quality tier. */
+export const DEFAULT_PHASE3_QUALITY_TIER: Phase3QualityTier = "very-low";
+/** Provisional default Very Low preset. */
+export const DEFAULT_VERY_LOW_PRESET: VeryLowPreset = "similarity-probe";
 
 /** Spatial ratio from Low to Very Low: 128 / 256. */
 export const VERY_LOW_SPATIAL_RATIO = 0.5;

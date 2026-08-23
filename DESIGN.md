@@ -792,32 +792,33 @@ keep the adoption decision as an open technical decision.
 
 ### 9.4 Supported quality tier
 
-Low is the canonical, formal Phase 3 acceptance tier. Very Low is an
-Experimental / Numerical / Preview tier for quick visual checks and short
-performance evaluation only; it is not a substitute for Low, not a claim of
-physical similarity, and not formal mobile support.
+Low is the canonical, formal Phase 3 acceptance tier. Very Low is the
+provisional default tier for quick visual checks and short performance
+evaluation; it is not a substitute for Low as the acceptance target, not a
+claim of physical similarity, and not formal mobile support.
 
 | Tier     |        Grid | Status                         |
 | -------- | ----------: | ------------------------------ |
-| Very Low |   128 × 256 | Experimental preview           |
+| Very Low |   128 × 256 | Provisional default            |
 | Low      |   256 × 512 | Supported (primary, canonical) |
 | Normal   |  512 × 1024 | Deferred                       |
 | High     |  768 × 1536 | Deferred                       |
 | Ultra    | 1024 × 2048 | Deferred                       |
 
-The supported target is the 256 × 512 Low grid, 60 FPS presentation, and at
-least 60 physical steps/s on the development adapter. Very Low is recorded as
-supplementary exploration/performance data and is never a Phase 3 exit
+The supported acceptance target is the 256 × 512 Low grid, 60 FPS
+presentation, and at least 60 physical steps/s on the development adapter.
+Very Low is the provisional playability default and is recorded as
+supplementary exploration/performance data; it is never a Phase 3 exit
 requirement.
 
-### 9.4a Very Low experimental presets
+### 9.4a Very Low presets
 
 Very Low exposes two presets, selected only when the Very Low tier is active:
-`Playable preview` and `Similarity probe`. Both are clearly labelled
-Experimental / Numerical / Preview and are not presented as Low replacements,
-physical similarity, or formal mobile support. Changing tier or preset
-reinitializes all GPU resources and simulation state from the flat Wax-layer
-reset; state is never interpolated across resolutions.
+`Playable preview` and `Similarity probe`. `Similarity probe` is the
+provisional default preset. Neither is presented as a Low replacement, physical
+similarity, or formal mobile support. Changing tier or preset reinitializes
+all GPU resources and simulation state from the flat Wax-layer reset; state is
+never interpolated across resolutions.
 
 The spatial ratio from Low to Very Low is
 
