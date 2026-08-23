@@ -62,14 +62,17 @@ import type { WaxMassProjectionInterval } from "./simulation/phase-field/wax-mas
 import type { DistributionPrecision } from "./simulation/gpu/distribution-precision";
 import type { TemperatureTransportScheme } from "./simulation/thermal/temperature-substeps";
 import {
+  DEFAULT_PHASE3_HUMAN_VERIFICATION,
   PHASE3_REGRESSION_SCHEMA_VERSION,
   comparePhase3Regression,
   decodePhase3RegressionBaseline,
   encodePhase3RegressionReport,
   matchesCanonicalPhase3RegressionConfig,
   phase3RegressionConfigMismatches,
+  type Phase3HumanVerification,
   type Phase3RegressionBaseline,
   type Phase3RegressionProvenance,
+  type SeparationMotionPhase,
 } from "./simulation/phase-field/phase3-regression";
 import { Phase3RegressionRecorder } from "./simulation/phase-field/phase3-regression-recorder";
 import { isVideoCaptureSupported, VideoRecorder } from "./capture/recorder";
@@ -259,6 +262,15 @@ const compareRegression =
   requiredElement<HTMLButtonElement>("compare-regression");
 const regressionVerdict = requiredElement<HTMLElement>("regression-verdict");
 const regressionDetails = requiredElement<HTMLElement>("regression-details");
+const hvExcursion = requiredElement<HTMLInputElement>("hv-excursion");
+const hvNeck = requiredElement<HTMLInputElement>("hv-neck");
+const hvSeparation = requiredElement<HTMLInputElement>("hv-separation");
+const hvPhase = requiredElement<HTMLSelectElement>("hv-phase");
+const hvFragmentation = requiredElement<HTMLInputElement>("hv-fragmentation");
+const hvWaxLoss = requiredElement<HTMLInputElement>("hv-waxloss");
+const hvNotes = requiredElement<HTMLInputElement>("hv-notes");
+const hvMarkReviewed = requiredElement<HTMLButtonElement>("hv-mark-reviewed");
+const hvStatus = requiredElement<HTMLElement>("hv-status");
 const qualityTier = requiredElement<HTMLSelectElement>("quality-tier");
 const veryLowPresetControl = requiredElement<HTMLElement>(
   "very-low-preset-control",
@@ -377,6 +389,8 @@ let appliedRetimingMultiplier: RetimingMultiplier = 1;
 let latestMetrics: ProbeMetrics | null = null;
 const phase3RegressionRecorder = new Phase3RegressionRecorder();
 let loadedRegressionBaseline: Phase3RegressionBaseline | null = null;
+let humanReviewMarked = false;
+let humanReviewMarkedAt: string | null = null;
 let currentQualityTier: Phase3QualityTier = DEFAULT_PHASE3_QUALITY_TIER;
 let currentVeryLowPreset: VeryLowPreset | null = defaultVeryLowPreset;
 
@@ -1323,6 +1337,7 @@ resetState.addEventListener("click", () => {
   phase0Probe?.resetState();
   phase1Solver?.resetState();
   phase2Solver?.resetState();
+  phase3RegressionRecorder.reset();
   if (phase1Enabled || phase2Enabled)
     validationResult.textContent = "State reset · step 0";
   status.textContent = "Simulation state reset. Current parameters preserved.";
@@ -1397,6 +1412,7 @@ temperatureSubsteps.addEventListener("change", updateTemperatureCflGuard);
 temperatureTransportScheme.addEventListener("change", () => {
   updateTemperatureCflGuard();
   phase2Solver?.resetState();
+  phase3RegressionRecorder.reset();
   validationResult.textContent = "State reset · step 0";
   status.textContent =
     "Temperature transport scheme changed; state reset to the current recipe.";
@@ -1612,6 +1628,35 @@ const updateRegressionCanonicalStatus = (): void => {
     mismatches.length === 0 ? "healthy" : "error";
 };
 
+const readHumanVerification = (): Phase3HumanVerification => {
+  if (!humanReviewMarked) return { ...DEFAULT_PHASE3_HUMAN_VERIFICATION };
+  const phase =
+    hvPhase.value === "" ? null : (hvPhase.value as SeparationMotionPhase);
+  return {
+    reviewed: true,
+    reviewedAt: humanReviewMarkedAt,
+    observedCoherentUpwardExcursion: hvExcursion.checked,
+    observedNeckFormation: hvNeck.checked,
+    observedCompleteSeparation: hvSeparation.checked,
+    separationMotionPhase: phase,
+    excessiveFragmentation: hvFragmentation.checked,
+    abnormalWaxLoss: hvWaxLoss.checked,
+    notes: hvNotes.value.trim() === "" ? null : hvNotes.value.trim(),
+  };
+};
+
+hvMarkReviewed.addEventListener("click", () => {
+  humanReviewMarked = true;
+  humanReviewMarkedAt = new Date().toISOString();
+  const review = readHumanVerification();
+  hvStatus.textContent = `Reviewed ${review.reviewedAt ?? ""} — excursion ${
+    review.observedCoherentUpwardExcursion ? "yes" : "no"
+  }, neck ${review.observedNeckFormation ? "yes" : "no"}, separation ${
+    review.observedCompleteSeparation ? "yes" : "no"
+  }, phase ${review.separationMotionPhase ?? "unset"}.`;
+  hvStatus.dataset.state = "reviewed";
+});
+
 const downloadRegressionReportHandler = (): void => {
   if (!phase2Solver) return;
   const runtimeConfig = regressionRuntimeConfig();
@@ -1622,6 +1667,7 @@ const downloadRegressionReportHandler = (): void => {
       browserErrors: 0,
       deviceLost: false,
     },
+    humanVerification: readHumanVerification(),
   });
   if (!report) {
     regressionVerdict.textContent = "No diagnostics recorded yet.";
@@ -1684,6 +1730,7 @@ compareRegression.addEventListener("click", () => {
       browserErrors: 0,
       deviceLost: false,
     },
+    humanVerification: readHumanVerification(),
   });
   if (!report) {
     regressionVerdict.textContent = "No diagnostics recorded yet.";
@@ -1703,12 +1750,16 @@ compareRegression.addEventListener("click", () => {
       ? "healthy"
       : verdict.overall === "Warning"
         ? "warning"
-        : "error";
+        : verdict.overall === "Fail"
+          ? "error"
+          : "";
   const sections: Array<[string, typeof verdict.numerical]> = [
     ["Numerical", verdict.numerical],
     ["Mass projection", verdict.massProjection],
     ["Events", verdict.events],
+    ["Human", verdict.human],
     ["Performance", verdict.performance],
+    ["Follow-up", verdict.followUp],
   ];
   regressionDetails.replaceChildren(
     ...sections.flatMap(([label, section]) => {
@@ -1850,6 +1901,7 @@ applyParameterRetiming.addEventListener("click", () => {
   if (!phase2Solver) return;
   const multiplier = selectedRetimingMultiplier();
   phase2Solver.applyParameterRetimingAndReset(multiplier);
+  phase3RegressionRecorder.reset();
   appliedRetimingMultiplier = multiplier;
   updateTemperatureCflGuard();
   retimingAppliedStatus.textContent = `Applied: ${multiplier}×${multiplier === 1 ? " baseline" : " experimental"}`;

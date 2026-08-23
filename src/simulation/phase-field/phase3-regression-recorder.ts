@@ -6,7 +6,11 @@
 import type { ProbeMetrics } from "../../gpu/webgpu-probe";
 import type { PhaseFieldDiagnostics } from "../gpu/phase-field-solver";
 import {
+  DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG,
+  DEFAULT_PHASE3_HUMAN_VERIFICATION,
   detectPhase3RegressionEvents,
+  type Phase3EventDetectorConfig,
+  type Phase3HumanVerification,
   type Phase3RegressionCheckpoint,
   type Phase3RegressionCheckpointLabel,
   type Phase3RegressionEvents,
@@ -33,7 +37,14 @@ export class Phase3RegressionRecorder {
 
   recordDiagnostics(diagnostics: PhaseFieldDiagnostics): void {
     const last = this.samples.at(-1);
-    this.samples.push({ diagnostics, metrics: last?.metrics ?? null });
+    const metrics = last?.metrics ?? null;
+    if (last && diagnostics.simulationStep < last.diagnostics.simulationStep) {
+      // The simulation step counter restarted (the solver state was reset
+      // without going through a tier change). Begin a new epoch instead of
+      // mixing two epochs into one non-monotonic timeline.
+      this.samples = [];
+    }
+    this.samples.push({ diagnostics, metrics });
     if (this.samples.length > MAX_RETAINED_SAMPLES) {
       this.samples.shift();
     }
@@ -55,10 +66,14 @@ export class Phase3RegressionRecorder {
       browserErrors: number;
       deviceLost: boolean;
     };
+    eventDetector?: Phase3EventDetectorConfig;
+    humanVerification?: Phase3HumanVerification;
   }): Phase3RegressionReport | null {
     if (this.samples.length === 0) {
       return null;
     }
+    const detector =
+      input.eventDetector ?? DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG;
     const timeline: Phase3RegressionTimelineSample[] = this.samples.map(
       ({ diagnostics }) => ({
         simulationStep: diagnostics.simulationStep,
@@ -66,13 +81,19 @@ export class Phase3RegressionRecorder {
         neckWidthFraction: diagnostics.neckWidthFraction,
         separationRowY: diagnostics.separationRowY,
         detachedWaxMass: diagnostics.detachedWaxMass,
+        coherentElevatedWaxMass: diagnostics.coherentElevatedWaxMass,
+        coherentElevatedWaxHeightFraction:
+          diagnostics.coherentElevatedWaxHeightFraction,
         phaseCenterY: diagnostics.phaseCenterY,
         initialPhaseCenterY: diagnostics.initialPhaseCenterY,
       }),
     );
+    const firstDiagnostics = this.samples[0]?.diagnostics;
     const events: Phase3RegressionEvents = detectPhase3RegressionEvents(
       timeline,
       input.provenance.grid.height,
+      detector,
+      firstDiagnostics?.initialPhaseMass ?? Number.NaN,
     );
 
     const snapshotOf = (
@@ -164,6 +185,10 @@ export class Phase3RegressionRecorder {
       checkpoints,
       events,
       massProjection,
+      humanVerification: input.humanVerification ?? {
+        ...DEFAULT_PHASE3_HUMAN_VERIFICATION,
+      },
+      eventDetector: detector,
     };
   }
 }

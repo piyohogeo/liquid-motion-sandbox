@@ -94,14 +94,38 @@ const DEFAULT_THRESHOLDS = {
   performance: { warningFraction: 0.1, failFraction: 0.2 },
 };
 
+const DEFAULT_EVENT_DETECTOR = {
+  coherentMassFraction: 0.05,
+  upwardExcursionCells: 4,
+  apexDeadBandCells: 2,
+  directionConfirmationSamples: 2,
+  motionPhaseWindowSamples: 5,
+  upwardExcursionFloorCells: 1,
+  coherentMassFloorFraction: 0.01,
+};
+
+const countMotionPhases = () => ({
+  rising: reports.filter((r) => r.events.separationMotionPhase === "rising")
+    .length,
+  "near-apex": reports.filter(
+    (r) => r.events.separationMotionPhase === "near-apex",
+  ).length,
+  descending: reports.filter(
+    (r) => r.events.separationMotionPhase === "descending",
+  ).length,
+  unknown: reports.filter((r) => r.events.separationMotionPhase === "unknown")
+    .length,
+});
+
 const baseline = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   kind: "phase3-regression-baseline",
   generatedAt: new Date().toISOString(),
   provenance: reports[0].provenance,
   runCount: reports.length,
   humanVerified,
   thresholds: DEFAULT_THRESHOLDS,
+  eventDetector: reports[0].eventDetector ?? DEFAULT_EVENT_DETECTOR,
   numeric: {
     phaseMassDrift: requiredBand((r) => r.final.phaseMassDrift),
     phaseMinimum: requiredBand((r) => r.final.minimumPhase),
@@ -139,6 +163,17 @@ const baseline = {
   events: {
     separationStep: optionalBand((r) => r.events.separationStep),
     riseStep: optionalBand((r) => r.events.riseStep),
+    maximumPreSeparationUpwardExcursionCells: optionalBand(
+      (r) => r.events.maximumPreSeparationUpwardExcursionCells,
+    ),
+    coherentElevatedWaxMassFraction: optionalBand(
+      (r) => r.events.coherentElevatedWaxMassFraction,
+    ),
+    neckStep: optionalBand((r) => r.events.neckStep),
+    minimumNeckWidthBeforeSeparation: optionalBand(
+      (r) => r.events.minimumNeckWidthBeforeSeparation,
+    ),
+    separationMotionPhase: countMotionPhases(),
   },
 };
 

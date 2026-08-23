@@ -750,6 +750,49 @@
             </div>
             <p id="regression-verdict" class="control-status">—</p>
             <dl id="regression-details" class="projection-diagnostics"></dl>
+            <h3>Human verification</h3>
+            <p class="control-status">
+              Perceptual review is stored separately from raw diagnostics and
+              can never override a hard numerical failure.
+            </p>
+            <label class="checkbox-row">
+              <input id="hv-excursion" type="checkbox" />
+              Coherent Wax mass rose substantially
+            </label>
+            <label class="checkbox-row">
+              <input id="hv-neck" type="checkbox" />
+              Neck formation observed
+            </label>
+            <label class="checkbox-row">
+              <input id="hv-separation" type="checkbox" />
+              Complete separation observed
+            </label>
+            <label>
+              Separation motion phase
+              <select id="hv-phase">
+                <option value="" selected>Unset</option>
+                <option value="rising">Rising</option>
+                <option value="near-apex">Near apex</option>
+                <option value="descending">Descending</option>
+                <option value="unknown">Unknown</option>
+              </select>
+            </label>
+            <label class="checkbox-row">
+              <input id="hv-fragmentation" type="checkbox" />
+              Excessive fragmentation observed
+            </label>
+            <label class="checkbox-row">
+              <input id="hv-waxloss" type="checkbox" />
+              Abnormal Wax loss observed
+            </label>
+            <label>
+              Notes
+              <input id="hv-notes" type="text" placeholder="Optional" />
+            </label>
+            <button id="hv-mark-reviewed" type="button">
+              Mark human review complete
+            </button>
+            <p id="hv-status" class="control-status">Not reviewed.</p>
           </section>
 
           <section class="details">

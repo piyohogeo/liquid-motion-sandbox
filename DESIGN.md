@@ -2,7 +2,7 @@
 
 Status: implementation-ready design draft
 
-Last updated: 2026-08-21
+Last updated: 2026-08-23
 
 Target: modern desktop browsers with WebGPU
 
@@ -434,19 +434,37 @@ containing:
   cumulative bottom-film refill, cumulative positive/negative interface
   transfer, projection count, last projection step, and average additional
   dispatches per step.
-- **Events**: bulge, neck, complete separation, rise, fall, reconnection, and
+- **Events**: bulge, first substantial upward excursion, neck, apex, descent
+  start, complete separation, post-separation rise, fall, reconnection, and
   cycle steps where machine-detectable, plus maximum interface height,
-  vertical shift, detached Wax mass, and carrier separation state. Only
-  complete separation (three consecutive carrier-dominant rows) is formally
-  required; rise and the other events are recorded when machine-detectable
-  and do not fail the envelope when absent.
+  vertical shift, detached Wax mass, carrier separation state, and the motion
+  phase at separation (`rising`, `near-apex`, `descending`, or `unknown`). The
+  required event sequence is substantial upward transport of a coherent Wax
+  mass, neck formation, and complete separation (three consecutive
+  carrier-dominant rows). Separation may occur while rising, near the apex, or
+  after descent begins. Post-separation rise and the other later events are
+  recorded when machine-detectable and do not fail the envelope when absent.
 
 Checkpoint snapshots are retained at step 10,000, step 50,000, first
-separation, first rise, first fall or reconnection, cycle end, and test end.
+substantial upward excursion, first separation, first post-separation rise,
+first fall or reconnection, cycle end, and test end.
 Three to five normal runs are aggregated into a baseline with per-metric
 sample count, minimum, median, maximum, and percentiles. No baseline is
 finalized from a single run, and Fail never resets, clamps, or edits the live
-simulation. See Performance acceptance for the provisional envelope rules.
+simulation. Finalization also records explicit human review of the visible
+upward excursion, neck, separation, and separation motion phase; human review
+cannot override a hard numerical failure. See Performance acceptance for the
+provisional envelope rules.
+
+The report and baseline schema is version 2. Version 1 payloads decode by
+migration: the legacy `riseStep` is copied to `postSeparationRiseStep`, new
+event fields default to `null`, the separation motion phase defaults to
+`unknown`, the event-detector configuration defaults to the canonical detector,
+and human verification defaults to unreviewed. The regression controls expose a
+small human-verification form (upward excursion, neck, complete separation,
+separation motion phase, fragmentation, Wax loss, and free-form notes) whose
+marked-reviewed state is embedded in the downloaded report; an unreviewed
+report compares as `Unavailable` for the human section rather than `Pass`.
 
 ## 8. Visual rendering
 
@@ -1026,12 +1044,21 @@ Every performance report records:
 Initial Low-tier target:
 
 - 256 × 512 grid;
-- stable operation for at least 30 minutes;
+- stable operation throughout a qualifying observation long enough to record
+  substantial upward transport, neck formation, and three-sample complete
+  separation;
 - 60 FPS presentation in a visible, unthrottled window;
 - at least 60 physical steps/s on the development adapter;
 - bounded phase-mass drift;
 - no NaN or exploding velocities inside documented defaults; and
 - real-time 60 FPS recording, or an explicitly reported 30 FPS fallback if browser encoding is the limiting factor.
+
+A standardized 30-minute durability run remains a release-readiness and
+long-run numerical-validation target, but is not a Phase 3 exit requirement.
+Ongoing manual exploratory use may be reported as qualitative durability
+evidence, with its known duration and configuration when available, but must
+not be relabelled as a completed standardized 30-minute run or as a general
+long-run stability guarantee.
 
 The **Low 256 × 512 grid is the formal Phase 3 acceptance target**. Normal
 (512 × 1024) and higher tiers are deferred future work and are recorded only
@@ -1069,11 +1096,18 @@ thresholds (phase mass drift, phase/temperature ranges, maximum speed) are
 stored in the versioned baseline, not scattered through the code. Mass
 projection statistics warn at twice the normal-run maximum and fail at four
 times, with an absolute floor to avoid comparing against zero. The mandatory
-event step (complete separation) fails when absent and compares against the
-baseline median at ±20% (warn) / ±40% (fail); the post-separation rise is
-recorded in reports but is not part of the envelope because the
-highest-interface-height metric peaks at separation, so a +1-cell rise above
-that value is rarely observed. Performance is judged separately
+behavior is a substantial pre-separation upward excursion of a coherent Wax
+mass, neck formation, and complete separation. The separation step fails when
+absent and compares against the baseline median at ±20% (warn) / ±40% (fail).
+The upward-excursion envelope is derived from at least three human-reviewed
+canonical runs and records displacement in both cells and domain-height
+fraction. It must reject a tiny leading fragment or numerical cut as evidence
+of bulk upward transport. Until a robust machine metric is available, explicit
+human confirmation of the coherent upward excursion and neck is an accepted
+part of the provisional review. Separation during ascent, near the apex, or
+after descent begins is equally valid; the instantaneous vertical-velocity
+sign at separation is not a pass criterion. Post-separation rise is recorded
+in reports but is not part of the envelope. Performance is judged separately
 per adapter fingerprint: GPU step time warning at +10% and fail at +20%, with
 GPU capacity and physical steps/s mirrored; a different GPU is never failed
 against another adapter's performance baseline.
@@ -1125,36 +1159,46 @@ Exit: stable droplets, coalescence, and controlled rise/fall.
 - Density crossover.
 - Bottom heating and top/side cooling.
 - A horizontal bottom wax-like layer as the permanent default initial state.
-- Natural bulge, neck formation, complete detachment, rise, cooling, descent,
-  and reconnection without scripted assistance.
-- A default recipe producing emergent detachment and rise; reconnection and
+- Natural bulge, substantial upward transport, neck formation, and complete
+  detachment without scripted assistance. Cooling, descent, and reconnection
+  remain observable outcomes of the coupled solver.
+- A default recipe carrying a coherent Wax mass upward and subsequently
+  producing complete detachment. Detachment may occur during ascent, near the
+  apex, or after descent begins; post-separation rise, reconnection, and
   sustained cycling are measured follow-on outcomes rather than mandatory exit
   conditions.
 - Basic controls and direct manipulation.
 
 Exit: a playable demo with measured target performance in which localized
-heating naturally detaches at least one wax-like mass from the bottom layer and
-the detached mass rises while all numerical acceptance checks remain valid.
-Complete separation requires a carrier-dominant row between the bottom layer
-and detached mass for at least three consecutive compact-diagnostic samples.
-Sustained reheating, reconnection, and repeat detachment are reported for the
-observed duration but are not Phase 3 exit requirements. If the provisional
-regression envelope is exceeded, or no baseline has yet been finalized from at
-least three normal canonical runs, the result is recorded as a **Playable
-Phase 3 checkpoint**, not Phase 3 Complete, even when natural detachment and
-rise are demonstrated.
+heating naturally carries a coherent Wax-like mass substantially upward from
+the initial bottom layer, forms a neck, and subsequently achieves complete
+separation while all provisional numerical acceptance checks remain valid.
+Separation may occur during ascent, near the apex, or after descent begins;
+post-separation upward motion is not required. Complete separation requires a
+carrier-dominant row between the bottom layer and detached mass for at least
+three consecutive compact-diagnostic samples. Sustained reheating,
+post-separation rise, reconnection, repeat detachment, and a standardized
+30-minute durability run are reported follow-on outcomes rather than Phase 3
+exit requirements. If the provisional regression envelope is exceeded, or no
+human-reviewed baseline has yet been finalized from at least three normal
+canonical runs, the result is recorded as a **Playable Phase 3 checkpoint**,
+not Phase 3 Complete, even when natural upward transport and detachment are
+demonstrated.
 
 The provisional regression criteria are now defined (Section 14.1), but they
 are regression envelopes, not physical-accuracy validation. Phase 3 Complete
 is judged only after a qualifying run on the canonical configuration — Low
 256 × 512, Upwind, f32, retiming `1x`, Assisted bottom Wax film at 16-step
-projection — that records complete separation and rise on the Low grid,
-survives the 30-minute durability window with no non-finite or WebGPU errors,
-and passes the provisional regression baseline built from at least three
-normal runs of that configuration. Until that qualifying run exists, the
-project remains a **Playable Phase 3 checkpoint**. Sustained reheating,
-reconnection, repeat detachment, and a complete cycle are measured additional
-outcomes, not Phase 3 exit requirements.
+projection — that records substantial coherent upward transport, neck
+formation, and complete separation on the Low grid with no non-finite or
+WebGPU errors, and passes a human-reviewed provisional regression baseline
+built from at least three normal runs of that configuration. The three valid
+separation phases are `rising`, `near-apex`, and `descending`; an `unknown`
+phase requires human review rather than automatic rejection. Until that
+qualifying evidence exists, the project remains a **Playable Phase 3
+checkpoint**. Post-separation rise, sustained reheating, reconnection, repeat
+detachment, a complete cycle, and a standardized 30-minute durability run are
+measured additional outcomes, not Phase 3 exit requirements.
 
 Historical measurements below used the Legacy or wall-free-energy boundaries
 and are retained as history; they must not be conflated with results from the
@@ -1163,8 +1207,11 @@ default-recipe verification reached `2.300e-2` phase-mass drift under Legacy.
 The experimental wall-free-energy boundary reduced worst absolute drift to
 `4.212e-6` in a 301,634-step Low run with three-sample complete separation at
 step 296,514 and no non-finite or browser/WebGPU error, but ended before
-post-separation rise was sampled. Those runs predate the Assisted bottom Wax
-default and the provisional regression baseline.
+post-separation rise was sampled. Missing post-separation rise is not a failure
+under the current event-order decision, but those runs still predate the
+Assisted bottom Wax default, the coherent-upward-excursion criterion, and the
+human-reviewed provisional regression baseline, so they remain historical
+evidence rather than current qualifying evidence.
 
 ### Phase 4 — Sharing and visual polish
 

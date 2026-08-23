@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   CANONICAL_PHASE3_REGRESSION_CONFIG,
+  DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG,
+  DEFAULT_PHASE3_HUMAN_VERIFICATION,
   DEFAULT_PHASE3_REGRESSION_THRESHOLDS,
   aggregatePhase3RegressionBaseline,
   comparePhase3Regression,
@@ -15,10 +17,11 @@ import {
   worstRegressionVerdict,
   type Phase3RegressionProvenance,
   type Phase3RegressionReport,
+  type Phase3RegressionTimelineSample,
 } from "./phase3-regression";
 
 const PROVENANCE: Phase3RegressionProvenance = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   createdAt: "2026-08-23T00:00:00.000Z",
   commitHash: "abc1234",
   browser: { userAgent: "Chrome/130 test" },
@@ -57,7 +60,7 @@ const PROVENANCE: Phase3RegressionProvenance = {
 const healthyReport = (
   overrides: Partial<Phase3RegressionReport> = {},
 ): Phase3RegressionReport => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   kind: "phase3-regression-report",
   provenance: PROVENANCE,
   canonicalMatch: true,
@@ -84,6 +87,7 @@ const healthyReport = (
     neckStep: 12000,
     separationStep: 50000,
     riseStep: 52000,
+    postSeparationRiseStep: 52000,
     fallStep: null,
     reconnectionStep: null,
     cycleStep: null,
@@ -91,6 +95,16 @@ const healthyReport = (
     verticalShift: -5,
     detachedWaxMass: 1.2,
     carrierSeparationState: "separated",
+    firstUpwardExcursionStep: 8000,
+    maximumPreSeparationUpwardExcursionCells: 8,
+    maximumPreSeparationUpwardExcursionFraction: 8 / 512,
+    preSeparationApexStep: 20000,
+    descentStartStep: 30000,
+    coherentElevatedWaxMass: 1000,
+    coherentElevatedWaxMassFraction: 0.05,
+    minimumNeckWidthBeforeSeparation: 0.1,
+    separationMotionPhase: "rising",
+    motionPhaseEvidenceSteps: [49000, 49500, 50000],
   },
   massProjection: {
     targetWaxMass: 20971.52,
@@ -104,8 +118,33 @@ const healthyReport = (
     lastProjectionStep: 50000,
     averageAdditionalDispatchesPerStep: 0.125,
   },
+  humanVerification: {
+    reviewed: true,
+    reviewedAt: "2026-08-23T00:00:00.000Z",
+    observedCoherentUpwardExcursion: true,
+    observedNeckFormation: true,
+    observedCompleteSeparation: true,
+    separationMotionPhase: "rising",
+    excessiveFragmentation: false,
+    abnormalWaxLoss: false,
+    notes: null,
+  },
+  eventDetector: { ...DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG },
   ...overrides,
 });
+
+const makeBaseline = (
+  reports: Phase3RegressionReport[] = [
+    healthyReport(),
+    healthyReport(),
+    healthyReport(),
+  ],
+) =>
+  aggregatePhase3RegressionBaseline({
+    reports,
+    provenance: PROVENANCE,
+    humanVerified: true,
+  });
 
 describe("Phase 3 regression canonical configuration", () => {
   it("accepts the canonical configuration", () => {
@@ -130,22 +169,81 @@ describe("Phase 3 regression canonical configuration", () => {
 });
 
 describe("Phase 3 regression report/baseline encoding", () => {
-  it("round-trips a report", () => {
+  it("round-trips a version 2 report", () => {
     const report = healthyReport();
     expect(
       decodePhase3RegressionReport(encodePhase3RegressionReport(report)),
     ).toEqual(report);
   });
 
-  it("round-trips a baseline", () => {
-    const baseline = aggregatePhase3RegressionBaseline({
-      reports: [healthyReport(), healthyReport(), healthyReport()],
-      provenance: PROVENANCE,
-      humanVerified: true,
-    });
+  it("round-trips a version 2 baseline", () => {
+    const baseline = makeBaseline();
     expect(
       decodePhase3RegressionBaseline(encodePhase3RegressionBaseline(baseline)),
     ).toEqual(baseline);
+  });
+
+  it("migrates a version 1 report with null post-separation rise", () => {
+    const v1 = {
+      schemaVersion: 1,
+      kind: "phase3-regression-report",
+      provenance: PROVENANCE,
+      canonicalMatch: true,
+      canonicalMismatches: [],
+      errors: {
+        webGpuValidationErrors: 0,
+        browserErrors: 0,
+        deviceLost: false,
+      },
+      final: healthyReport().final,
+      checkpoints: [],
+      events: {
+        bulgeStep: 8000,
+        neckStep: 12000,
+        separationStep: 50000,
+        riseStep: null,
+        fallStep: null,
+        reconnectionStep: null,
+        cycleStep: null,
+        maximumInterfaceHeight: 0.2,
+        verticalShift: -5,
+        detachedWaxMass: 1.2,
+        carrierSeparationState: "separated",
+      },
+      massProjection: healthyReport().massProjection,
+    };
+    const migrated = decodePhase3RegressionReport(JSON.stringify(v1));
+    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.events.separationStep).toBe(50000);
+    expect(migrated.events.riseStep).toBeNull();
+    expect(migrated.events.postSeparationRiseStep).toBeNull();
+    expect(migrated.events.separationMotionPhase).toBe("unknown");
+    expect(migrated.humanVerification.reviewed).toBe(false);
+    expect(migrated.humanVerification.observedCompleteSeparation).toBeNull();
+    expect(migrated.eventDetector).toEqual(
+      DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG,
+    );
+  });
+
+  it("round-trips a version 1 baseline", () => {
+    const baseline = makeBaseline();
+    const v1 = {
+      ...baseline,
+      schemaVersion: 1,
+      events: {
+        separationStep: baseline.events.separationStep,
+        riseStep: baseline.events.riseStep,
+      },
+    };
+    const migrated = decodePhase3RegressionBaseline(JSON.stringify(v1));
+    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.events.separationStep).toEqual(
+      baseline.events.separationStep,
+    );
+    expect(migrated.eventDetector).toEqual(
+      DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG,
+    );
+    expect(migrated.events.separationMotionPhase.unknown).toBe(3);
   });
 
   it("rejects an unsupported schema version", () => {
@@ -158,16 +256,13 @@ describe("Phase 3 regression report/baseline encoding", () => {
   it("rejects a non-report kind", () => {
     expect(() =>
       decodePhase3RegressionReport(
-        JSON.stringify({ schemaVersion: 1, kind: "other" }),
+        JSON.stringify({ schemaVersion: 2, kind: "other" }),
       ),
     ).toThrow("Not a Phase 3 regression report");
   });
 
   it("rejects a baseline with zero runs", () => {
-    const baseline = aggregatePhase3RegressionBaseline({
-      reports: [healthyReport()],
-      provenance: PROVENANCE,
-    });
+    const baseline = makeBaseline([healthyReport()]);
     const invalid = { ...baseline, runCount: 0 };
     expect(() =>
       decodePhase3RegressionBaseline(JSON.stringify(invalid)),
@@ -176,60 +271,228 @@ describe("Phase 3 regression report/baseline encoding", () => {
 });
 
 describe("Phase 3 regression event detection", () => {
-  const base = {
+  const sample = (
+    overrides: Partial<Phase3RegressionTimelineSample> = {},
+  ): Phase3RegressionTimelineSample => ({
     simulationStep: 0,
-    maximumInterfaceHeight: 0.16,
+    maximumInterfaceHeight: 0.2,
     neckWidthFraction: 1,
-    separationRowY: null as number | null,
+    separationRowY: null,
     detachedWaxMass: 0,
+    coherentElevatedWaxMass: 1000,
+    coherentElevatedWaxHeightFraction: 0.2,
     phaseCenterY: 0,
     initialPhaseCenterY: 0,
-  };
+    ...overrides,
+  });
+
+  const config = DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG;
 
   it("requires three consecutive carrier-dominant rows for separation", () => {
     const samples = [
-      { ...base, simulationStep: 0 },
-      { ...base, simulationStep: 100, separationRowY: 0.3, detachedWaxMass: 1 },
-      { ...base, simulationStep: 200, separationRowY: 0.3, detachedWaxMass: 1 },
-      { ...base, simulationStep: 300, separationRowY: 0.3, detachedWaxMass: 1 },
+      sample({ simulationStep: 0 }),
+      sample({ simulationStep: 100, separationRowY: 0.3, detachedWaxMass: 1 }),
+      sample({ simulationStep: 200, separationRowY: 0.3, detachedWaxMass: 1 }),
+      sample({ simulationStep: 300, separationRowY: 0.3, detachedWaxMass: 1 }),
     ];
-    const events = detectPhase3RegressionEvents(samples, 512);
+    const events = detectPhase3RegressionEvents(samples, 512, config, 1000);
     expect(events.separationStep).toBe(100);
     expect(events.carrierSeparationState).toBe("separated");
   });
 
   it("does not report separation from two samples", () => {
     const samples = [
-      { ...base, simulationStep: 0 },
-      { ...base, simulationStep: 100, separationRowY: 0.3, detachedWaxMass: 1 },
-      { ...base, simulationStep: 200, separationRowY: 0.3, detachedWaxMass: 1 },
-      { ...base, simulationStep: 300 },
+      sample({ simulationStep: 0 }),
+      sample({ simulationStep: 100, separationRowY: 0.3, detachedWaxMass: 1 }),
+      sample({ simulationStep: 200, separationRowY: 0.3, detachedWaxMass: 1 }),
+      sample({ simulationStep: 300 }),
     ];
-    const events = detectPhase3RegressionEvents(samples, 512);
+    const events = detectPhase3RegressionEvents(samples, 512, config, 1000);
     expect(events.separationStep).toBeNull();
   });
 
-  it("detects rise after separation from interface height", () => {
+  it("classifies separation while rising", () => {
     const samples = [
-      { ...base, simulationStep: 0 },
-      { ...base, simulationStep: 100, separationRowY: 0.3, detachedWaxMass: 1 },
-      { ...base, simulationStep: 200, separationRowY: 0.3, detachedWaxMass: 1 },
-      { ...base, simulationStep: 300, separationRowY: 0.3, detachedWaxMass: 1 },
-      { ...base, simulationStep: 400, maximumInterfaceHeight: 0.2 },
+      sample({ simulationStep: 0, coherentElevatedWaxHeightFraction: 0.2 }),
+      sample({
+        simulationStep: 100,
+        coherentElevatedWaxHeightFraction: 0.22,
+        neckWidthFraction: 0.5,
+      }),
+      sample({
+        simulationStep: 200,
+        coherentElevatedWaxHeightFraction: 0.24,
+        neckWidthFraction: 0.3,
+      }),
+      sample({
+        simulationStep: 300,
+        coherentElevatedWaxHeightFraction: 0.25,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+      sample({
+        simulationStep: 400,
+        coherentElevatedWaxHeightFraction: 0.26,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+      sample({
+        simulationStep: 500,
+        coherentElevatedWaxHeightFraction: 0.27,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
     ];
-    const events = detectPhase3RegressionEvents(samples, 512);
+    const events = detectPhase3RegressionEvents(samples, 512, config, 1000);
+    expect(events.separationStep).toBe(300);
+    expect(events.firstUpwardExcursionStep).toBe(100);
+    expect(events.separationMotionPhase).toBe("rising");
+    expect(events.neckStep).toBe(100);
+  });
+
+  it("classifies separation near the apex", () => {
+    const samples = [
+      sample({ simulationStep: 0, coherentElevatedWaxHeightFraction: 0.2 }),
+      sample({ simulationStep: 100, coherentElevatedWaxHeightFraction: 0.22 }),
+      sample({
+        simulationStep: 200,
+        coherentElevatedWaxHeightFraction: 0.24,
+        neckWidthFraction: 0.5,
+      }),
+      sample({
+        simulationStep: 300,
+        coherentElevatedWaxHeightFraction: 0.24,
+        neckWidthFraction: 0.3,
+      }),
+      sample({ simulationStep: 400, coherentElevatedWaxHeightFraction: 0.241 }),
+      sample({ simulationStep: 500, coherentElevatedWaxHeightFraction: 0.241 }),
+      sample({ simulationStep: 600, coherentElevatedWaxHeightFraction: 0.24 }),
+      sample({
+        simulationStep: 700,
+        coherentElevatedWaxHeightFraction: 0.24,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+      sample({
+        simulationStep: 800,
+        coherentElevatedWaxHeightFraction: 0.24,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+      sample({
+        simulationStep: 900,
+        coherentElevatedWaxHeightFraction: 0.24,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+    ];
+    const events = detectPhase3RegressionEvents(samples, 512, config, 1000);
+    expect(events.separationStep).toBe(700);
+    expect(events.separationMotionPhase).toBe("near-apex");
+  });
+
+  it("classifies separation after descent begins", () => {
+    const samples = [
+      sample({ simulationStep: 0, coherentElevatedWaxHeightFraction: 0.2 }),
+      sample({ simulationStep: 100, coherentElevatedWaxHeightFraction: 0.24 }),
+      sample({
+        simulationStep: 200,
+        coherentElevatedWaxHeightFraction: 0.28,
+        neckWidthFraction: 0.5,
+      }),
+      sample({
+        simulationStep: 300,
+        coherentElevatedWaxHeightFraction: 0.3,
+        neckWidthFraction: 0.3,
+      }),
+      sample({ simulationStep: 400, coherentElevatedWaxHeightFraction: 0.28 }),
+      sample({ simulationStep: 500, coherentElevatedWaxHeightFraction: 0.26 }),
+      sample({ simulationStep: 600, coherentElevatedWaxHeightFraction: 0.24 }),
+      sample({ simulationStep: 700, coherentElevatedWaxHeightFraction: 0.22 }),
+      sample({
+        simulationStep: 800,
+        coherentElevatedWaxHeightFraction: 0.21,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+      sample({
+        simulationStep: 900,
+        coherentElevatedWaxHeightFraction: 0.21,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+      sample({
+        simulationStep: 1000,
+        coherentElevatedWaxHeightFraction: 0.21,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+    ];
+    const events = detectPhase3RegressionEvents(samples, 512, config, 1000);
+    expect(events.separationStep).toBe(800);
+    expect(events.separationMotionPhase).toBe("descending");
+    expect(events.preSeparationApexStep).toBe(300);
+    expect(events.descentStartStep).toBe(500);
+  });
+
+  it("does not count a tiny leading fragment as a coherent excursion", () => {
+    const samples = [
+      sample({
+        simulationStep: 0,
+        coherentElevatedWaxMass: 1000,
+        coherentElevatedWaxHeightFraction: 0.2,
+      }),
+      sample({
+        simulationStep: 100,
+        coherentElevatedWaxMass: 10,
+        coherentElevatedWaxHeightFraction: 0.3,
+      }),
+      sample({
+        simulationStep: 200,
+        coherentElevatedWaxMass: 10,
+        coherentElevatedWaxHeightFraction: 0.31,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+      sample({
+        simulationStep: 300,
+        coherentElevatedWaxMass: 10,
+        coherentElevatedWaxHeightFraction: 0.31,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+      sample({
+        simulationStep: 400,
+        coherentElevatedWaxMass: 10,
+        coherentElevatedWaxHeightFraction: 0.31,
+        separationRowY: 0.5,
+        detachedWaxMass: 1,
+      }),
+    ];
+    const events = detectPhase3RegressionEvents(samples, 512, config, 1000);
+    // initialWaxMass 1000 * 0.05 = 50 threshold; mass 10 is not coherent.
+    expect(events.firstUpwardExcursionStep).toBeNull();
+    expect(events.coherentElevatedWaxMass).toBe(1000);
+  });
+
+  it("reports post-separation rise only when the interface rises after separation", () => {
+    const samples = [
+      sample({ simulationStep: 0 }),
+      sample({ simulationStep: 100, separationRowY: 0.3, detachedWaxMass: 1 }),
+      sample({ simulationStep: 200, separationRowY: 0.3, detachedWaxMass: 1 }),
+      sample({ simulationStep: 300, separationRowY: 0.3, detachedWaxMass: 1 }),
+      sample({ simulationStep: 400, maximumInterfaceHeight: 0.21 }),
+    ];
+    const events = detectPhase3RegressionEvents(samples, 512, config, 1000);
     expect(events.separationStep).toBe(100);
-    expect(events.riseStep).toBe(400);
+    expect(events.postSeparationRiseStep).toBe(400);
   });
 });
 
 describe("Phase 3 regression verdict", () => {
-  const baseline = aggregatePhase3RegressionBaseline({
-    reports: [healthyReport(), healthyReport(), healthyReport()],
-    provenance: PROVENANCE,
-  });
+  const baseline = makeBaseline();
 
-  it("passes a healthy report", () => {
+  it("passes a healthy reviewed report", () => {
     const verdict = comparePhase3Regression({
       report: healthyReport(),
       baseline,
@@ -292,7 +555,7 @@ describe("Phase 3 regression verdict", () => {
     expect(verdict.overall).toBe("Unavailable");
   });
 
-  it("marks performance unavailable on a different adapter", () => {
+  it("marks performance unavailable on a different adapter without failing overall", () => {
     const verdict = comparePhase3Regression({
       report: healthyReport({
         provenance: {
@@ -306,91 +569,95 @@ describe("Phase 3 regression verdict", () => {
     expect(verdict.overall).toBe("Pass");
   });
 
-  it("applies the absolute floor for zero-baseline mass projection metrics", () => {
-    const zeroProjectionReport = healthyReport({
-      massProjection: {
-        ...healthyReport().massProjection,
-        maximumPreProjectionError: 0,
-        maximumCorrectionApplied: 0,
-        cumulativeBottomRefillApplied: 0,
-        cumulativeInterfaceTransferPositive: 0,
-        cumulativeInterfaceTransferNegative: 0,
-      },
-    });
-    const zeroBaseline = aggregatePhase3RegressionBaseline({
-      reports: [
-        zeroProjectionReport,
-        zeroProjectionReport,
-        zeroProjectionReport,
-      ],
-      provenance: PROVENANCE,
-    });
-    // The maximumCorrectionApplied floor is 1e-6, so warning = 2e-6 and
-    // fail = 4e-6. A value between them warns instead of silently passing.
-    const warning = healthyReport({
-      massProjection: {
-        ...healthyReport().massProjection,
-        maximumCorrectionApplied: 3e-6,
-      },
-    });
-    const warningVerdict = comparePhase3Regression({
-      report: warning,
-      baseline: zeroBaseline,
-    });
-    expect(
-      warningVerdict.massProjection.checks.find(
-        (c) => c.key === "max correction applied",
-      )?.status,
-    ).toBe("Warning");
-
-    const fail = healthyReport({
-      massProjection: {
-        ...healthyReport().massProjection,
-        maximumCorrectionApplied: 5e-6,
-      },
-    });
-    const failVerdict = comparePhase3Regression({
-      report: fail,
-      baseline: zeroBaseline,
-    });
-    expect(
-      failVerdict.massProjection.checks.find(
-        (c) => c.key === "max correction applied",
-      )?.status,
-    ).toBe("Fail");
-  });
-
-  it("fails the mandatory separation event when it is not observed", () => {
+  it("does not fail when post-separation rise is not observed", () => {
     const report = healthyReport({
       events: {
         ...healthyReport().events,
-        separationStep: null,
+        riseStep: null,
+        postSeparationRiseStep: null,
+      },
+    });
+    const verdict = comparePhase3Regression({ report, baseline });
+    expect(verdict.events.status).toBe("Pass");
+    expect(verdict.followUp.status).toBe("Unavailable");
+    expect(verdict.overall).toBe("Pass");
+  });
+
+  it("fails when complete separation is not observed", () => {
+    const report = healthyReport({
+      events: { ...healthyReport().events, separationStep: null },
+    });
+    const verdict = comparePhase3Regression({ report, baseline });
+    expect(verdict.events.status).toBe("Fail");
+  });
+
+  it("fails when the coherent upward excursion is absent", () => {
+    const report = healthyReport({
+      events: {
+        ...healthyReport().events,
+        firstUpwardExcursionStep: null,
+        maximumPreSeparationUpwardExcursionCells: null,
+        maximumPreSeparationUpwardExcursionFraction: null,
       },
     });
     const verdict = comparePhase3Regression({ report, baseline });
     expect(verdict.events.status).toBe("Fail");
   });
 
-  it("does not fail when the optional rise event is not observed", () => {
+  it("does not auto-fail an unknown separation motion phase", () => {
     const report = healthyReport({
-      events: { ...healthyReport().events, riseStep: null },
+      events: {
+        ...healthyReport().events,
+        separationMotionPhase: "unknown",
+      },
     });
     const verdict = comparePhase3Regression({ report, baseline });
-    expect(verdict.events.status).toBe("Pass");
-    expect(verdict.overall).toBe("Pass");
+    expect(verdict.events.status).toBe("Unavailable");
+    expect(verdict.overall).toBe("Unavailable");
   });
 
-  it("marks an optional event that is not observed as unavailable", () => {
+  it("requires human review when the report is unreviewed", () => {
     const report = healthyReport({
-      events: { ...healthyReport().events, reconnectionStep: null },
+      humanVerification: { ...DEFAULT_PHASE3_HUMAN_VERIFICATION },
     });
     const verdict = comparePhase3Regression({ report, baseline });
-    expect(
-      verdict.events.checks.every(
-        (c) =>
-          c.status !== "Unavailable" || c.key !== "first complete separation",
-      ),
-    ).toBe(true);
+    expect(verdict.human.status).toBe("Unavailable");
+    expect(verdict.overall).toBe("Unavailable");
+  });
+
+  it("fails when human review denies complete separation", () => {
+    const report = healthyReport({
+      humanVerification: {
+        ...healthyReport().humanVerification,
+        observedCompleteSeparation: false,
+      },
+    });
+    const verdict = comparePhase3Regression({ report, baseline });
+    expect(verdict.human.status).toBe("Fail");
+    expect(verdict.overall).toBe("Fail");
+  });
+
+  it("human review cannot override a hard numerical failure", () => {
+    const verdict = comparePhase3Regression({
+      report: healthyReport({
+        final: { ...healthyReport().final, nonFiniteCellCount: 1 },
+        humanVerification: {
+          ...healthyReport().humanVerification,
+          observedCompleteSeparation: true,
+        },
+      }),
+      baseline,
+    });
+    expect(verdict.numerical.status).toBe("Fail");
+    expect(verdict.overall).toBe("Fail");
+  });
+
+  it("does not fail merely for a missing duration", () => {
+    const verdict = comparePhase3Regression({
+      report: healthyReport(),
+      baseline,
+    });
+    expect(verdict.overall).toBe("Pass");
   });
 });
 

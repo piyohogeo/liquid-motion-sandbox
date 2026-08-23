@@ -21,7 +21,10 @@ import type {
   VeryLowPreset,
 } from "./quality-tier";
 
-export const PHASE3_REGRESSION_SCHEMA_VERSION = 1;
+export const PHASE3_REGRESSION_SCHEMA_VERSION = 2;
+
+export type SeparationMotionPhase =
+  "rising" | "near-apex" | "descending" | "unknown";
 
 export type RegressionVerdict = "Pass" | "Warning" | "Fail" | "Unavailable";
 
@@ -214,11 +217,74 @@ export interface Phase3RegressionProvenance {
   bottomFilmTransitionCells?: number | null;
 }
 
+/**
+ * Human perceptual evaluation, stored separately from raw numerical
+ * diagnostics. It never rewrites raw diagnostics and can never override a hard
+ * numerical failure. Unreviewed fields remain null and are never auto-true.
+ */
+export interface Phase3HumanVerification {
+  reviewed: boolean;
+  reviewedAt: string | null;
+  observedCoherentUpwardExcursion: boolean | null;
+  observedNeckFormation: boolean | null;
+  observedCompleteSeparation: boolean | null;
+  separationMotionPhase: SeparationMotionPhase | null;
+  excessiveFragmentation: boolean | null;
+  abnormalWaxLoss: boolean | null;
+  notes: string | null;
+}
+
+export const DEFAULT_PHASE3_HUMAN_VERIFICATION: Phase3HumanVerification = {
+  reviewed: false,
+  reviewedAt: null,
+  observedCoherentUpwardExcursion: null,
+  observedNeckFormation: null,
+  observedCompleteSeparation: null,
+  separationMotionPhase: null,
+  excessiveFragmentation: null,
+  abnormalWaxLoss: null,
+  notes: null,
+};
+
+/**
+ * Event detector thresholds. Defined once and stored in the report provenance
+ * so comparisons can be reproduced; never hardcoded inside solver shaders.
+ */
+export interface Phase3EventDetectorConfig {
+  /** Minimum coherent elevated Wax mass as a fraction of the reset-time mass. */
+  coherentMassFraction: number;
+  /** Minimum coherent-cap upward excursion, in grid cells. */
+  upwardExcursionCells: number;
+  /** Dead band around the apex, in grid cells, for near-apex classification. */
+  apexDeadBandCells: number;
+  /** Consecutive samples required to confirm a motion-direction change. */
+  directionConfirmationSamples: number;
+  /** Samples immediately before separation used for motion-phase classification. */
+  motionPhaseWindowSamples: number;
+  /** Absolute floor (cells) for the upward-excursion comparison. */
+  upwardExcursionFloorCells: number;
+  /** Absolute floor (fraction of reset-time mass) for the coherent-mass comparison. */
+  coherentMassFloorFraction: number;
+}
+
+export const DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG: Phase3EventDetectorConfig = {
+  coherentMassFraction: 0.05,
+  upwardExcursionCells: 4,
+  apexDeadBandCells: 2,
+  directionConfirmationSamples: 2,
+  motionPhaseWindowSamples: 5,
+  upwardExcursionFloorCells: 1,
+  coherentMassFloorFraction: 0.01,
+};
+
 export interface Phase3RegressionEvents {
   bulgeStep: number | null;
   neckStep: number | null;
   separationStep: number | null;
+  /** Deprecated alias for `postSeparationRiseStep`; retained for compatibility. */
   riseStep: number | null;
+  /** First post-separation rise of the detached Wax; optional, never mandatory. */
+  postSeparationRiseStep: number | null;
   fallStep: number | null;
   reconnectionStep: number | null;
   cycleStep: number | null;
@@ -226,6 +292,26 @@ export interface Phase3RegressionEvents {
   verticalShift: number | null;
   detachedWaxMass: number | null;
   carrierSeparationState: "separated" | "connected" | "unknown";
+  /** First step of a substantial coherent upward excursion. */
+  firstUpwardExcursionStep: number | null;
+  /** Maximum pre-separation coherent-cap upward excursion, in cells. */
+  maximumPreSeparationUpwardExcursionCells: number | null;
+  /** Same excursion as a domain-height fraction. */
+  maximumPreSeparationUpwardExcursionFraction: number | null;
+  /** Apex (peak coherent-cap height) step before separation. */
+  preSeparationApexStep: number | null;
+  /** First clearly-descending step after the apex, before separation. */
+  descentStartStep: number | null;
+  /** Maximum coherent elevated Wax mass before separation. */
+  coherentElevatedWaxMass: number | null;
+  /** Same mass as a fraction of the reset-time Wax mass. */
+  coherentElevatedWaxMassFraction: number | null;
+  /** Minimum neck width (fraction of domain width) before separation. */
+  minimumNeckWidthBeforeSeparation: number | null;
+  /** Motion phase around separation. */
+  separationMotionPhase: SeparationMotionPhase;
+  /** Diagnostic sample steps used for the motion-phase classification. */
+  motionPhaseEvidenceSteps: number[];
 }
 
 export interface Phase3RegressionMassProjection {
@@ -287,6 +373,10 @@ export interface Phase3RegressionReport {
   checkpoints: Phase3RegressionCheckpoint[];
   events: Phase3RegressionEvents;
   massProjection: Phase3RegressionMassProjection;
+  /** Human perceptual evaluation; never rewrites raw diagnostics. */
+  humanVerification: Phase3HumanVerification;
+  /** Event detector thresholds used to produce `events`. */
+  eventDetector: Phase3EventDetectorConfig;
 }
 
 export interface Phase3RegressionBaseline {
@@ -297,6 +387,7 @@ export interface Phase3RegressionBaseline {
   runCount: number;
   humanVerified: boolean;
   thresholds: Phase3RegressionThresholds;
+  eventDetector: Phase3EventDetectorConfig;
   numeric: {
     phaseMassDrift: Phase3RegressionMetricBand;
     phaseMinimum: Phase3RegressionMetricBand;
@@ -322,6 +413,11 @@ export interface Phase3RegressionBaseline {
   events: {
     separationStep: Phase3RegressionMetricBand | null;
     riseStep: Phase3RegressionMetricBand | null;
+    maximumPreSeparationUpwardExcursionCells: Phase3RegressionMetricBand | null;
+    coherentElevatedWaxMassFraction: Phase3RegressionMetricBand | null;
+    neckStep: Phase3RegressionMetricBand | null;
+    minimumNeckWidthBeforeSeparation: Phase3RegressionMetricBand | null;
+    separationMotionPhase: Record<SeparationMotionPhase, number>;
   };
 }
 
@@ -344,7 +440,9 @@ export interface Phase3RegressionVerdict {
   numerical: Phase3RegressionSection;
   massProjection: Phase3RegressionSection;
   events: Phase3RegressionSection;
+  human: Phase3RegressionSection;
   performance: Phase3RegressionSection;
+  followUp: Phase3RegressionSection;
 }
 
 // ---------------------------------------------------------------------------
@@ -357,6 +455,8 @@ export interface Phase3RegressionTimelineSample {
   neckWidthFraction: number | null;
   separationRowY: number | null;
   detachedWaxMass: number | null;
+  coherentElevatedWaxMass: number;
+  coherentElevatedWaxHeightFraction: number | null;
   phaseCenterY: number | null;
   initialPhaseCenterY: number | null;
 }
@@ -364,28 +464,50 @@ export interface Phase3RegressionTimelineSample {
 const isFinite = (value: number | null | undefined): value is number =>
   value !== null && value !== undefined && Number.isFinite(value);
 
+const coherentHeightCells = (
+  sample: Phase3RegressionTimelineSample | undefined,
+  gridHeight: number,
+): number | null =>
+  sample === undefined || !isFinite(sample.coherentElevatedWaxHeightFraction)
+    ? null
+    : sample.coherentElevatedWaxHeightFraction * gridHeight;
+
 export const detectPhase3RegressionEvents = (
   samples: readonly Phase3RegressionTimelineSample[],
   gridHeight: number,
+  config: Phase3EventDetectorConfig = DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG,
+  initialWaxMass: number = Number.NaN,
 ): Phase3RegressionEvents => {
+  const empty = (): Phase3RegressionEvents => ({
+    bulgeStep: null,
+    neckStep: null,
+    separationStep: null,
+    riseStep: null,
+    postSeparationRiseStep: null,
+    fallStep: null,
+    reconnectionStep: null,
+    cycleStep: null,
+    maximumInterfaceHeight: null,
+    verticalShift: null,
+    detachedWaxMass: null,
+    carrierSeparationState: "unknown",
+    firstUpwardExcursionStep: null,
+    maximumPreSeparationUpwardExcursionCells: null,
+    maximumPreSeparationUpwardExcursionFraction: null,
+    preSeparationApexStep: null,
+    descentStartStep: null,
+    coherentElevatedWaxMass: null,
+    coherentElevatedWaxMassFraction: null,
+    minimumNeckWidthBeforeSeparation: null,
+    separationMotionPhase: "unknown",
+    motionPhaseEvidenceSteps: [],
+  });
   if (
     samples.length === 0 ||
     !Number.isInteger(gridHeight) ||
     gridHeight <= 0
   ) {
-    return {
-      bulgeStep: null,
-      neckStep: null,
-      separationStep: null,
-      riseStep: null,
-      fallStep: null,
-      reconnectionStep: null,
-      cycleStep: null,
-      maximumInterfaceHeight: null,
-      verticalShift: null,
-      detachedWaxMass: null,
-      carrierSeparationState: "unknown",
-    };
+    return empty();
   }
   const first = samples[0];
   const bulgeThreshold = isFinite(first?.maximumInterfaceHeight)
@@ -402,6 +524,8 @@ export const detectPhase3RegressionEvents = (
       (sample.neckWidthFraction ?? 1) < 0.95,
   );
 
+  // Complete separation: three consecutive samples with a carrier-dominant gap
+  // and positive detached Wax mass.
   let separationIndex = -1;
   let currentRun = 0;
   let runStart = -1;
@@ -448,12 +572,135 @@ export const detectPhase3RegressionEvents = (
             (sample.maximumInterfaceHeight ?? 0) >=
               (separationSample?.maximumInterfaceHeight ?? 0) + 1 / gridHeight,
         );
-  const riseStep =
+  const postSeparationRiseStep =
     riseIndex >= 0 ? (samples[riseIndex]?.simulationStep ?? null) : null;
   const reconnectionStep =
     reconnectionIndex >= 0
       ? (samples[reconnectionIndex]?.simulationStep ?? null)
       : null;
+
+  // Pre-separation history of the coherent elevated cap.
+  const preSeparationEnd =
+    separationIndex >= 0 ? separationIndex : samples.length;
+  const preSeparation = samples.slice(0, preSeparationEnd);
+  const coherentMassThreshold = initialWaxMass * config.coherentMassFraction;
+
+  let firstUpwardExcursionStep: number | null = null;
+  let maximumExcursionCells: number | null = null;
+  let runningMinHeightCells: number | null = null;
+  let coherentElevatedWaxMass: number | null = null;
+  let minimumNeckWidth: number | null = null;
+
+  for (const sample of preSeparation) {
+    const height = coherentHeightCells(sample, gridHeight);
+    if (isFinite(height)) {
+      runningMinHeightCells =
+        runningMinHeightCells === null
+          ? height
+          : Math.min(runningMinHeightCells, height);
+      const excursionCells = height - runningMinHeightCells;
+      if (excursionCells > (maximumExcursionCells ?? -Infinity)) {
+        maximumExcursionCells = excursionCells;
+      }
+      if (
+        firstUpwardExcursionStep === null &&
+        excursionCells >= config.upwardExcursionCells &&
+        sample.coherentElevatedWaxMass >= coherentMassThreshold
+      ) {
+        firstUpwardExcursionStep = sample.simulationStep;
+      }
+    }
+    if (
+      sample.coherentElevatedWaxMass > (coherentElevatedWaxMass ?? -Infinity)
+    ) {
+      coherentElevatedWaxMass = sample.coherentElevatedWaxMass;
+    }
+    if (isFinite(sample.neckWidthFraction) && sample.neckWidthFraction < 1) {
+      minimumNeckWidth =
+        minimumNeckWidth === null
+          ? sample.neckWidthFraction
+          : Math.min(minimumNeckWidth, sample.neckWidthFraction);
+    }
+  }
+
+  // Apex and descent start from the coherent-cap height trend. Grid y grows
+  // downward, so a rising cap means a decreasing y (increasing height from the
+  // bottom). We track the height-from-bottom, so "rising" means height grows.
+  let preSeparationApexStep: number | null = null;
+  let descentStartStep: number | null = null;
+  {
+    let apexHeightCells: number | null = null;
+    let apexIndex = -1;
+    for (let index = 0; index < preSeparation.length; index += 1) {
+      const height = coherentHeightCells(preSeparation[index], gridHeight);
+      if (
+        isFinite(height) &&
+        (apexHeightCells === null || height > apexHeightCells)
+      ) {
+        apexHeightCells = height;
+        apexIndex = index;
+      }
+    }
+    if (apexIndex >= 0) {
+      preSeparationApexStep = preSeparation[apexIndex]?.simulationStep ?? null;
+      const apexCells = apexHeightCells ?? 0;
+      let descendingRun = 0;
+      for (
+        let index = apexIndex + 1;
+        index < preSeparation.length;
+        index += 1
+      ) {
+        const height = coherentHeightCells(preSeparation[index], gridHeight);
+        if (
+          isFinite(height) &&
+          height <= apexCells - config.apexDeadBandCells
+        ) {
+          descendingRun += 1;
+          if (
+            descendingRun >= config.directionConfirmationSamples &&
+            descentStartStep === null
+          ) {
+            descentStartStep = preSeparation[index]?.simulationStep ?? null;
+          }
+        } else {
+          descendingRun = 0;
+        }
+      }
+    }
+  }
+
+  // Motion phase around separation from the coherent-cap height trend.
+  let separationMotionPhase: SeparationMotionPhase = "unknown";
+  const motionPhaseEvidenceSteps: number[] = [];
+  {
+    const windowStart = Math.max(
+      0,
+      separationIndex >= 0
+        ? separationIndex - config.motionPhaseWindowSamples
+        : preSeparation.length - config.motionPhaseWindowSamples,
+    );
+    const window = samples.slice(windowStart, Math.max(preSeparationEnd, 1));
+    const heights = window
+      .map((sample) => coherentHeightCells(sample, gridHeight))
+      .filter((value): value is number => isFinite(value));
+    motionPhaseEvidenceSteps.push(
+      ...window
+        .filter((sample) => isFinite(coherentHeightCells(sample, gridHeight)))
+        .map((sample) => sample.simulationStep),
+    );
+    if (heights.length >= 2) {
+      const earliest = heights[0] ?? 0;
+      const latest = heights[heights.length - 1] ?? 0;
+      const deltaCells = latest - earliest;
+      if (deltaCells > config.apexDeadBandCells) {
+        separationMotionPhase = "rising";
+      } else if (deltaCells < -config.apexDeadBandCells) {
+        separationMotionPhase = "descending";
+      } else {
+        separationMotionPhase = "near-apex";
+      }
+    }
+  }
 
   const last = samples.at(-1);
   const verticalShift =
@@ -486,7 +733,8 @@ export const detectPhase3RegressionEvents = (
     neckStep:
       neckIndex >= 0 ? (samples[neckIndex]?.simulationStep ?? null) : null,
     separationStep,
-    riseStep,
+    riseStep: postSeparationRiseStep,
+    postSeparationRiseStep,
     fallStep: null,
     reconnectionStep,
     cycleStep: null,
@@ -498,6 +746,24 @@ export const detectPhase3RegressionEvents = (
         ? "separated"
         : "connected"
       : "unknown",
+    firstUpwardExcursionStep,
+    maximumPreSeparationUpwardExcursionCells: maximumExcursionCells,
+    maximumPreSeparationUpwardExcursionFraction:
+      maximumExcursionCells === null
+        ? null
+        : maximumExcursionCells / gridHeight,
+    preSeparationApexStep,
+    descentStartStep,
+    coherentElevatedWaxMass,
+    coherentElevatedWaxMassFraction:
+      coherentElevatedWaxMass === null ||
+      !Number.isFinite(initialWaxMass) ||
+      initialWaxMass <= 0
+        ? null
+        : coherentElevatedWaxMass / initialWaxMass,
+    minimumNeckWidthBeforeSeparation: minimumNeckWidth,
+    separationMotionPhase,
+    motionPhaseEvidenceSteps,
   };
 };
 
@@ -564,6 +830,23 @@ const eventBand = (
   return values.length === 0 ? null : buildMetricBand(values);
 };
 
+const countMotionPhases = (
+  reports: readonly Phase3RegressionReport[],
+): Record<SeparationMotionPhase, number> => ({
+  rising: reports.filter(
+    (report) => report.events.separationMotionPhase === "rising",
+  ).length,
+  "near-apex": reports.filter(
+    (report) => report.events.separationMotionPhase === "near-apex",
+  ).length,
+  descending: reports.filter(
+    (report) => report.events.separationMotionPhase === "descending",
+  ).length,
+  unknown: reports.filter(
+    (report) => report.events.separationMotionPhase === "unknown",
+  ).length,
+});
+
 export const aggregatePhase3RegressionBaseline = (input: {
   reports: readonly Phase3RegressionReport[];
   provenance: Phase3RegressionProvenance;
@@ -583,6 +866,8 @@ export const aggregatePhase3RegressionBaseline = (input: {
     runCount: reports.length,
     humanVerified: input.humanVerified ?? false,
     thresholds: thresholds ?? DEFAULT_PHASE3_REGRESSION_THRESHOLDS,
+    eventDetector:
+      reports[0]?.eventDetector ?? DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG,
     numeric: {
       phaseMassDrift: band(reports, (r) => r.final.phaseMassDrift),
       phaseMinimum: band(reports, (r) => r.final.minimumPhase),
@@ -632,6 +917,20 @@ export const aggregatePhase3RegressionBaseline = (input: {
     events: {
       separationStep: eventBand(reports, (r) => r.events.separationStep),
       riseStep: eventBand(reports, (r) => r.events.riseStep),
+      maximumPreSeparationUpwardExcursionCells: eventBand(
+        reports,
+        (r) => r.events.maximumPreSeparationUpwardExcursionCells,
+      ),
+      coherentElevatedWaxMassFraction: eventBand(
+        reports,
+        (r) => r.events.coherentElevatedWaxMassFraction,
+      ),
+      neckStep: eventBand(reports, (r) => r.events.neckStep),
+      minimumNeckWidthBeforeSeparation: eventBand(
+        reports,
+        (r) => r.events.minimumNeckWidthBeforeSeparation,
+      ),
+      separationMotionPhase: countMotionPhases(reports),
     },
   };
 };
@@ -666,6 +965,61 @@ const eventVerdict = (
     return "Warning";
   }
   return "Fail";
+};
+
+/**
+ * Upward-excursion comparison. A v1 report (no excursion fields) is
+ * Unavailable; a v2 report with no detected excursion is a Fail (separation
+ * without meaningful coherent rise is a numerical split). Detected excursions
+ * are compared against the baseline minimum with an absolute floor.
+ */
+const excursionVerdict = (
+  excursionCells: number | null,
+  baseline: Phase3RegressionMetricBand | null,
+  floorCells: number,
+  firstExcursionStep: number | null,
+  schemaVersion: number,
+): RegressionVerdict => {
+  if (schemaVersion < 2) return "Unavailable";
+  if (!isFinite(excursionCells) || firstExcursionStep === null) return "Fail";
+  if (baseline === null) return "Unavailable";
+  const reference = Math.max(baseline.minimum, floorCells);
+  if (reference <= 0) return "Unavailable";
+  if (excursionCells < reference * 0.6) return "Fail";
+  if (excursionCells < reference * 0.8) return "Warning";
+  return "Pass";
+};
+
+/**
+ * Coherent elevated-mass comparison, mirroring the excursion envelope with an
+ * absolute floor to avoid absurd relative judgments near zero.
+ */
+const massFractionVerdict = (
+  massFraction: number | null,
+  baseline: Phase3RegressionMetricBand | null,
+  floorFraction: number,
+  coherentMass: number | null,
+  schemaVersion: number,
+): RegressionVerdict => {
+  if (schemaVersion < 2) return "Unavailable";
+  if (!isFinite(massFraction) || !isFinite(coherentMass) || coherentMass <= 0) {
+    return "Fail";
+  }
+  if (baseline === null) return "Unavailable";
+  const reference = Math.max(baseline.minimum, floorFraction);
+  if (reference <= 0) return "Unavailable";
+  if (massFraction < reference * 0.6) return "Fail";
+  if (massFraction < reference * 0.8) return "Warning";
+  return "Pass";
+};
+
+const booleanReviewVerdict = (
+  observed: boolean | null,
+  reviewed: boolean,
+): RegressionVerdict => {
+  if (observed === false) return "Fail";
+  if (observed === true) return "Pass";
+  return reviewed ? "Unavailable" : "Unavailable";
 };
 
 const format = (value: number | null | undefined): string =>
@@ -883,9 +1237,11 @@ export const comparePhase3Regression = (input: {
     ),
   ];
 
+  const detector = baseline.eventDetector;
+
   const events: Phase3RegressionCheck[] = [
     {
-      key: "first complete separation",
+      key: "complete separation (3 consecutive samples)",
       status: eventVerdict(
         report.events.separationStep,
         baseline.events.separationStep,
@@ -896,6 +1252,105 @@ export const comparePhase3Regression = (input: {
       expected: baseline.events.separationStep
         ? `median ${baseline.events.separationStep.median} ±20%`
         : "no baseline",
+    },
+    {
+      key: "coherent upward excursion",
+      status: excursionVerdict(
+        report.events.maximumPreSeparationUpwardExcursionCells,
+        baseline.events.maximumPreSeparationUpwardExcursionCells,
+        detector.upwardExcursionFloorCells,
+        report.events.firstUpwardExcursionStep,
+        report.schemaVersion,
+      ),
+      observed: String(
+        report.events.maximumPreSeparationUpwardExcursionCells ?? "none",
+      ),
+      expected: "≥ 80% of baseline minimum (warn) / ≥ 60% (fail), with floor",
+    },
+    {
+      key: "coherent elevated Wax mass",
+      status: massFractionVerdict(
+        report.events.coherentElevatedWaxMassFraction,
+        baseline.events.coherentElevatedWaxMassFraction,
+        detector.coherentMassFloorFraction,
+        report.events.coherentElevatedWaxMass,
+        report.schemaVersion,
+      ),
+      observed: String(report.events.coherentElevatedWaxMassFraction ?? "none"),
+      expected: "≥ 80% of baseline minimum (warn) / ≥ 60% (fail), with floor",
+    },
+    {
+      key: "neck formation before separation",
+      status: report.events.neckStep === null ? "Fail" : "Pass",
+      observed: String(report.events.neckStep ?? "not observed"),
+      expected: "observed before separation",
+    },
+    {
+      key: "separation motion phase",
+      status:
+        report.events.separationMotionPhase === "unknown"
+          ? "Unavailable"
+          : "Pass",
+      observed: report.events.separationMotionPhase,
+      expected: "rising, near-apex, or descending",
+    },
+  ];
+
+  const followUpChecks: Phase3RegressionCheck[] = [
+    {
+      key: "post-separation rise",
+      status:
+        report.events.postSeparationRiseStep === null ? "Unavailable" : "Pass",
+      observed: String(report.events.postSeparationRiseStep ?? "not observed"),
+      expected: "optional — never fails the baseline",
+    },
+    {
+      key: "fall / reconnection / cycle",
+      status: report.events.reconnectionStep === null ? "Unavailable" : "Pass",
+      observed: String(report.events.reconnectionStep ?? "not observed"),
+      expected: "optional — follow-up outcome",
+    },
+  ];
+
+  const humanChecks: Phase3RegressionCheck[] = [
+    {
+      key: "human review completed",
+      status: report.humanVerification.reviewed ? "Pass" : "Unavailable",
+      observed: report.humanVerification.reviewed ? "reviewed" : "not reviewed",
+      expected: "explicit human review required",
+    },
+    {
+      key: "coherent upward excursion observed",
+      status: booleanReviewVerdict(
+        report.humanVerification.observedCoherentUpwardExcursion,
+        report.humanVerification.reviewed,
+      ),
+      observed: String(
+        report.humanVerification.observedCoherentUpwardExcursion ?? "unset",
+      ),
+      expected: "true (false fails)",
+    },
+    {
+      key: "neck formation observed",
+      status: booleanReviewVerdict(
+        report.humanVerification.observedNeckFormation,
+        report.humanVerification.reviewed,
+      ),
+      observed: String(
+        report.humanVerification.observedNeckFormation ?? "unset",
+      ),
+      expected: "true (false fails)",
+    },
+    {
+      key: "complete separation observed",
+      status: booleanReviewVerdict(
+        report.humanVerification.observedCompleteSeparation,
+        report.humanVerification.reviewed,
+      ),
+      observed: String(
+        report.humanVerification.observedCompleteSeparation ?? "unset",
+      ),
+      expected: "true (false fails)",
     },
   ];
 
@@ -982,15 +1437,18 @@ export const comparePhase3Regression = (input: {
   const numerical = sectionStatus([...unconditional, ...numericChecks]);
   const massProjection = sectionStatus(massProjectionChecks);
   const eventSection = sectionStatus(events);
+  const human = sectionStatus(humanChecks);
   const performance = sectionStatus(performanceChecks);
+  const followUp = sectionStatus(followUpChecks);
 
   return {
     comparable,
     nonComparableReasons,
-    // Performance is judged in its own section; a different adapter must never
-    // fail the numerical verdict.
+    // Performance and optional follow-up outcomes are judged in their own
+    // sections and never fail the numerical/event verdict. A different adapter
+    // must never fail the numerical verdict either.
     overall: comparable
-      ? worstRegressionVerdict(numerical, massProjection, eventSection)
+      ? worstRegressionVerdict(numerical, massProjection, eventSection, human)
       : "Unavailable",
     numerical: {
       status: numerical,
@@ -998,7 +1456,9 @@ export const comparePhase3Regression = (input: {
     },
     massProjection: { status: massProjection, checks: massProjectionChecks },
     events: { status: eventSection, checks: events },
+    human: { status: human, checks: humanChecks },
     performance: { status: performance, checks: performanceChecks },
+    followUp: { status: followUp, checks: followUpChecks },
   };
 };
 
@@ -1035,26 +1495,119 @@ const multiplierCheck = (
 };
 
 // ---------------------------------------------------------------------------
-// Encoding / validation.
+// Encoding / validation / migration.
 // ---------------------------------------------------------------------------
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const migrateReportV1 = (
+  parsed: Record<string, unknown>,
+): Phase3RegressionReport => {
+  const legacyEvents = (parsed.events ?? {}) as Record<string, unknown>;
+  const riseStep =
+    typeof legacyEvents.riseStep === "number" ? legacyEvents.riseStep : null;
+  return {
+    schemaVersion: 2,
+    kind: "phase3-regression-report",
+    provenance: parsed.provenance as Phase3RegressionProvenance,
+    canonicalMatch: parsed.canonicalMatch === true,
+    canonicalMismatches:
+      (parsed.canonicalMismatches as Phase3RegressionConfigMismatch[]) ?? [],
+    errors: parsed.errors as Phase3RegressionReport["errors"],
+    final: parsed.final as Phase3RegressionNumericSnapshot,
+    checkpoints: (parsed.checkpoints ?? []) as Phase3RegressionCheckpoint[],
+    events: {
+      bulgeStep:
+        legacyEvents.bulgeStep === null
+          ? null
+          : ((legacyEvents.bulgeStep as number | null) ?? null),
+      neckStep: legacyEvents.neckStep as number | null,
+      separationStep: legacyEvents.separationStep as number | null,
+      riseStep,
+      postSeparationRiseStep: riseStep,
+      fallStep: legacyEvents.fallStep as number | null,
+      reconnectionStep: legacyEvents.reconnectionStep as number | null,
+      cycleStep: legacyEvents.cycleStep as number | null,
+      maximumInterfaceHeight: legacyEvents.maximumInterfaceHeight as
+        number | null,
+      verticalShift: legacyEvents.verticalShift as number | null,
+      detachedWaxMass: legacyEvents.detachedWaxMass as number | null,
+      carrierSeparationState:
+        (legacyEvents.carrierSeparationState as
+          "separated" | "connected" | "unknown") ?? "unknown",
+      firstUpwardExcursionStep: null,
+      maximumPreSeparationUpwardExcursionCells: null,
+      maximumPreSeparationUpwardExcursionFraction: null,
+      preSeparationApexStep: null,
+      descentStartStep: null,
+      coherentElevatedWaxMass: null,
+      coherentElevatedWaxMassFraction: null,
+      minimumNeckWidthBeforeSeparation: null,
+      separationMotionPhase: "unknown",
+      motionPhaseEvidenceSteps: [],
+    },
+    massProjection: parsed.massProjection as Phase3RegressionMassProjection,
+    humanVerification: { ...DEFAULT_PHASE3_HUMAN_VERIFICATION },
+    eventDetector: { ...DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG },
+  };
+};
+
+const migrateBaselineV1 = (
+  parsed: Record<string, unknown>,
+): Phase3RegressionBaseline => {
+  const legacyEvents = (parsed.events ?? {}) as Record<string, unknown>;
+  const runCount = typeof parsed.runCount === "number" ? parsed.runCount : 1;
+  return {
+    schemaVersion: 2,
+    kind: "phase3-regression-baseline",
+    generatedAt: String(parsed.generatedAt ?? new Date().toISOString()),
+    provenance: parsed.provenance as Phase3RegressionProvenance,
+    runCount,
+    humanVerified: parsed.humanVerified === true,
+    thresholds:
+      (parsed.thresholds as Phase3RegressionThresholds) ??
+      DEFAULT_PHASE3_REGRESSION_THRESHOLDS,
+    eventDetector: { ...DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG },
+    numeric: parsed.numeric as Phase3RegressionBaseline["numeric"],
+    massProjection:
+      parsed.massProjection as Phase3RegressionBaseline["massProjection"],
+    events: {
+      separationStep:
+        (legacyEvents.separationStep as Phase3RegressionMetricBand | null) ??
+        null,
+      riseStep:
+        (legacyEvents.riseStep as Phase3RegressionMetricBand | null) ?? null,
+      maximumPreSeparationUpwardExcursionCells: null,
+      coherentElevatedWaxMassFraction: null,
+      neckStep: null,
+      minimumNeckWidthBeforeSeparation: null,
+      separationMotionPhase: {
+        rising: 0,
+        "near-apex": 0,
+        descending: 0,
+        unknown: runCount,
+      },
+    },
+  };
+};
 
 export function validatePhase3RegressionReport(
   value: unknown,
 ): asserts value is Phase3RegressionReport {
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(value)) {
     throw new Error("Regression report must be an object.");
   }
-  const report = value as Record<string, unknown>;
-  if (report.schemaVersion !== PHASE3_REGRESSION_SCHEMA_VERSION) {
+  if (value.schemaVersion !== PHASE3_REGRESSION_SCHEMA_VERSION) {
     throw new Error(
-      `Unsupported regression report schema version: ${String(report.schemaVersion)}.`,
+      `Unsupported regression report schema version: ${String(value.schemaVersion)}.`,
     );
   }
-  if (report.kind !== "phase3-regression-report") {
+  if (value.kind !== "phase3-regression-report") {
     throw new Error("Not a Phase 3 regression report.");
   }
-  const provenance = report.provenance;
-  if (typeof provenance !== "object" || provenance === null) {
+  const provenance = value.provenance;
+  if (!isRecord(provenance)) {
     throw new Error("Regression report provenance is missing.");
   }
 }
@@ -1067,6 +1620,9 @@ export const decodePhase3RegressionReport = (
   encoded: string,
 ): Phase3RegressionReport => {
   const parsed: unknown = JSON.parse(encoded);
+  if (!isRecord(parsed))
+    throw new Error("Regression report must be an object.");
+  if (parsed.schemaVersion === 1) return migrateReportV1(parsed);
   validatePhase3RegressionReport(parsed);
   return parsed as Phase3RegressionReport;
 };
@@ -1074,22 +1630,18 @@ export const decodePhase3RegressionReport = (
 export function validatePhase3RegressionBaseline(
   value: unknown,
 ): asserts value is Phase3RegressionBaseline {
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(value)) {
     throw new Error("Regression baseline must be an object.");
   }
-  const baseline = value as Record<string, unknown>;
-  if (baseline.schemaVersion !== PHASE3_REGRESSION_SCHEMA_VERSION) {
+  if (value.schemaVersion !== PHASE3_REGRESSION_SCHEMA_VERSION) {
     throw new Error(
-      `Unsupported regression baseline schema version: ${String(baseline.schemaVersion)}.`,
+      `Unsupported regression baseline schema version: ${String(value.schemaVersion)}.`,
     );
   }
-  if (baseline.kind !== "phase3-regression-baseline") {
+  if (value.kind !== "phase3-regression-baseline") {
     throw new Error("Not a Phase 3 regression baseline.");
   }
-  if (
-    !Number.isInteger(baseline.runCount) ||
-    (baseline.runCount as number) < 1
-  ) {
+  if (!Number.isInteger(value.runCount) || (value.runCount as number) < 1) {
     throw new Error("Regression baseline runCount must be a positive integer.");
   }
 }
@@ -1102,6 +1654,9 @@ export const decodePhase3RegressionBaseline = (
   encoded: string,
 ): Phase3RegressionBaseline => {
   const parsed: unknown = JSON.parse(encoded);
+  if (!isRecord(parsed))
+    throw new Error("Regression baseline must be an object.");
+  if (parsed.schemaVersion === 1) return migrateBaselineV1(parsed);
   validatePhase3RegressionBaseline(parsed);
   return parsed as Phase3RegressionBaseline;
 };

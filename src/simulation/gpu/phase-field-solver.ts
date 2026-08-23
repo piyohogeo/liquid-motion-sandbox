@@ -167,6 +167,8 @@ export interface PhaseFieldDiagnostics {
   neckWidthFraction: number | null;
   separationRowY: number | null;
   detachedWaxMass: number | null;
+  coherentElevatedWaxMass: number;
+  coherentElevatedWaxHeightFraction: number | null;
   measuredBottomContactAngleDegrees: number | null;
   bottomWaxMass: number | null;
   minimumTemperature: number | null;
@@ -1882,6 +1884,8 @@ export class PhaseFieldSolver {
         neckWidthFraction: null,
         separationRowY: null,
         detachedWaxMass: null,
+        coherentElevatedWaxMass: 0,
+        coherentElevatedWaxHeightFraction: null,
         measuredBottomContactAngleDegrees: null,
         bottomWaxMass: null,
         minimumTemperature: null,
