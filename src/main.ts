@@ -34,6 +34,7 @@ import {
   validatePhase3QualityTier,
   validateVeryLowPreset,
   veryLowPresetGeometry,
+  veryLowPresetLabel,
   type Phase3QualityTier,
   type VeryLowPreset,
 } from "./simulation/phase-field/quality-tier";
@@ -510,7 +511,7 @@ const renderVeryLowDerived = (): void => {
   const geometry = veryLowPresetGeometry(
     currentVeryLowPreset ?? "playable-preview",
   );
-  veryLowStatus.textContent = `Very Low ${currentVeryLowPreset} · r=${VERY_LOW_SPATIAL_RATIO} · interface ${geometry.interfaceWidthCells} cells · pinned core ${geometry.pinnedCoreCells} cell · film transition ${geometry.transitionCells} cells. Provisional default; not physically equivalent to Low.`;
+  veryLowStatus.textContent = `Very Low ${veryLowPresetLabel(currentVeryLowPreset ?? "playable-preview")} · r=${VERY_LOW_SPATIAL_RATIO} · interface ${geometry.interfaceWidthCells} cells · pinned core ${geometry.pinnedCoreCells} cell · film transition ${geometry.transitionCells} cells. Provisional default; not physically equivalent to Low.`;
 };
 
 const retimingWarningLabels = {
@@ -2193,7 +2194,7 @@ const performTierChange = async (): Promise<void> => {
 
   status.textContent =
     tier === "very-low"
-      ? `Switched to Very Low 128×256 (${preset}). GPU resources and simulation state were reinitialized from the flat Wax layer; no state was interpolated across resolutions. Very Low derived coefficients applied (r=${VERY_LOW_SPATIAL_RATIO}); retiming ${appliedRetimingMultiplier}× applies on top.`
+      ? `Switched to Very Low 128×256 (${veryLowPresetLabel(preset ?? "playable-preview")}). GPU resources and simulation state were reinitialized from the flat Wax layer; no state was interpolated across resolutions. Very Low derived coefficients applied (r=${VERY_LOW_SPATIAL_RATIO}); retiming ${appliedRetimingMultiplier}× applies on top.`
       : `Switched back to Low 256×512 canonical. GPU resources and simulation state were reinitialized from the flat Wax layer; Low base parameters restored.`;
   validationResult.textContent = "State reset · step 0";
 

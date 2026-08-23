@@ -70,9 +70,9 @@ export const roundCellCount = (fraction: number, extent: number): number => {
  * the Very Low domain height (256); interfaceWidthCells and transitionCells are
  * the rounded cell counts used by the solver and the diagnostics report.
  *
- * - Similarity probe keeps Low's normalized interface width, which yields 3
- *   cells at 128×256, and a 1-cell pinned core with a 3-cell film transition.
- * - Playable preview prioritizes coarse-grid stability and overrides the
+ * - Low-like keeps Low's normalized interface width, which yields 3
+ *   cells at 128×256, a 1-cell pinned core, and a 3-cell film transition.
+ * - Stable prioritizes coarse-grid stability and overrides the
  *   interface width to 5 cells with a 5-cell film transition. This changes the
  *   normalized interface width and therefore deliberately breaks similarity
  *   with Low.
@@ -107,6 +107,10 @@ export const VERY_LOW_PRESET_GEOMETRY: Record<
 export const veryLowPresetGeometry = (
   preset: VeryLowPreset,
 ): VeryLowPresetGeometry => VERY_LOW_PRESET_GEOMETRY[preset];
+
+/** Human-facing display label for a Very Low preset. */
+export const veryLowPresetLabel = (preset: VeryLowPreset): string =>
+  preset === "similarity-probe" ? "Low-like" : "Stable";
 
 export const isPhase3QualityTier = (
   value: unknown,

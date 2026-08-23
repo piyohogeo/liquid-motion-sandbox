@@ -263,7 +263,7 @@ bottom ghost and the mass correction they apply:
   and the film transition width are explicit solver parameters passed to the
   GPU: the canonical Low tier uses a two-cell core with a six-cell transition,
   and the Very Low experimental tier uses a one-cell core with a three-cell
-  (Similarity probe) or five-cell (Playable preview) transition. The projection
+  (Low-like) or five-cell (Stable) transition. The projection
   refills the bottom film deficit first and transfers the remaining mass error
   across the interface with sign-split weights.
 
@@ -814,11 +814,11 @@ requirement.
 ### 9.4a Very Low presets
 
 Very Low exposes two presets, selected only when the Very Low tier is active:
-`Playable preview` and `Similarity probe`. `Similarity probe` is the
-provisional default preset. Neither is presented as a Low replacement, physical
-similarity, or formal mobile support. Changing tier or preset reinitializes
-all GPU resources and simulation state from the flat Wax-layer reset; state is
-never interpolated across resolutions.
+**Low-like** (`similarity-probe`) and **Stable** (`playable-preview`).
+**Low-like** is the provisional default preset. Neither is presented as a Low
+replacement, physical similarity, or formal mobile support. Changing tier or
+preset reinitializes all GPU resources and simulation state from the flat
+Wax-layer reset; state is never interpolated across resolutions.
 
 The spatial ratio from Low to Very Low is
 
@@ -852,19 +852,18 @@ discretization and is not claimed to be physically validated.
 
 Preset geometry (all rounded from a single cell-count rounding rule):
 
-| Preset           | Interface width | Pinned core | Film transition |
-| ---------------- | --------------: | ----------: | --------------: |
-| Similarity probe |         3 cells |      1 cell |         3 cells |
-| Playable preview |         5 cells |      1 cell |         5 cells |
+| Preset   | Value              | Interface width | Pinned core | Film transition |
+| -------- | ------------------ | --------------: | ----------: | --------------: |
+| Low-like | `similarity-probe` |         3 cells |      1 cell |         3 cells |
+| Stable   | `playable-preview` |         5 cells |      1 cell |         5 cells |
 
-- **Similarity probe** keeps Low's normalized interface width, which yields a
-  3-cell interface at 128 × 256, a 1-cell pinned bottom core, and a 3-cell
+- **Low-like** keeps Low's normalized interface width, which yields a 3-cell
+  interface at 128 × 256, a 1-cell pinned bottom core, and a 3-cell
   minimum-film transition. Mass projection cadence matches canonical Low.
-- **Playable preview** prioritizes coarse-grid stability: it overrides the
-  interface width to 5 cells (changing the normalized width, so it deliberately
-  breaks similarity with Low), keeps the 1-cell pinned core and the same
-  normalized Wax amount and heater geometry, and uses a 5-cell minimum-film
-  transition.
+- **Stable** prioritizes coarse-grid stability: it overrides the interface
+  width to 5 cells (changing the normalized width, so it deliberately breaks
+  similarity with Low), keeps the 1-cell pinned core and the same normalized
+  Wax amount and heater geometry, and uses a 5-cell minimum-film transition.
 
 Application order is always: (1) immutable Low base parameters, (2) Very Low
 preset derivation, (3) experimental parameter retiming, then (4) the resolved
@@ -881,8 +880,8 @@ multiplier is safe on Very Low.
 
 - A 3-cell diffuse interface may be insufficient for curvature, interface
   normal, breakup, and contact angle.
-- The 5-cell Playable preview interface changes the normalized interface
-  width, so it breaks similarity with Low by construction.
+- The 5-cell Stable interface changes the normalized interface width, so it
+  breaks similarity with Low by construction.
 - The Very Low 1-cell bottom core is not equivalent to Low's 2-cell core.
 - Coarse grids can increase small-blob disappearance and parasitic currents.
 - Very Low retiming stability limits are unverified.
@@ -1080,8 +1079,8 @@ GPU capacity and physical steps/s mirrored; a different GPU is never failed
 against another adapter's performance baseline.
 
 Very Low regression baselines are separate fingerprints: a Low canonical
-baseline, a Very Low Playable preview baseline, and a Very Low Similarity
-probe baseline are never compared across each other. The Low Phase 3 formal
+baseline, a Very Low Stable baseline, and a Very Low Low-like baseline are
+never compared across each other. The Low Phase 3 formal
 baseline is not applied to Very Low. Until at least three normal visual Very
 Low runs per preset have been captured and their numeric envelopes
 provisionalized, only hard failures — non-finite cells, WebGPU validation
