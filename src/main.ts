@@ -2078,7 +2078,25 @@ const callbacks = {
  * grid or preset change never interpolates or carries the previous state to a
  * new resolution: the new solver starts from the flat Wax-layer reset.
  */
+let tierChangeRunning = false;
+let tierChangeQueued = false;
 const applyTierChange = async (): Promise<void> => {
+  if (tierChangeRunning) {
+    tierChangeQueued = true;
+    return;
+  }
+  tierChangeRunning = true;
+  try {
+    do {
+      tierChangeQueued = false;
+      await performTierChange();
+    } while (tierChangeQueued);
+  } finally {
+    tierChangeRunning = false;
+  }
+};
+
+const performTierChange = async (): Promise<void> => {
   if (!phase3Enabled) return;
   const tier = qualityTier.value;
   validatePhase3QualityTier(tier);
@@ -2086,7 +2104,6 @@ const applyTierChange = async (): Promise<void> => {
     tier === "very-low" ? (veryLowPreset.value as VeryLowPreset) : null;
   if (tier === "very-low") validateVeryLowPreset(preset);
 
-  const previousTier = currentQualityTier;
   currentQualityTier = tier;
   currentVeryLowPreset = preset;
 
@@ -2162,7 +2179,6 @@ const applyTierChange = async (): Promise<void> => {
   validationResult.textContent = "State reset · step 0";
 
   phase2Solver.start();
-  void previousTier;
 };
 
 qualityTier.addEventListener("change", () => {
