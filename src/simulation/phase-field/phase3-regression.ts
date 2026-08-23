@@ -341,6 +341,17 @@ export interface Phase3RegressionNumericSnapshot {
   physicalStepsPerSecond: number | null;
   displayFps: number | null;
   fieldMemoryBytes: number | null;
+  /**
+   * Resident GPU field/diagnostic memory (same as `fieldMemoryBytes`, named
+   * explicitly). Optional for backward compatibility with reports that predate
+   * field-memory accounting.
+   */
+  residentFieldMemoryBytes?: number | null;
+  /**
+   * Per-sample diagnostic staging buffer, in bytes. Optional for backward
+   * compatibility with reports that predate field-memory accounting.
+   */
+  temporaryDiagnosticMemoryBytes?: number | null;
 }
 
 export type Phase3RegressionCheckpointLabel =
@@ -399,7 +410,7 @@ export interface Phase3RegressionBaseline {
     gpuCapacityStepsPerSecond: Phase3RegressionMetricBand | null;
     physicalStepsPerSecond: Phase3RegressionMetricBand;
     displayFps: Phase3RegressionMetricBand;
-    fieldMemoryBytes: Phase3RegressionMetricBand;
+    fieldMemoryBytes: Phase3RegressionMetricBand | null;
   };
   massProjection: {
     targetWaxMass: Phase3RegressionMetricBand;
@@ -888,7 +899,7 @@ export const aggregatePhase3RegressionBaseline = (input: {
         (r) => r.final.physicalStepsPerSecond,
       ),
       displayFps: band(reports, (r) => r.final.displayFps),
-      fieldMemoryBytes: band(reports, (r) => r.final.fieldMemoryBytes),
+      fieldMemoryBytes: nullableBand(reports, (r) => r.final.fieldMemoryBytes),
     },
     massProjection: {
       targetWaxMass: band(reports, (r) => r.massProjection.targetWaxMass),
@@ -1429,6 +1440,46 @@ export const comparePhase3Regression = (input: {
       });
     }
   }
+  // Field memory is judged in the performance section so a missing value never
+  // fails the numerical verdict. A baseline without field memory is
+  // Unavailable rather than a pass.
+  if (baseline.numeric.fieldMemoryBytes === null) {
+    performanceChecks.push({
+      key: "field memory",
+      status: "Unavailable",
+      observed: isFinite(report.final.fieldMemoryBytes)
+        ? format(report.final.fieldMemoryBytes)
+        : "not recorded",
+      expected: "baseline unavailable",
+    });
+  } else {
+    const observed = report.final.fieldMemoryBytes;
+    if (isFinite(observed)) {
+      const base = baseline.numeric.fieldMemoryBytes.median;
+      const status = relativeWorse(
+        observed,
+        base,
+        thresholds.performance.failFraction,
+      )
+        ? "Fail"
+        : relativeWorse(observed, base, thresholds.performance.warningFraction)
+          ? "Warning"
+          : "Pass";
+      performanceChecks.push({
+        key: "field memory",
+        status,
+        observed: format(observed),
+        expected: `≤ ${base.toExponential(3)} +10% (warn) / +20% (fail)`,
+      });
+    } else {
+      performanceChecks.push({
+        key: "field memory",
+        status: "Unavailable",
+        observed: "not recorded",
+        expected: "finite resident field memory",
+      });
+    }
+  }
 
   const sectionStatus = (checks: Phase3RegressionCheck[]): RegressionVerdict =>
     worstRegressionVerdict(...checks.map((check) => check.status));
@@ -1515,7 +1566,11 @@ const migrateReportV1 = (
     canonicalMismatches:
       (parsed.canonicalMismatches as Phase3RegressionConfigMismatch[]) ?? [],
     errors: parsed.errors as Phase3RegressionReport["errors"],
-    final: parsed.final as Phase3RegressionNumericSnapshot,
+    final: {
+      ...(parsed.final as Record<string, unknown>),
+      residentFieldMemoryBytes: null,
+      temporaryDiagnosticMemoryBytes: null,
+    } as Phase3RegressionNumericSnapshot,
     checkpoints: (parsed.checkpoints ?? []) as Phase3RegressionCheckpoint[],
     events: {
       bulgeStep:

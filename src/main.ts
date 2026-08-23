@@ -1668,6 +1668,7 @@ const downloadRegressionReportHandler = (): void => {
       deviceLost: false,
     },
     humanVerification: readHumanVerification(),
+    fieldMemory: phase2Solver.getFieldMemory(),
   });
   if (!report) {
     regressionVerdict.textContent = "No diagnostics recorded yet.";
@@ -1731,6 +1732,7 @@ compareRegression.addEventListener("click", () => {
       deviceLost: false,
     },
     humanVerification: readHumanVerification(),
+    fieldMemory: phase2Solver.getFieldMemory(),
   });
   if (!report) {
     regressionVerdict.textContent = "No diagnostics recorded yet.";
@@ -1794,6 +1796,7 @@ Object.assign(window, {
         browserErrors: 0,
         deviceLost: false,
       },
+      fieldMemory: phase2Solver.getFieldMemory(),
     });
     if (!report) return null;
     report.canonicalMatch =

@@ -94,6 +94,22 @@ import {
   encodeDistributionStorage,
   type DistributionPrecision,
 } from "./distribution-precision";
+import {
+  PHASE_FIELD_CFL_STATISTICS_BYTES as CFL_STATISTICS_BYTES,
+  PHASE_FIELD_DIAGNOSTIC_BYTES as DIAGNOSTIC_BYTES,
+  PHASE_FIELD_FLOW_UNIFORM_BYTES as FLOW_UNIFORM_BYTES,
+  PHASE_FIELD_MATERIAL_UNIFORM_BYTES as MATERIAL_UNIFORM_BYTES,
+  PHASE_FIELD_PROJECTION_DIAGNOSTIC_BYTES as PROJECTION_DIAGNOSTIC_BYTES,
+  PHASE_FIELD_PROJECTION_REDUCE_UNIFORM_BYTES as PROJECTION_REDUCE_UNIFORM_BYTES,
+  PHASE_FIELD_PROJECTION_UNIFORM_BYTES as PROJECTION_UNIFORM_BYTES,
+  PHASE_FIELD_RENDER_UNIFORM_BYTES as RENDER_UNIFORM_BYTES,
+  PHASE_FIELD_ROW_DIAGNOSTIC_BYTES as ROW_DIAGNOSTIC_BYTES,
+  PHASE_FIELD_TEMPERATURE_CFL_UNIFORM_BYTES as TEMPERATURE_CFL_UNIFORM_BYTES,
+  PHASE_FIELD_TEMPERATURE_INTERACTION_UNIFORM_BYTES as TEMPERATURE_INTERACTION_UNIFORM_BYTES,
+  PHASE_FIELD_UNIFORM_BYTES as PHASE_FIELD_UNIFORM_BYTES,
+  computeFieldMemoryBytes,
+  type FieldMemoryAccounting,
+} from "./phase-field-memory";
 
 export const PHASE_FIELD_WIDTH = 256;
 export const PHASE_FIELD_HEIGHT = 512;
@@ -101,13 +117,7 @@ export const PHASE_FIELD_PASSES_PER_STEP = 4;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
 export const PHASE_FIELD_FIXED_TIMESTEP_SECONDS = 1 / 60;
 export const PHASE3_MAX_STEPS_PER_FRAME = 256;
-const DIAGNOSTIC_U32_COUNT = 27;
-const DIAGNOSTIC_BYTES = DIAGNOSTIC_U32_COUNT * Uint32Array.BYTES_PER_ELEMENT;
-const ROW_DIAGNOSTIC_BYTES = 8;
-const CFL_STATISTICS_BYTES = 68;
-const PROJECTION_DIAGNOSTIC_BYTES = 56;
 const PROJECTION_REDUCE_WORKGROUP_SIZE = 64;
-const PHASE_FIELD_UNIFORM_BYTES = 48;
 export const DEFAULT_PHASE_FIELD_MOBILITY = 0.1;
 
 interface ProjectionLevels {
@@ -422,7 +432,7 @@ export class PhaseFieldSolver {
     });
     this.projectionUniformBuffer = device.createBuffer({
       label: "Wax mass projection uniforms",
-      size: 48,
+      size: PROJECTION_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.projectionReduceUniformBuffers = [];
@@ -434,7 +444,7 @@ export class PhaseFieldSolver {
       this.projectionReduceUniformBuffers.push(
         device.createBuffer({
           label: `Wax mass projection reduce uniforms ${level}`,
-          size: 48,
+          size: PROJECTION_REDUCE_UNIFORM_BYTES,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         }),
       );
@@ -484,17 +494,17 @@ export class PhaseFieldSolver {
     });
     this.flowUniformBuffer = device.createBuffer({
       label: "Phase 2 flow uniforms",
-      size: 80,
+      size: FLOW_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.materialUniformBuffer = device.createBuffer({
       label: "Phase 2 material uniforms",
-      size: 48,
+      size: MATERIAL_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.renderUniformBuffer = device.createBuffer({
       label: "Phase-field render uniforms",
-      size: 16,
+      size: RENDER_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.diagnosticBuffer = device.createBuffer({
@@ -515,12 +525,12 @@ export class PhaseFieldSolver {
     });
     this.temperatureInteractionUniformBuffer = device.createBuffer({
       label: "Temperature interaction uniforms",
-      size: 32,
+      size: TEMPERATURE_INTERACTION_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.temperatureCflUniformBuffer = device.createBuffer({
       label: "Temperature transport uniforms",
-      size: 32,
+      size: TEMPERATURE_CFL_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.temperatureCflStatisticsBuffer = device.createBuffer({
@@ -1461,13 +1471,25 @@ export class PhaseFieldSolver {
       },
       timestampQueries: this.timestampQuerySet !== null,
       distributionPrecision: this.distributionPrecision,
-      fieldMemoryBytes:
-        phase.byteLength * 2 +
-        phase.byteLength +
-        temperature.byteLength * 2 +
-        distributionWrite.byteLength * 2 +
-        this.grid.height * ROW_DIAGNOSTIC_BYTES +
-        CFL_STATISTICS_BYTES,
+      fieldMemoryBytes: this.getFieldMemory().fieldMemoryBytes,
+    });
+  }
+
+  /**
+   * Resident and temporary GPU buffer memory for this solver, summed from the
+   * known allocation sizes (no GPU readback). The resident total is the primary
+   * field-memory figure; the temporary total is the per-sample diagnostic
+   * staging buffer.
+   */
+  getFieldMemory(): FieldMemoryAccounting {
+    return computeFieldMemoryBytes({
+      width: this.grid.width,
+      height: this.grid.height,
+      distributionBytesPerValue: distributionStorageWgsl(
+        this.distributionPrecision,
+      ).bytesPerValue,
+      projectionTotalEntries: this.projectionLevels.totalEntries,
+      projectionReduceLevelCount: this.projectionLevels.levelSizes.length - 1,
     });
   }
 

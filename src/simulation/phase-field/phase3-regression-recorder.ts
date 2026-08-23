@@ -4,6 +4,7 @@
  * download time. It never alters the solver state.
  */
 import type { ProbeMetrics } from "../../gpu/webgpu-probe";
+import type { FieldMemoryAccounting } from "../gpu/phase-field-memory";
 import type { PhaseFieldDiagnostics } from "../gpu/phase-field-solver";
 import {
   DEFAULT_PHASE3_EVENT_DETECTOR_CONFIG,
@@ -68,6 +69,7 @@ export class Phase3RegressionRecorder {
     };
     eventDetector?: Phase3EventDetectorConfig;
     humanVerification?: Phase3HumanVerification;
+    fieldMemory?: FieldMemoryAccounting;
   }): Phase3RegressionReport | null {
     if (this.samples.length === 0) {
       return null;
@@ -116,7 +118,11 @@ export class Phase3RegressionRecorder {
       gpuCapacityStepsPerSecond: metrics?.gpuCapacityStepsPerSecond ?? null,
       physicalStepsPerSecond: metrics?.submittedStepsPerSecond ?? null,
       displayFps: metrics?.displayFps ?? null,
-      fieldMemoryBytes: null,
+      fieldMemoryBytes: input.fieldMemory?.fieldMemoryBytes ?? null,
+      residentFieldMemoryBytes:
+        input.fieldMemory?.residentFieldMemoryBytes ?? null,
+      temporaryDiagnosticMemoryBytes:
+        input.fieldMemory?.temporaryDiagnosticMemoryBytes ?? null,
     });
 
     const firstAtOrAfter = (step: number): RetainedSample | undefined =>
@@ -207,4 +213,6 @@ const emptySnapshot = (): Phase3RegressionNumericSnapshot => ({
   physicalStepsPerSecond: null,
   displayFps: null,
   fieldMemoryBytes: null,
+  residentFieldMemoryBytes: null,
+  temporaryDiagnosticMemoryBytes: null,
 });

@@ -2,7 +2,7 @@
 
 Status: implementation-ready design draft
 
-Last updated: 2026-08-23
+Last updated: 2026-08-24
 
 Target: modern desktop browsers with WebGPU
 
@@ -1212,6 +1212,38 @@ under the current event-order decision, but those runs still predate the
 Assisted bottom Wax default, the coherent-upward-excursion criterion, and the
 human-reviewed provisional regression baseline, so they remain historical
 evidence rather than current qualifying evidence.
+
+### Phase 3 qualifying run — 2026-08-24
+
+A new canonical run, independent of the three baseline runs, passed the
+human-reviewed provisional regression baseline and completes Phase 3.
+
+- Report: `out/phase3-regression-report-0-1787525635017.json`
+- Date: 2026-08-23T22:53:55Z (captured 2026-08-24 JST)
+- Code: `57b40be` (field-memory reporting changes uncommitted at capture)
+- GPU/browser: NVIDIA Ampere / Edge 151
+- Configuration: Low 256×512 · Upwind · f32 · retiming 1× · time scale x64 · Assisted bottom Wax, 16-step projection · interface 6 cells · pinned core 2 · transition 6
+- Final simulation step: 314,851
+- First coherent upward excursion: step 142,003 · maximum 421 cells (0.8223 domain fraction)
+- Neck step: 5,544 · minimum neck width 0.00391
+- Complete separation: step 303,447 (three consecutive carrier-dominant samples)
+- Separation phase: machine `near-apex`, human `descending`
+- Coherent elevated Wax mass: 16,509.2 (0.7872 of reset mass) · detached Wax mass 17,459.5
+- Phase mass drift: 1.129e-3 · phase range [1.60e-7, 1.0009] · temperature range [0, 1] · maximum speed 0.0575
+- Non-finite cells 0 · WebGPU/browser errors 0 · device lost: no
+- Display FPS 59.93 · physical steps/s ≈ 3840 while running · GPU step time 0.189 ms · GPU capacity 5281.9 steps/s
+- Field memory: 12,121,620 bytes resident · 4,328 bytes temporary diagnostic staging
+
+Comparator sections: numerical **Pass** · mass projection **Pass** · events
+**Pass** · human **Pass** · performance **Fail** · follow-up **Unavailable** ·
+**Overall Pass**. The performance Fail is the physical-steps/s check comparing
+against the paused final snapshot (0 steps/s at download); the run itself
+sustained ≈ 3840 steps/s per the checkpoint snapshots, and performance is
+excluded from the overall verdict. The field-memory comparison is Unavailable
+because the baseline predates field-memory accounting. The 30-minute durability
+run was not performed.
+
+**Phase 3 Complete.**
 
 ### Phase 4 — Sharing and visual polish
 

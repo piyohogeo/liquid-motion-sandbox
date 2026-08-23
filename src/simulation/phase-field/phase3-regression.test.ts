@@ -80,6 +80,8 @@ const healthyReport = (
     physicalStepsPerSecond: 3840,
     displayFps: 59.9,
     fieldMemoryBytes: 12 * 1024 * 1024,
+    residentFieldMemoryBytes: 12 * 1024 * 1024,
+    temporaryDiagnosticMemoryBytes: 4328,
   },
   checkpoints: [],
   events: {
@@ -658,6 +660,120 @@ describe("Phase 3 regression verdict", () => {
       baseline,
     });
     expect(verdict.overall).toBe("Pass");
+  });
+});
+
+describe("Phase 3 regression field memory", () => {
+  const nullMemoryFinal = {
+    ...healthyReport().final,
+    fieldMemoryBytes: null,
+    residentFieldMemoryBytes: null,
+    temporaryDiagnosticMemoryBytes: null,
+  };
+
+  it("records field memory in a new report round trip", () => {
+    const decoded = decodePhase3RegressionReport(
+      encodePhase3RegressionReport(healthyReport()),
+    );
+    expect(decoded.final.fieldMemoryBytes).toBe(12 * 1024 * 1024);
+    expect(decoded.final.residentFieldMemoryBytes).toBe(12 * 1024 * 1024);
+    expect(decoded.final.temporaryDiagnosticMemoryBytes).toBe(4328);
+  });
+
+  it("migrates a version 1 report with null field memory", () => {
+    const v1 = {
+      schemaVersion: 1,
+      kind: "phase3-regression-report",
+      provenance: PROVENANCE,
+      canonicalMatch: true,
+      canonicalMismatches: [],
+      errors: {
+        webGpuValidationErrors: 0,
+        browserErrors: 0,
+        deviceLost: false,
+      },
+      final: { ...healthyReport().final, fieldMemoryBytes: null },
+      checkpoints: [],
+      events: {
+        bulgeStep: 8000,
+        neckStep: 12000,
+        separationStep: 50000,
+        riseStep: null,
+        fallStep: null,
+        reconnectionStep: null,
+        cycleStep: null,
+        maximumInterfaceHeight: 0.2,
+        verticalShift: -5,
+        detachedWaxMass: 1.2,
+        carrierSeparationState: "separated",
+      },
+      massProjection: healthyReport().massProjection,
+    };
+    const migrated = decodePhase3RegressionReport(JSON.stringify(v1));
+    expect(migrated.final.fieldMemoryBytes).toBeNull();
+    expect(migrated.final.residentFieldMemoryBytes).toBeNull();
+    expect(migrated.final.temporaryDiagnosticMemoryBytes).toBeNull();
+  });
+
+  it("marks field memory Unavailable when the baseline has no field memory", () => {
+    const nullMemoryBaseline = aggregatePhase3RegressionBaseline({
+      reports: [
+        healthyReport({ final: nullMemoryFinal }),
+        healthyReport({ final: nullMemoryFinal }),
+        healthyReport({ final: nullMemoryFinal }),
+      ],
+      provenance: PROVENANCE,
+    });
+    expect(nullMemoryBaseline.numeric.fieldMemoryBytes).toBeNull();
+    const verdict = comparePhase3Regression({
+      report: healthyReport(),
+      baseline: nullMemoryBaseline,
+    });
+    expect(
+      verdict.performance.checks.find((c) => c.key === "field memory")?.status,
+    ).toBe("Unavailable");
+    expect(verdict.overall).toBe("Pass");
+  });
+
+  it("does not fail when the field memory value is missing", () => {
+    const verdict = comparePhase3Regression({
+      report: healthyReport({ final: nullMemoryFinal }),
+      baseline: makeBaseline(),
+    });
+    expect(
+      verdict.performance.checks.find((c) => c.key === "field memory")?.status,
+    ).toBe("Unavailable");
+    // Performance is excluded from the overall verdict, so a missing field
+    // memory value alone can never fail Phase 3.
+    expect(verdict.overall).toBe("Pass");
+  });
+
+  it("warns and fails when field memory grows past the baseline", () => {
+    const warning = comparePhase3Regression({
+      report: healthyReport({
+        final: {
+          ...healthyReport().final,
+          fieldMemoryBytes: 14 * 1024 * 1024,
+        },
+      }),
+      baseline: makeBaseline(),
+    });
+    expect(
+      warning.performance.checks.find((c) => c.key === "field memory")?.status,
+    ).toBe("Warning");
+
+    const fail = comparePhase3Regression({
+      report: healthyReport({
+        final: {
+          ...healthyReport().final,
+          fieldMemoryBytes: 15.5 * 1024 * 1024,
+        },
+      }),
+      baseline: makeBaseline(),
+    });
+    expect(
+      fail.performance.checks.find((c) => c.key === "field memory")?.status,
+    ).toBe("Fail");
   });
 });
 
