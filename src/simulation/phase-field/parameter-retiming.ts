@@ -1,4 +1,4 @@
-export const RETIMING_MULTIPLIERS = [1, 2, 4, 8, 16, 32, 64] as const;
+export const RETIMING_MULTIPLIERS = [1, 2, 4, 8] as const;
 
 export type RetimingMultiplier = (typeof RETIMING_MULTIPLIERS)[number];
 

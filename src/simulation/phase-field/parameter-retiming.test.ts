@@ -44,7 +44,7 @@ describe("experimental parameter retiming", () => {
   it("always derives from an unchanged base and returns exactly to 1x", () => {
     const snapshot = { ...base };
     deriveRetimedParameters(base, 2);
-    deriveRetimedParameters(base, 64);
+    deriveRetimedParameters(base, 8);
     expect(base).toEqual(snapshot);
     expect(deriveRetimedParameters(base, 1)).toEqual({
       ...snapshot,
@@ -61,16 +61,16 @@ describe("experimental parameter retiming", () => {
       deriveRetimedParameters({ ...base, buoyancyStrength: Infinity }, 2),
     ).toThrow("finite");
     expect(() =>
-      deriveRetimedParameters({ ...base, surfaceTension: 1e38 }, 64),
+      deriveRetimedParameters({ ...base, surfaceTension: 1e38 }, 8),
     ).toThrow("float32");
   });
 
   it("warns about ordinary stability bounds without clamping", () => {
-    const result = deriveRetimedParameters(base, 64);
-    expect(result.carrierRelaxationTime).toBe(96.5);
-    expect(result.waxThermalDiffusivity).toBeCloseTo(6.4, 12);
-    expect(result.buoyancyStrength).toBeCloseTo(4.096, 12);
-    expect(result.surfaceTension).toBeCloseTo(20.48, 12);
+    const result = deriveRetimedParameters(base, 8);
+    expect(result.carrierRelaxationTime).toBe(12.5);
+    expect(result.waxThermalDiffusivity).toBeCloseTo(0.8, 12);
+    expect(result.buoyancyStrength).toBeCloseTo(0.064, 12);
+    expect(result.surfaceTension).toBeCloseTo(0.32, 12);
     expect(retimingWarnings(result)).toEqual([
       "thermal-diffusion",
       "phase-field-mobility",

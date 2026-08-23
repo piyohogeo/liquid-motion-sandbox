@@ -540,14 +540,14 @@ Phase 3 time scale is a Numerical/Sandbox execution control, defaulting to
 the solver timestep or any recipe physics. The clock applies
 `boundedElapsed * timeScale` to its accumulator, derives available fixed steps,
 and caps work per presentation frame. Choices are `0.25x`, `0.5x`, `1x`,
-`2x`, `4x`, `8x`, `16x`, `32x`, and `64x`.
+`2x`, `4x`, `8x`, `16x`, `32x`, `64x`, `128x`, and `256x`.
 
-Phase 3 uses `maxStepsPerFrame = 128` and `maxFrameDeltaSeconds = 0.1`; other
+Phase 3 uses `maxStepsPerFrame = 256` and `maxFrameDeltaSeconds = 0.1`; other
 phases retain their existing catch-up policy. Reaching the cap discards an
 unbounded backlog rather than accumulating unlimited work after suspension.
-The cap permits the 64x scheduler request at 60 FPS (about 64 steps/frame) and
-30 FPS (about 128 steps/frame), but it does not promise that the GPU can sustain
-the resulting 3,840 physical steps/s.
+The cap permits the 256x scheduler request at 60 FPS (about 256 steps/frame),
+but it does not promise that the GPU can sustain the resulting 15,360 physical
+steps/s.
 Changing time scale, pausing, or resuming resets accumulated wall time. Pause
 runs no automatic steps, while single-step always advances exactly one fixed
 solver step regardless of time scale. Rendering and diagnostics continue while
@@ -567,7 +567,7 @@ steps unchanged and derives per-step coefficients from immutable user-facing
 base parameters. It does not guarantee `N`-times speed, trajectory similarity,
 or event times divided by `N`. Physical mode and the default recipe use `1x`.
 
-For multiplier `N` in `1, 2, 4, 8, 16, 32, 64`, carrier and Wax lattice
+For multiplier `N` in `1, 2, 4, 8`, carrier and Wax lattice
 viscosities are retimed through `tau' = 0.5 + N * (tau - 0.5)`, both thermal
 diffusivities and conservative Allen-Cahn mobility are multiplied by `N`,
 buoyancy and surface tension are multiplied by `N^2`, and finite heater and
