@@ -691,6 +691,35 @@
             </div>
           </section>
 
+          <section
+            id="regression-controls"
+            class="details control-group"
+            hidden
+          >
+            <h3>Phase 3 regression baseline</h3>
+            <p id="regression-canonical-status" class="control-status">
+              Checking canonical configuration…
+            </p>
+            <div class="capture-controls">
+              <button id="download-regression-report" type="button">
+                Download regression report
+              </button>
+              <label>
+                Load baseline JSON
+                <input
+                  id="load-regression-baseline"
+                  type="file"
+                  accept="application/json"
+                />
+              </label>
+              <button id="compare-regression" type="button" disabled>
+                Compare current run
+              </button>
+            </div>
+            <p id="regression-verdict" class="control-status">—</p>
+            <dl id="regression-details" class="projection-diagnostics"></dl>
+          </section>
+
           <section class="details">
             <h3>Workload</h3>
             <dl>

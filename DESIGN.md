@@ -242,24 +242,49 @@ clamping or rewriting the phase field, so pure-phase wall energy remains
 stationary under small numerical overshoot. At `theta = 90 degrees`, `C` is
 stored as exact zero and the sampler reproduces the clamped neutral ghost.
 
-Neutral mode 1 is the verified no-flux wall. Experimental wall-free-energy mode 3 makes
-top and side faces impermeable and sets bottom normal advection to zero. Its
-nonhomogeneous bottom regularization flux is compensated every fixed step by a
-global two-phase Lagrange term with weight
-`q(phi) = max(0, 4 phi (1 - phi))`, normalized so its integrated increment is
-the negative bottom-wall increment. GPU fixed-point reductions use scale
-`2^24` for the signed increment and `2^12` for the nonnegative weight. Reset
-and correction add two compute dispatches only while the experimental model is
-selected; Legacy mode 2 does not run them. No full-field CPU readback is used.
+Neutral mode 1 is the verified no-flux wall. The four selectable Phase 3
+models share the contact-angle measurement convention and differ only in the
+bottom ghost and the mass correction they apply:
+
+- **Legacy compatibility** (`legacy`) uses the geometric ghost
+  `g_n = -cot(theta) abs(g_t)` and the historical complete wall-face flux. It
+  applies no mass correction and keeps the four-pass baseline. It is a playable
+  compatibility path, not a verified impermeable or mass-conserving wall.
+- **Wall free energy — Experimental** (`wall-free-energy`) uses the cubic
+  wall-energy ghost above, makes top and side faces impermeable, and zeroes
+  bottom normal advection. Its mass correction is the periodic global Wax mass
+  projection (not a per-step Lagrange term).
+- **Legacy + mass projection — Experimental** (`legacy-projection`) keeps the
+  legacy ghost and adds the same periodic global Wax mass projection.
+- **Mass projection + bottom Wax — Assisted**
+  (`legacy-projection-bottom-film`) keeps the legacy ghost, adds the periodic
+  global Wax mass projection, and enforces a two-cell pinned Wax core across
+  the full bottom width with a tanh minimum film above it. The projection
+  refills the bottom film deficit first and transfers the remaining mass error
+  across the interface with sign-split weights.
+
+The periodic Wax mass projection measures the total phase mass on the GPU,
+compares it against the reset-time target, and redistributes the error over the
+full-domain interface at a fixed simulation-step cadence (`Off`, `8`, or `16`;
+default `16`). The bottom-film path additionally measures the bottom deficit
+and sign-split interface weights in the same reduction. The correction weight
+is `q(phi) = max(0, 4 phi (1 - phi))`. The projection is a numerical
+stabilization, not local conservation, not a momentum-consistent mass flux,
+and not bottom adhesion; the pinned bottom core constrains phase composition
+only, never velocity or temperature. GPU fixed-point reductions use scale
+`2^24` for signed increments and `2^12` for nonnegative weights. The projection
+adds a partial reduction, a hierarchical reduce chain, and a correction
+dispatch only on projection steps; no full-field CPU readback is introduced.
 Thermal boundaries and hydrodynamic no-slip/bounce-back are independent and
 unchanged.
 
-This implements the two-phase contact-angle and volume-distribution Lagrange
-portion of the cited second-order phase-field formulation. It does not yet
-solve that work's auxiliary consistent mass-flux equation or feed such a flux
-into the D2Q9 momentum transport. Therefore it is a mass-compensated phase
-boundary for the current small density contrast, not a claim of the paper's
-full large-density-ratio consistency or an energy-stability proof.
+The wall free-energy and bottom-film paths are the two-phase contact-angle and
+volume-distribution Lagrange portion of the cited second-order phase-field
+formulation. Neither path solves that work's auxiliary consistent mass-flux
+equation or feeds such a flux into the D2Q9 momentum transport. Therefore both
+are mass-compensated phase boundaries for the current small density contrast,
+not a claim of the paper's full large-density-ratio consistency or an
+energy-stability proof.
 
 The exposed Phase 3 wall setting is bounded to `5..165 degrees` in 5-degree
 UI increments. The provisional Sandbox default is `15 degrees`, selected for
@@ -384,6 +409,40 @@ Runtime metrics:
 - Relevant dimensionless indicators where well-defined
 
 Warnings must appear before the simulation silently leaves the documented numerical regime.
+
+### 7.5 Provisional regression baseline
+
+Phase 3 also exposes a **provisional regression baseline** flow. A canonical
+run (Low 256 × 512, Upwind, f32, retiming `1x`, Time scale `x64`, Assisted
+bottom Wax film at 16-step projection) downloads a versioned regression report
+containing:
+
+- **Provenance**: baseline schema version, creation time, commit hash when
+  available, browser, GPU vendor/architecture/adapter, grid, base recipe,
+  temperature transport scheme, distribution precision, retiming multiplier,
+  time scale, fixed timestep, bottom wetting model, and pass/dispatch count.
+- **Numerical diagnostics**: phase mass drift, phase/temperature ranges,
+  maximum speed, non-finite counts by field, WebGPU/browser errors, finite
+  sample count, GPU step time, GPU capacity, physical steps/s, display FPS,
+  and field memory.
+- **Mass projection statistics**: target Wax mass, latest and maximum
+  pre-projection error, maximum absolute correction per projection,
+  cumulative bottom-film refill, cumulative positive/negative interface
+  transfer, projection count, last projection step, and average additional
+  dispatches per step.
+- **Events**: bulge, neck, complete separation, rise, fall, reconnection, and
+  cycle steps where machine-detectable, plus maximum interface height,
+  vertical shift, detached Wax mass, and carrier separation state. Only
+  complete separation (three consecutive carrier-dominant rows) is formally
+  required; rise and the other events are recorded when machine-detectable
+  and do not fail the envelope when absent.
+
+Checkpoint snapshots are retained at step 10,000, step 50,000, first
+separation, first rise, first fall or reconnection, cycle end, and test end.
+Three to five normal runs are aggregated into a baseline with per-metric
+sample count, minimum, median, maximum, and percentiles. No baseline is
+finalized from a single run, and Fail never resets, clamps, or edits the live
+simulation. See Performance acceptance for the provisional envelope rules.
 
 ## 8. Visual rendering
 
@@ -590,6 +649,27 @@ through 7 migrate the temperature transport scheme to Upwind so existing
 playable recipes do not silently acquire the experimental Semi-Lagrangian
 path. Version 2 guard-On recipes migrate to observation enabled plus Auto
 substeps; the removed local velocity limiter is never restored.
+
+### 9.3a Canonical precision and transport selection
+
+The canonical Phase 3 path is **Upwind temperature transport with f32 D2Q9
+storage** and parameter retiming `1x`. Semi-Lagrangian transport and f16
+distribution storage remain Experimental and are excluded from the canonical
+regression baseline. Time scale `x64` only runs more unchanged fixed-timestep
+steps per wall-clock second, so it is a valid test acceleration; regression
+comparisons are made on the simulation-step axis, never wall-clock time.
+
+Recorded Semi-Lagrangian evaluation (measurement conditions not recorded):
+
+- Upwind cycle period: about 85 s.
+- Semi-Lagrangian cycle period: about 98 s.
+- Semi-Lagrangian GPU capacity: about 20% higher.
+- Most of the per-cycle gain was offset by the longer cycle period.
+
+Machine, grid, retiming, and time scale for these measurements are not
+recorded; the numbers must not be treated as a general performance guarantee.
+Upwind is retained as canonical regardless of the Semi-Lagrangian throughput
+gain.
 
 ### Future mixed-precision storage probe
 
@@ -866,7 +946,39 @@ Initial Low-tier target:
 - no NaN or exploding velocities inside documented defaults; and
 - real-time 60 FPS recording, or an explicitly reported 30 FPS fallback if browser encoding is the limiting factor.
 
-Normal (512 × 1024) and higher tiers are deferred as future work.
+The **Low 256 × 512 grid is the formal Phase 3 acceptance target**. Normal
+(512 × 1024) and higher tiers are deferred future work and are recorded only
+as supplementary exploration/performance data, never as Phase 3 exit
+requirements. The product requirements are not silently extended to make
+Normal mandatory.
+
+### 14.1 Provisional regression envelopes versus physical validity
+
+Physical validity and the provisional regression baseline are separate. The
+regression envelopes derive from several normal runs of the current playable
+implementation and detect regressions and numerical failure; they do not
+establish physical accuracy or general solver stability:
+
+> These thresholds are provisional regression envelopes derived from the
+> current playable Phase 3 implementation. They detect regressions and
+> numerical failure but do not establish physical accuracy or general solver
+> stability.
+
+The provisional numerical envelope is `Pass/Warning/Fail/Unavailable` with
+unconditional Fail for non-finite cells, WebGPU validation errors, device
+loss, zero finite samples, or unrecoverable Wax mass/field divergence. Numeric
+thresholds (phase mass drift, phase/temperature ranges, maximum speed) are
+stored in the versioned baseline, not scattered through the code. Mass
+projection statistics warn at twice the normal-run maximum and fail at four
+times, with an absolute floor to avoid comparing against zero. The mandatory
+event step (complete separation) fails when absent and compares against the
+baseline median at ±20% (warn) / ±40% (fail); the post-separation rise is
+recorded in reports but is not part of the envelope because the
+highest-interface-height metric peaks at separation, so a +1-cell rise above
+that value is rarely observed. Performance is judged separately
+per adapter fingerprint: GPU step time warning at +10% and fail at +20%, with
+GPU capacity and physical steps/s mirrored; a different GPU is never failed
+against another adapter's performance baseline.
 
 ## 15. Development phases
 
@@ -920,24 +1032,33 @@ the detached mass rises while all numerical acceptance checks remain valid.
 Complete separation requires a carrier-dominant row between the bottom layer
 and detached mass for at least three consecutive compact-diagnostic samples.
 Sustained reheating, reconnection, and repeat detachment are reported for the
-observed duration but are not Phase 3 exit requirements. If a numerical
-acceptance criterion such as allowable phase-mass drift remains undefined or
-is exceeded, the result is recorded as a **Playable Phase 3 checkpoint**, not
-Phase 3 Complete, even when natural detachment and rise are demonstrated.
+observed duration but are not Phase 3 exit requirements. If the provisional
+regression envelope is exceeded, or no baseline has yet been finalized from at
+least three normal canonical runs, the result is recorded as a **Playable
+Phase 3 checkpoint**, not Phase 3 Complete, even when natural detachment and
+rise are demonstrated.
 
-The 2026-08-22 Normal-grid default-recipe verification under the Legacy
-bottom-wetting flux remains playable evidence but not numerical-acceptance
-evidence. That run reached `2.300e-2` phase-mass drift. The retained
-experimental wall-free-energy/Lagrange boundary reduced worst absolute drift to
-`4.212e-6` in a 301,634-step Low run and produced three-sample complete
-separation at step 296,514 with no non-finite or browser/WebGPU error. The run
-ended before post-separation rise was sampled. An experimental-boundary Normal smoke
-test remained finite and playable through 11,648 accelerated steps with drift
-`-3.962e-7`, but the full Normal detachment/rise and 30-minute durability runs
-remain pending. User-visible x1 and x2 runs of that experimental model also
-detached from the floor, so it is not the product default. Phase 3 therefore
-remains a Playable checkpoint, not Complete; no mass-drift acceptance threshold
-has been invented from these measurements.
+The provisional regression criteria are now defined (Section 14.1), but they
+are regression envelopes, not physical-accuracy validation. Phase 3 Complete
+is judged only after a qualifying run on the canonical configuration — Low
+256 × 512, Upwind, f32, retiming `1x`, Assisted bottom Wax film at 16-step
+projection — that records complete separation and rise on the Low grid,
+survives the 30-minute durability window with no non-finite or WebGPU errors,
+and passes the provisional regression baseline built from at least three
+normal runs of that configuration. Until that qualifying run exists, the
+project remains a **Playable Phase 3 checkpoint**. Sustained reheating,
+reconnection, repeat detachment, and a complete cycle are measured additional
+outcomes, not Phase 3 exit requirements.
+
+Historical measurements below used the Legacy or wall-free-energy boundaries
+and are retained as history; they must not be conflated with results from the
+current Assisted bottom Wax canonical candidate. The former Normal-grid
+default-recipe verification reached `2.300e-2` phase-mass drift under Legacy.
+The experimental wall-free-energy boundary reduced worst absolute drift to
+`4.212e-6` in a 301,634-step Low run with three-sample complete separation at
+step 296,514 and no non-finite or browser/WebGPU error, but ended before
+post-separation rise was sampled. Those runs predate the Assisted bottom Wax
+default and the provisional regression baseline.
 
 ### Phase 4 — Sharing and visual polish
 

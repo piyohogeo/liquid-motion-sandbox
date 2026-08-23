@@ -106,7 +106,7 @@ const DIAGNOSTIC_U32_COUNT = 27;
 const DIAGNOSTIC_BYTES = DIAGNOSTIC_U32_COUNT * Uint32Array.BYTES_PER_ELEMENT;
 const ROW_DIAGNOSTIC_BYTES = 8;
 const CFL_STATISTICS_BYTES = 68;
-const PROJECTION_DIAGNOSTIC_BYTES = 40;
+const PROJECTION_DIAGNOSTIC_BYTES = 56;
 const PROJECTION_REDUCE_WORKGROUP_SIZE = 64;
 const PHASE_FIELD_UNIFORM_BYTES = 48;
 export const DEFAULT_PHASE_FIELD_MOBILITY = 0.1;
@@ -196,6 +196,10 @@ export interface PhaseFieldDiagnostics {
     latestRequestedCorrection: number | null;
     projectionCount: number;
     maximumAbsolutePreProjectionError: number | null;
+    maximumCorrectionApplied: number | null;
+    cumulativeBottomRefillApplied: number | null;
+    cumulativeInterfaceTransferPositive: number | null;
+    cumulativeInterfaceTransferNegative: number | null;
     lastProjectionSimulationStep: number | null;
     reductionDispatchesPerProjection: number;
     correctionDispatchesPerProjection: number;
@@ -1075,6 +1079,14 @@ export class PhaseFieldSolver {
     return this.temperatureTransportSettings.scheme;
   }
 
+  getDistributionPrecision(): DistributionPrecision {
+    return this.distributionPrecision;
+  }
+
+  getRetimingMultiplier(): RetimingMultiplier {
+    return this.retimingMultiplier;
+  }
+
   getBasePassesPerStep(): number {
     return (
       this.getEffectiveTemperatureSubsteps() +
@@ -1936,6 +1948,10 @@ export class PhaseFieldSolver {
       latestRequestedCorrection: null,
       projectionCount: this.projectionCount,
       maximumAbsolutePreProjectionError: null,
+      maximumCorrectionApplied: null,
+      cumulativeBottomRefillApplied: null,
+      cumulativeInterfaceTransferPositive: null,
+      cumulativeInterfaceTransferNegative: null,
       lastProjectionSimulationStep: this.lastProjectionSimulationStep,
       reductionDispatchesPerProjection:
         this.getProjectionReductionDispatchesPerProjection(),
@@ -1997,6 +2013,15 @@ export class PhaseFieldSolver {
       maximumAbsolutePreProjectionError: projected
         ? this.bitsToFloat(values[3] ?? 0)
         : null,
+      maximumCorrectionApplied: projected
+        ? this.bitsToFloat(values[10] ?? 0)
+        : null,
+      cumulativeBottomRefillApplied:
+        filmEnabled && projected ? this.bitsToFloat(values[11] ?? 0) : null,
+      cumulativeInterfaceTransferPositive:
+        filmEnabled && projected ? this.bitsToFloat(values[12] ?? 0) : null,
+      cumulativeInterfaceTransferNegative:
+        filmEnabled && projected ? this.bitsToFloat(values[13] ?? 0) : null,
       bottomFilm: {
         ...this.emptyBottomFilmDiagnostics(),
         bottomDeficitBeforeProjection: filmEnabled ? bottomDeficit : null,

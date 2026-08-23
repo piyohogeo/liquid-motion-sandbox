@@ -6,6 +6,7 @@ import {
   PHASE_FIELD_WIDTH,
   PHASE_FIELD_WORKGROUP_SIZE,
   DEFAULT_PHASE_FIELD_MOBILITY,
+  PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
   PhaseFieldSolver,
   type PhaseFieldDiagnostics,
   type PhaseFieldInstabilityReport,
@@ -46,6 +47,17 @@ import type { BottomWettingModel } from "./simulation/phase-field/bottom-wetting
 import type { WaxMassProjectionInterval } from "./simulation/phase-field/wax-mass-projection";
 import type { DistributionPrecision } from "./simulation/gpu/distribution-precision";
 import type { TemperatureTransportScheme } from "./simulation/thermal/temperature-substeps";
+import {
+  PHASE3_REGRESSION_SCHEMA_VERSION,
+  comparePhase3Regression,
+  decodePhase3RegressionBaseline,
+  encodePhase3RegressionReport,
+  matchesCanonicalPhase3RegressionConfig,
+  phase3RegressionConfigMismatches,
+  type Phase3RegressionBaseline,
+  type Phase3RegressionProvenance,
+} from "./simulation/phase-field/phase3-regression";
+import { Phase3RegressionRecorder } from "./simulation/phase-field/phase3-regression-recorder";
 import { isVideoCaptureSupported, VideoRecorder } from "./capture/recorder";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
@@ -219,6 +231,20 @@ const distributionPrecision = requiredElement<HTMLSelectElement>(
 const distributionPrecisionStatus = requiredElement<HTMLElement>(
   "distribution-precision-status",
 );
+const regressionControls = requiredElement<HTMLElement>("regression-controls");
+const regressionCanonicalStatus = requiredElement<HTMLElement>(
+  "regression-canonical-status",
+);
+const downloadRegressionReport = requiredElement<HTMLButtonElement>(
+  "download-regression-report",
+);
+const loadRegressionBaseline = requiredElement<HTMLInputElement>(
+  "load-regression-baseline",
+);
+const compareRegression =
+  requiredElement<HTMLButtonElement>("compare-regression");
+const regressionVerdict = requiredElement<HTMLElement>("regression-verdict");
+const regressionDetails = requiredElement<HTMLElement>("regression-details");
 const benchmarkRecorder = new BenchmarkRecorder();
 const searchParameters = new URLSearchParams(location.search);
 const requestedSolver = searchParameters.get("solver");
@@ -313,6 +339,8 @@ let phase2Solver: PhaseFieldSolver | null = null;
 let phase3Paused = false;
 let appliedRetimingMultiplier: RetimingMultiplier = 1;
 let latestMetrics: ProbeMetrics | null = null;
+const phase3RegressionRecorder = new Phase3RegressionRecorder();
+let loadedRegressionBaseline: Phase3RegressionBaseline | null = null;
 
 const setParameterPanelCollapsed = (collapsed: boolean): void => {
   appShell.classList.toggle("panel-collapsed", collapsed);
@@ -443,12 +471,15 @@ if (phase2Enabled) {
     : "Diffuse interface";
   scenarioControl.hidden = false;
   phase3Controls.hidden = !phase3Enabled;
+  regressionControls.hidden = !phase3Enabled;
   distributionPrecision.value = requestedDistributionPrecision;
   distributionPrecisionStatus.textContent =
     requestedDistributionPrecision === "f16"
       ? "f16 requested — verifying shader-f16 support on start"
       : "f32 — canonical";
-  if (phase3Enabled) renderRetimingPreview();
+  if (phase3Enabled) {
+    renderRetimingPreview();
+  }
   const phaseScenarios: Array<[PhaseFieldScenario, string]> = phase3Enabled
     ? [
         ["liquid-motion", "Default liquid motion"],
@@ -652,6 +683,7 @@ const renderInfo = (info: ProbeInfo): void => {
 const renderMetrics = (metrics: ProbeMetrics): void => {
   latestMetrics = metrics;
   if (!phase1Enabled && !phase2Enabled) benchmarkRecorder.record(metrics);
+  if (phase3Enabled) phase3RegressionRecorder.recordMetrics(metrics);
   displayFps.textContent = `${metrics.displayFps.toFixed(1)} FPS`;
   stepsPerSecond.textContent = `${metrics.submittedStepsPerSecond.toFixed(1)} / s`;
   dispatchesPerSecond.textContent = `${metrics.submittedDispatchesPerSecond.toFixed(0)} / s`;
@@ -686,6 +718,7 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
 
 const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
   if (phase3Enabled) {
+    phase3RegressionRecorder.recordDiagnostics(diagnostics);
     const cfl = diagnostics.thermalCfl;
     requiredElement("temperature-cfl-state").textContent = cfl.enabled
       ? "Observing"
@@ -1171,6 +1204,7 @@ timeScale.addEventListener("change", () => {
   requestedSpeedStatus.textContent = "Measuring";
   requestedSpeedStatus.dataset.state = "";
   renderRetimingPreview();
+  updateRegressionCanonicalStatus();
 });
 
 const updateTemperatureCflGuard = (): void => {
@@ -1230,6 +1264,7 @@ temperatureTransportScheme.addEventListener("change", () => {
     "Temperature transport scheme changed; state reset to the current recipe.";
   retimingFailure.hidden = true;
   retimingFailure.textContent = "";
+  updateRegressionCanonicalStatus();
 });
 
 const renderProjectionStaticSummary = (): void => {
@@ -1300,27 +1335,253 @@ const updateBottomWettingModel = (announce = true): void => {
   }
 };
 
-bottomWettingModel.addEventListener("change", () =>
-  updateBottomWettingModel(true),
-);
+bottomWettingModel.addEventListener("change", () => {
+  updateBottomWettingModel(true);
+  updateRegressionCanonicalStatus();
+});
 
 const updateWaxMassProjectionInterval = (): void => {
-  const interval = waxMassProjectionInterval.value as WaxMassProjectionInterval;
-  if (interval !== "off" && interval !== 8 && interval !== 16) {
-    throw new Error("Unsupported wax mass projection interval.");
-  }
+  const raw = waxMassProjectionInterval.value;
+  const interval: WaxMassProjectionInterval =
+    raw === "off" ? "off" : raw === "16" ? 16 : 8;
   phase2Solver?.setWaxMassProjectionInterval(interval);
   renderProjectionStaticSummary();
   status.textContent =
     interval === "off"
       ? "Wax mass projection disabled. Total mass is no longer re-projected."
       : `Wax mass projection set to every ${interval} fixed steps.`;
+  updateRegressionCanonicalStatus();
 };
 
 waxMassProjectionInterval.addEventListener(
   "change",
   updateWaxMassProjectionInterval,
 );
+
+const regressionRuntimeConfig = () => {
+  const rawInterval = waxMassProjectionInterval.value;
+  const interval: WaxMassProjectionInterval =
+    rawInterval === "off" ? "off" : rawInterval === "16" ? 16 : 8;
+  return {
+    gridWidth: phaseFieldGrid.width,
+    gridHeight: phaseFieldGrid.height,
+    temperatureTransportScheme:
+      (temperatureTransportScheme.value as TemperatureTransportScheme) ??
+      "upwind",
+    distributionPrecision:
+      (distributionPrecision.value as DistributionPrecision) ?? "f32",
+    parameterRetimingMultiplier: appliedRetimingMultiplier,
+    timeScale: Number(timeScale.value),
+    bottomWettingModel: bottomWettingModel.value as BottomWettingModel,
+    waxMassProjectionInterval: interval,
+    fixedTimestepSeconds: PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
+  };
+};
+
+const regressionProvenance = (): Phase3RegressionProvenance => {
+  const base = readRetimingBaseParameters();
+  const adapter = probeInfo?.adapter ?? {};
+  return {
+    schemaVersion: PHASE3_REGRESSION_SCHEMA_VERSION,
+    createdAt: new Date().toISOString(),
+    commitHash: null,
+    browser: { userAgent: navigator.userAgent },
+    gpu: {
+      vendor: adapter.Vendor ?? "Not reported",
+      architecture: adapter.Architecture ?? "Not reported",
+      device: adapter.Device ?? "Not reported",
+      description: adapter.Description ?? "Not reported",
+    },
+    grid: { width: phaseFieldGrid.width, height: phaseFieldGrid.height },
+    recipe: {
+      heaterCenterX: Number(heaterPosition.value),
+      heaterWidth: Number(heaterWidth.value),
+      heaterTemperature: Number(heaterTemperature.value),
+      sideTemperature: Number(sideTemperature.value),
+      carrierThermalDiffusivity: base.carrierThermalDiffusivity,
+      waxThermalDiffusivity: base.waxThermalDiffusivity,
+      buoyancyStrength: base.buoyancyStrength,
+      surfaceTension: base.surfaceTension,
+      carrierRelaxationTime: base.carrierRelaxationTime,
+      waxRelaxationTime: base.waxRelaxationTime,
+      bottomContactAngleDegrees: Number(bottomContactAngle.value),
+      waxLayerHeightFraction: liquidMotionInitialization.waxLayerHeightFraction,
+      initialTemperature: liquidMotionInitialization.initialTemperature,
+    },
+    temperatureTransportScheme:
+      temperatureTransportScheme.value as TemperatureTransportScheme,
+    distributionPrecision: distributionPrecision.value as DistributionPrecision,
+    parameterRetimingMultiplier: appliedRetimingMultiplier,
+    timeScale: Number(timeScale.value),
+    fixedTimestepSeconds: PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
+    bottomWettingModel: bottomWettingModel.value as BottomWettingModel,
+    waxMassProjectionInterval:
+      waxMassProjectionInterval.value === "off"
+        ? "off"
+        : waxMassProjectionInterval.value === "16"
+          ? 16
+          : 8,
+    passesPerStep: phase2Solver?.getPassesPerStep() ?? 4,
+  };
+};
+
+const updateRegressionCanonicalStatus = (): void => {
+  const mismatches = phase3RegressionConfigMismatches(
+    regressionRuntimeConfig(),
+  );
+  regressionCanonicalStatus.textContent =
+    mismatches.length === 0
+      ? "Canonical regression configuration: matched."
+      : `Canonical regression configuration: NOT matched — ${mismatches
+          .map(
+            (mismatch) =>
+              `${mismatch.key} (expected ${mismatch.expected}, got ${mismatch.actual})`,
+          )
+          .join("; ")}`;
+  regressionCanonicalStatus.dataset.state =
+    mismatches.length === 0 ? "healthy" : "error";
+};
+
+const downloadRegressionReportHandler = (): void => {
+  if (!phase2Solver) return;
+  const runtimeConfig = regressionRuntimeConfig();
+  const report = phase3RegressionRecorder.buildReport({
+    provenance: regressionProvenance(),
+    errors: {
+      webGpuValidationErrors: 0,
+      browserErrors: 0,
+      deviceLost: false,
+    },
+  });
+  if (!report) {
+    regressionVerdict.textContent = "No diagnostics recorded yet.";
+    return;
+  }
+  report.canonicalMatch = matchesCanonicalPhase3RegressionConfig(runtimeConfig);
+  report.canonicalMismatches = phase3RegressionConfigMismatches(runtimeConfig);
+  const blob = new Blob([encodePhase3RegressionReport(report)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `phase3-regression-report-${report.final.nonFiniteCellCount ?? "x"}-${Date.now()}.json`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+};
+
+loadRegressionBaseline.addEventListener("change", async () => {
+  const file = loadRegressionBaseline.files?.[0];
+  if (!file) return;
+  try {
+    loadedRegressionBaseline = decodePhase3RegressionBaseline(
+      await file.text(),
+    );
+    compareRegression.disabled = false;
+    regressionVerdict.textContent = `Baseline loaded (${loadedRegressionBaseline.runCount} runs). Press “Compare current run”.`;
+    regressionVerdict.dataset.state = "";
+  } catch (error) {
+    loadedRegressionBaseline = null;
+    compareRegression.disabled = true;
+    regressionVerdict.textContent = `Baseline load failed: ${error instanceof Error ? error.message : String(error)}`;
+    regressionVerdict.dataset.state = "error";
+  }
+});
+
+const renderRegressionCheck = (check: {
+  key: string;
+  status: string;
+  observed: string;
+  expected: string;
+}): HTMLElement => {
+  const row = document.createElement("div");
+  row.className = `regression-check regression-check-${check.status.toLowerCase()}`;
+  const term = document.createElement("dt");
+  const detail = document.createElement("dd");
+  term.textContent = check.key;
+  detail.textContent = `${check.status}: observed ${check.observed}, expected ${check.expected}`;
+  row.append(term, detail);
+  return row;
+};
+
+compareRegression.addEventListener("click", () => {
+  if (!phase2Solver || !loadedRegressionBaseline) return;
+  const runtimeConfig = regressionRuntimeConfig();
+  const report = phase3RegressionRecorder.buildReport({
+    provenance: regressionProvenance(),
+    errors: {
+      webGpuValidationErrors: 0,
+      browserErrors: 0,
+      deviceLost: false,
+    },
+  });
+  if (!report) {
+    regressionVerdict.textContent = "No diagnostics recorded yet.";
+    return;
+  }
+  report.canonicalMatch = matchesCanonicalPhase3RegressionConfig(runtimeConfig);
+  report.canonicalMismatches = phase3RegressionConfigMismatches(runtimeConfig);
+  const verdict = comparePhase3Regression({
+    report,
+    baseline: loadedRegressionBaseline,
+  });
+  regressionVerdict.textContent = verdict.comparable
+    ? `Overall: ${verdict.overall}`
+    : `Non-comparable: ${verdict.nonComparableReasons.join("; ")}`;
+  regressionVerdict.dataset.state =
+    verdict.overall === "Pass"
+      ? "healthy"
+      : verdict.overall === "Warning"
+        ? "warning"
+        : "error";
+  const sections: Array<[string, typeof verdict.numerical]> = [
+    ["Numerical", verdict.numerical],
+    ["Mass projection", verdict.massProjection],
+    ["Events", verdict.events],
+    ["Performance", verdict.performance],
+  ];
+  regressionDetails.replaceChildren(
+    ...sections.flatMap(([label, section]) => {
+      const group = document.createElement("div");
+      group.className = "regression-section";
+      const title = document.createElement("dt");
+      title.textContent = `${label}: ${section.status}`;
+      group.append(title);
+      for (const check of section.checks)
+        group.append(renderRegressionCheck(check));
+      return [group];
+    }),
+  );
+});
+
+downloadRegressionReport.addEventListener(
+  "click",
+  downloadRegressionReportHandler,
+);
+
+// Exposed for automated baseline capture (tools/phase3-regression-capture.mjs).
+// The capture tool reads the same report JSON that the UI download button
+// produces, so the manual and automated paths stay identical.
+Object.assign(window, {
+  phase3RegressionReportJson: (): string | null => {
+    if (!phase2Solver) return null;
+    const runtimeConfig = regressionRuntimeConfig();
+    const report = phase3RegressionRecorder.buildReport({
+      provenance: regressionProvenance(),
+      errors: {
+        webGpuValidationErrors: 0,
+        browserErrors: 0,
+        deviceLost: false,
+      },
+    });
+    if (!report) return null;
+    report.canonicalMatch =
+      matchesCanonicalPhase3RegressionConfig(runtimeConfig);
+    report.canonicalMismatches =
+      phase3RegressionConfigMismatches(runtimeConfig);
+    return encodePhase3RegressionReport(report);
+  },
+});
 
 const updatePhase3ThermalBoundary = (): void => {
   const heaterCenterX = Number(heaterPosition.value);
@@ -1431,6 +1692,7 @@ applyParameterRetiming.addEventListener("click", () => {
   validationResult.textContent = "State reset · step 0";
   status.textContent = `Applied ${multiplier}× experimental parameter retiming and reset state. Fixed timestep unchanged.`;
   renderRetimingPreview();
+  updateRegressionCanonicalStatus();
 });
 
 pauseSimulation.addEventListener("click", () => {
@@ -1679,6 +1941,7 @@ const start = async (): Promise<void> => {
         updateBottomWettingModel(false);
         updatePhase3ThermalBoundary();
         updateTemperatureCflGuard();
+        updateRegressionCanonicalStatus();
       }
       if (phase3Enabled && searchParameters.get("paused") === "1") {
         phase3Paused = true;

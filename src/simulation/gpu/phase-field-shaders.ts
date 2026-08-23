@@ -1194,6 +1194,10 @@ struct ProjectionDiagnostics {
   unappliedResidualBits: u32,
   bottomMinimumPhiBits: u32,
   bottomCoverageBits: u32,
+  maximumCorrectionAppliedBits: u32,
+  cumulativeBottomRefillAppliedBits: u32,
+  cumulativeInterfaceTransferPositiveBits: u32,
+  cumulativeInterfaceTransferNegativeBits: u32,
 }
 
 @group(0) @binding(0) var<storage, read_write> phase: array<f32>;
@@ -1281,6 +1285,25 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     );
     diagnostics.bottomCoverageBits = bitcast<u32>(
       partial[params.finalOffset].bottomCoverage,
+    );
+    let correctionApplied = bottomRefillApplied + interfaceTransferApplied;
+    diagnostics.maximumCorrectionAppliedBits = bitcast<u32>(
+      max(
+        bitcast<f32>(diagnostics.maximumCorrectionAppliedBits),
+        abs(correctionApplied),
+      ),
+    );
+    diagnostics.cumulativeBottomRefillAppliedBits = bitcast<u32>(
+      bitcast<f32>(diagnostics.cumulativeBottomRefillAppliedBits) +
+        bottomRefillApplied,
+    );
+    diagnostics.cumulativeInterfaceTransferPositiveBits = bitcast<u32>(
+      bitcast<f32>(diagnostics.cumulativeInterfaceTransferPositiveBits) +
+        max(0.0, interfaceTransferApplied),
+    );
+    diagnostics.cumulativeInterfaceTransferNegativeBits = bitcast<u32>(
+      bitcast<f32>(diagnostics.cumulativeInterfaceTransferNegativeBits) +
+        max(0.0, -interfaceTransferApplied),
     );
   }
   if (scale <= 0.0) {
