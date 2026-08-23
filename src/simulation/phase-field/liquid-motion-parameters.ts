@@ -45,3 +45,34 @@ export const validateLiquidMotionCycleParameters = (
     );
   }
 };
+
+/**
+ * Relaxed validation for Very Low derived coefficients. These are experimental
+ * preview values, not Low-bound stability claims; they only need to be finite
+ * and physically signed correctly. Diffusivities may fall below the Low lower
+ * bound (for example the default carrier diffusivity maps 0.020 -> 0.005, and
+ * a smaller base value would go lower). Relaxation times stay above 0.5 by
+ * construction of the similarity mapping.
+ */
+export const validateDerivedLiquidMotionCycleParameters = (
+  parameters: LiquidMotionCycleParameters,
+): void => {
+  if (
+    !Number.isFinite(parameters.thermalDiffusivity) ||
+    parameters.thermalDiffusivity <= 0 ||
+    !Number.isFinite(parameters.waxThermalDiffusivity) ||
+    parameters.waxThermalDiffusivity <= 0 ||
+    !Number.isFinite(parameters.buoyancyStrength) ||
+    parameters.buoyancyStrength < 0 ||
+    !Number.isFinite(parameters.surfaceTension) ||
+    parameters.surfaceTension < 0 ||
+    !Number.isFinite(parameters.carrierRelaxationTime) ||
+    parameters.carrierRelaxationTime < 0.5 ||
+    !Number.isFinite(parameters.waxRelaxationTime) ||
+    parameters.waxRelaxationTime < 0.5
+  ) {
+    throw new Error(
+      "Very Low derived liquid-motion parameters must be finite and physically signed.",
+    );
+  }
+};

@@ -9,9 +9,17 @@
  */
 import type { DistributionPrecision } from "../gpu/distribution-precision";
 import type { BottomWettingModel } from "./bottom-wetting-boundary";
-import type { RetimingMultiplier } from "./parameter-retiming";
+import type {
+  RetimingMultiplier,
+  RetimedParameters,
+} from "./parameter-retiming";
 import type { TemperatureTransportScheme } from "../thermal/temperature-substeps";
 import type { WaxMassProjectionInterval } from "./wax-mass-projection";
+import type {
+  Phase3QualityTier,
+  VeryLowDerivedParameters,
+  VeryLowPreset,
+} from "./quality-tier";
 
 export const PHASE3_REGRESSION_SCHEMA_VERSION = 1;
 
@@ -186,6 +194,24 @@ export interface Phase3RegressionProvenance {
   bottomWettingModel: BottomWettingModel;
   waxMassProjectionInterval: WaxMassProjectionInterval;
   passesPerStep: number;
+  /** Quality tier (Low canonical or Very Low experimental). */
+  qualityTier?: Phase3QualityTier;
+  /** Very Low preset; absent or null on Low. */
+  veryLowPreset?: VeryLowPreset | null;
+  /** Spatial ratio r used by the Very Low similarity mapping. */
+  spatialRatio?: number | null;
+  /** Very Low derived coefficients; null on Low. */
+  veryLowDerived?: VeryLowDerivedParameters | null;
+  /** Resolved coefficients actually submitted to the GPU (after retiming). */
+  retimedResolved?: RetimedParameters | null;
+  /** Diffuse-interface width in cells. */
+  interfaceWidthCells?: number;
+  /** Diffuse-interface width as a domain-height fraction. */
+  interfaceWidthFraction?: number;
+  /** Assisted bottom-film pinned core cells. */
+  bottomFilmPinnedCoreCells?: number;
+  /** Assisted bottom-film transition cells. */
+  bottomFilmTransitionCells?: number | null;
 }
 
 export interface Phase3RegressionEvents {
@@ -689,6 +715,18 @@ export const comparePhase3Regression = (input: {
     report.provenance.grid.height !== baseline.provenance.grid.height
   ) {
     nonComparableReasons.push("grid dimensions differ");
+  }
+  if (
+    (report.provenance.qualityTier ?? "low") !==
+    (baseline.provenance.qualityTier ?? "low")
+  ) {
+    nonComparableReasons.push("quality tier differs");
+  }
+  if (
+    (report.provenance.veryLowPreset ?? null) !==
+    (baseline.provenance.veryLowPreset ?? null)
+  ) {
+    nonComparableReasons.push("Very Low preset differs");
   }
   if (
     report.provenance.temperatureTransportScheme !==

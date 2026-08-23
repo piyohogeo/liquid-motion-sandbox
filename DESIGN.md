@@ -258,8 +258,12 @@ bottom ghost and the mass correction they apply:
   legacy ghost and adds the same periodic global Wax mass projection.
 - **Mass projection + bottom Wax — Assisted**
   (`legacy-projection-bottom-film`) keeps the legacy ghost, adds the periodic
-  global Wax mass projection, and enforces a two-cell pinned Wax core across
-  the full bottom width with a tanh minimum film above it. The projection
+  global Wax mass projection, and enforces a pinned Wax core across the full
+  bottom width with a tanh minimum film above it. The pinned core cell count
+  and the film transition width are explicit solver parameters passed to the
+  GPU: the canonical Low tier uses a two-cell core with a six-cell transition,
+  and the Very Low experimental tier uses a one-cell core with a three-cell
+  (Similarity probe) or five-cell (Playable preview) transition. The projection
   refills the bottom film deficit first and transfers the remaining mass error
   across the interface with sign-split weights.
 
@@ -788,18 +792,101 @@ keep the adoption decision as an open technical decision.
 
 ### 9.4 Supported quality tier
 
-Only the Low grid is currently supported. Normal and higher tiers are deferred
-as future work and are not selectable.
+Low is the canonical, formal Phase 3 acceptance tier. Very Low is an
+Experimental / Numerical / Preview tier for quick visual checks and short
+performance evaluation only; it is not a substitute for Low, not a claim of
+physical similarity, and not formal mobile support.
 
-| Tier   |        Grid | Status              |
-| ------ | ----------: | ------------------- |
-| Low    |   256 × 512 | Supported (primary) |
-| Normal |  512 × 1024 | Deferred            |
-| High   |  768 × 1536 | Deferred            |
-| Ultra  | 1024 × 2048 | Deferred            |
+| Tier     |        Grid | Status                         |
+| -------- | ----------: | ------------------------------ |
+| Very Low |   128 × 256 | Experimental preview           |
+| Low      |   256 × 512 | Supported (primary, canonical) |
+| Normal   |  512 × 1024 | Deferred                       |
+| High     |  768 × 1536 | Deferred                       |
+| Ultra    | 1024 × 2048 | Deferred                       |
 
 The supported target is the 256 × 512 Low grid, 60 FPS presentation, and at
-least 60 physical steps/s on the development adapter.
+least 60 physical steps/s on the development adapter. Very Low is recorded as
+supplementary exploration/performance data and is never a Phase 3 exit
+requirement.
+
+### 9.4a Very Low experimental presets
+
+Very Low exposes two presets, selected only when the Very Low tier is active:
+`Playable preview` and `Similarity probe`. Both are clearly labelled
+Experimental / Numerical / Preview and are not presented as Low replacements,
+physical similarity, or formal mobile support. Changing tier or preset
+reinitializes all GPU resources and simulation state from the flat Wax-layer
+reset; state is never interpolated across resolutions.
+
+The spatial ratio from Low to Very Low is
+
+```text
+r = 128 / 256 = 0.5
+```
+
+At the same fixed simulation timestep, the first-order similarity mapping
+derives the Very Low coefficients from the immutable Low base parameters:
+
+```text
+tau'   = 0.5 + r^2 (tau - 0.5)
+alpha' = r^2 alpha
+M'     = r^2 M
+B'     = r B
+sigma' = r^3 sigma
+```
+
+where `tau` is the carrier/Wax relaxation time, `alpha` the carrier/Wax thermal
+diffusivity, `M` the Allen–Cahn mobility, `B` the buoyancy strength, and
+`sigma` the surface tension. For the current Low provisional values this gives
+approximately: carrier `tau` `1.00 -> 0.625`, Wax `tau` `1.50 -> 0.750`,
+carrier diffusivity `0.020 -> 0.005`, Wax diffusivity `0.100 -> 0.025`,
+buoyancy `1.50e-3 -> 7.50e-4`, surface tension `2.00e-2 -> 2.50e-3`, and
+mobility at one quarter of the Low value. These are always derived from the Low
+base and `r`; they are never hardcoded twice and the transformation never
+accumulates across preset reselection.
+
+The `sigma' = r^3` scaling is an experimental first candidate for the current
+discretization and is not claimed to be physically validated.
+
+Preset geometry (all rounded from a single cell-count rounding rule):
+
+| Preset           | Interface width | Pinned core | Film transition |
+| ---------------- | --------------: | ----------: | --------------: |
+| Similarity probe |         3 cells |      1 cell |         3 cells |
+| Playable preview |         5 cells |      1 cell |         5 cells |
+
+- **Similarity probe** keeps Low's normalized interface width, which yields a
+  3-cell interface at 128 × 256, a 1-cell pinned bottom core, and a 3-cell
+  minimum-film transition. Mass projection cadence matches canonical Low.
+- **Playable preview** prioritizes coarse-grid stability: it overrides the
+  interface width to 5 cells (changing the normalized width, so it deliberately
+  breaks similarity with Low), keeps the 1-cell pinned core and the same
+  normalized Wax amount and heater geometry, and uses a 5-cell minimum-film
+  transition.
+
+Application order is always: (1) immutable Low base parameters, (2) Very Low
+preset derivation, (3) experimental parameter retiming, then (4) the resolved
+parameters submitted to the GPU. The UI shows Low base, Very Low derived, and
+retimed resolved separately. Retiming is never accumulated onto Very Low
+derived values; every selection change recomputes from the immutable Low base.
+
+The Very Low 1-cell pinned bottom core is not equivalent to Low's 2-cell core
+and is not hidden in the UI, recipe, or diagnostics. Retiming stability limits
+on Very Low are unverified, and no claim is made that a higher retiming
+multiplier is safe on Very Low.
+
+### 9.4b Very Low numerical limitations
+
+- A 3-cell diffuse interface may be insufficient for curvature, interface
+  normal, breakup, and contact angle.
+- The 5-cell Playable preview interface changes the normalized interface
+  width, so it breaks similarity with Low by construction.
+- The Very Low 1-cell bottom core is not equivalent to Low's 2-cell core.
+- Coarse grids can increase small-blob disappearance and parasitic currents.
+- Very Low retiming stability limits are unverified.
+- The primary purpose is visual first-pass evaluation and performance
+  evaluation, not physical accuracy or Low trajectory matching.
 
 ## 10. Recipe sharing
 
@@ -952,6 +1039,17 @@ as supplementary exploration/performance data, never as Phase 3 exit
 requirements. The product requirements are not silently extended to make
 Normal mandatory.
 
+For both Low and Very Low, display FPS and physical steps/s are reported
+separately (they are not interchangeable), and GPU Capacity, GPU step time,
+field memory, and dispatch count are recorded. Very Low comparisons are
+reproducible short measurements under matched conditions: same GPU, browser,
+and display size; diagnostics and overlays matched; capture off; Upwind, f32,
+retiming `1x`; the same normalized initial condition and simulation-step
+checkpoint; and measurement after warm-up. A 4× cell-count reduction does not
+guarantee a 4× speedup; fixed dispatches, reductions, rendering, and CPU
+scheduling are also part of the comparison. Only measured values are recorded;
+expected speedups are never stated as results.
+
 ### 14.1 Provisional regression envelopes versus physical validity
 
 Physical validity and the provisional regression baseline are separate. The
@@ -979,6 +1077,14 @@ that value is rarely observed. Performance is judged separately
 per adapter fingerprint: GPU step time warning at +10% and fail at +20%, with
 GPU capacity and physical steps/s mirrored; a different GPU is never failed
 against another adapter's performance baseline.
+
+Very Low regression baselines are separate fingerprints: a Low canonical
+baseline, a Very Low Playable preview baseline, and a Very Low Similarity
+probe baseline are never compared across each other. The Low Phase 3 formal
+baseline is not applied to Very Low. Until at least three normal visual Very
+Low runs per preset have been captured and their numeric envelopes
+provisionalized, only hard failures — non-finite cells, WebGPU validation
+errors, and device loss — are automatic Fail for Very Low.
 
 ## 15. Development phases
 

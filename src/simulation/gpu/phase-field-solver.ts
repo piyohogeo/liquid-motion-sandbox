@@ -3,6 +3,7 @@ import { FixedStepClock } from "../fixed-step-clock";
 import { RequestedRateMonitor } from "../requested-rate-monitor";
 import {
   DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
+  validateDerivedLiquidMotionCycleParameters,
   validateLiquidMotionCycleParameters,
   type LiquidMotionCycleParameters,
 } from "../phase-field/liquid-motion-parameters";
@@ -58,10 +59,8 @@ import {
   type BottomWettingBoundary,
   type BottomWettingModel,
 } from "../phase-field/bottom-wetting-boundary";
-import {
-  bottomFilmTargetMass,
-  DEFAULT_BOTTOM_FILM_PINNED_CORE_CELLS,
-} from "../phase-field/bottom-film";
+import { bottomFilmTargetMass } from "../phase-field/bottom-film";
+import { LOW_BOTTOM_FILM_PINNED_CORE_CELLS } from "../phase-field/quality-tier";
 import {
   DEFAULT_WAX_MASS_PROJECTION_INTERVAL,
   isWaxMassProjectionEnabled,
@@ -236,6 +235,17 @@ export interface PhaseFieldGridSize {
   height: number;
 }
 
+/**
+ * Optional solver configuration for experimental quality tiers. The defaults
+ * reproduce the canonical Low behavior exactly.
+ */
+export interface PhaseFieldSolverOptions {
+  /** Assisted bottom-film pinned Wax core cells (Low: 2, Very Low: 1). */
+  bottomFilmPinnedCoreCells?: number;
+  /** Base Allen-Cahn mobility before parameter retiming (Very Low uses r^2 M). */
+  mobilityBase?: number;
+}
+
 export class PhaseFieldSolver {
   private readonly context: GPUCanvasContext;
   private readonly updatePipeline: GPUComputePipeline;
@@ -319,6 +329,8 @@ export class PhaseFieldSolver {
   private cycleParameters: LiquidMotionCycleParameters = {
     ...DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
   };
+  private bottomFilmPinnedCoreCells = LOW_BOTTOM_FILM_PINNED_CORE_CELLS;
+  private mobilityBase = DEFAULT_PHASE_FIELD_MOBILITY;
   private bottomWettingBoundary: BottomWettingBoundary = {
     ...DEFAULT_BOTTOM_WETTING_BOUNDARY,
   };
@@ -338,6 +350,8 @@ export class PhaseFieldSolver {
     ...DEFAULT_TEMPERATURE_TRANSPORT_SETTINGS,
   };
   private maxBacktraceDistanceLifetime = 0;
+  /** Set before an intentional destroy so the lost handler stays silent. */
+  private destroyedIntentionally = false;
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -348,7 +362,25 @@ export class PhaseFieldSolver {
     private readonly grid: PhaseFieldGridSize,
     private readonly liquidMotionInitialization: HorizontalWaxLayerParameters,
     private readonly distributionPrecision: DistributionPrecision,
+    options: PhaseFieldSolverOptions = {},
   ) {
+    if (options.bottomFilmPinnedCoreCells !== undefined) {
+      if (
+        !Number.isInteger(options.bottomFilmPinnedCoreCells) ||
+        options.bottomFilmPinnedCoreCells <= 0
+      ) {
+        throw new Error(
+          "Bottom-film pinned core cells must be a positive integer.",
+        );
+      }
+      this.bottomFilmPinnedCoreCells = options.bottomFilmPinnedCoreCells;
+    }
+    if (options.mobilityBase !== undefined) {
+      if (!Number.isFinite(options.mobilityBase) || options.mobilityBase <= 0) {
+        throw new Error("Base mobility must be finite and positive.");
+      }
+      this.mobilityBase = options.mobilityBase;
+    }
     this.clock = new FixedStepClock({
       timestepSeconds: PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
       maxStepsPerFrame:
@@ -882,6 +914,7 @@ export class PhaseFieldSolver {
     },
     liquidMotionInitialization: HorizontalWaxLayerParameters = DEFAULT_HORIZONTAL_WAX_LAYER,
     distributionPrecision: DistributionPrecision = "f32",
+    options: PhaseFieldSolverOptions = {},
   ): Promise<PhaseFieldSolver> {
     validateGridSize(grid);
     validateHorizontalWaxLayerParameters(liquidMotionInitialization);
@@ -910,6 +943,7 @@ export class PhaseFieldSolver {
       grid,
       liquidMotionInitialization,
       effectivePrecision,
+      options,
     );
     const error = await device.popErrorScope();
     if (error) {
@@ -918,7 +952,9 @@ export class PhaseFieldSolver {
     }
     device.lost.then((info) => {
       solver.stop();
-      callbacks.onDeviceLost(info.message || info.reason);
+      if (!solver.destroyedIntentionally) {
+        callbacks.onDeviceLost(info.message || info.reason);
+      }
     });
     solver.initialize();
     return solver;
@@ -965,12 +1001,47 @@ export class PhaseFieldSolver {
     this.writeFlowUniforms();
   }
 
-  setCycleParameters(update: Partial<LiquidMotionCycleParameters>): void {
+  setCycleParameters(
+    update: Partial<LiquidMotionCycleParameters>,
+    options?: { validateBounds?: boolean },
+  ): void {
     const next = { ...this.cycleParameters, ...update };
-    validateLiquidMotionCycleParameters(next);
+    if (options?.validateBounds === false) {
+      validateDerivedLiquidMotionCycleParameters(next);
+    } else {
+      validateLiquidMotionCycleParameters(next);
+    }
     this.cycleParameters = next;
     this.writeFlowUniforms();
     this.writeMaterialUniforms();
+  }
+
+  setMobilityBase(mobility: number): void {
+    if (!Number.isFinite(mobility) || mobility <= 0) {
+      throw new Error("Base mobility must be finite and positive.");
+    }
+    this.mobilityBase = mobility;
+    this.writePhaseUniforms();
+  }
+
+  getMobilityBase(): number {
+    return this.mobilityBase;
+  }
+
+  setBottomFilmPinnedCoreCells(cells: number): void {
+    if (!Number.isInteger(cells) || cells <= 0) {
+      throw new Error(
+        "Bottom-film pinned core cells must be a positive integer.",
+      );
+    }
+    this.bottomFilmPinnedCoreCells = cells;
+    this.writeProjectionUniforms();
+    this.writePhaseUniforms();
+  }
+
+  /** Raw configured pinned-core cell count, independent of the active model. */
+  getConfiguredBottomFilmPinnedCoreCells(): number {
+    return this.bottomFilmPinnedCoreCells;
   }
 
   setBottomContactAngle(contactAngleDegrees: number): void {
@@ -1127,7 +1198,7 @@ export class PhaseFieldSolver {
 
   getPhase3Recipe(): Phase3Recipe {
     return {
-      version: 8,
+      version: 9,
       bottomWettingModel: this.bottomWettingBoundary.model,
       thermalCflDiagnosticsEnabled:
         this.temperatureTransportSettings.diagnosticsEnabled,
@@ -1137,6 +1208,11 @@ export class PhaseFieldSolver {
         this.temperatureTransportSettings.manualSubsteps,
       temperatureTransportScheme: this.temperatureTransportSettings.scheme,
       waxMassProjectionInterval: this.waxMassProjectionInterval,
+      qualityTier: "low",
+      veryLowPreset: null,
+      veryLowInterfaceWidthCells: null,
+      bottomFilmPinnedCoreCells: this.getConfiguredBottomFilmPinnedCoreCells(),
+      bottomFilmTransitionCells: null,
     };
   }
 
@@ -1146,6 +1222,9 @@ export class PhaseFieldSolver {
     this.setTemperatureTransportSettings(
       temperatureTransportSettingsFromRecipe(recipe),
     );
+    if (recipe.qualityTier === "low") {
+      this.setBottomFilmPinnedCoreCells(recipe.bottomFilmPinnedCoreCells);
+    }
   }
 
   applyParameterRetimingAndReset(multiplier: number): RetimedParameters {
@@ -2155,7 +2234,7 @@ export class PhaseFieldSolver {
   private getBottomFilmPinnedCoreCells(): number {
     return this.scenario === "liquid-motion" &&
       isBottomFilmModel(this.bottomWettingBoundary.model)
-      ? DEFAULT_BOTTOM_FILM_PINNED_CORE_CELLS
+      ? this.bottomFilmPinnedCoreCells
       : 0;
   }
 
@@ -2164,6 +2243,14 @@ export class PhaseFieldSolver {
       ? this.liquidMotionInitialization.diffuseInterfaceWidthFraction *
           this.grid.height
       : 6;
+  }
+
+  getGrid(): PhaseFieldGridSize {
+    return { width: this.grid.width, height: this.grid.height };
+  }
+
+  getBottomFilmTransitionCells(): number {
+    return this.getBottomFilmInterfaceWidthCells();
   }
 
   private getGpuParameters(): PhaseFieldGpuParameters {
@@ -2181,7 +2268,7 @@ export class PhaseFieldSolver {
       waxThermalDiffusivity: this.cycleParameters.waxThermalDiffusivity,
       buoyancyStrength: this.cycleParameters.buoyancyStrength,
       surfaceTension: this.cycleParameters.surfaceTension,
-      mobility: DEFAULT_PHASE_FIELD_MOBILITY,
+      mobility: this.mobilityBase,
       heaterResponseTime: this.thermalBoundary.heaterResponseTime,
       coolingResponseTime: this.thermalBoundary.coolingResponseTime,
     };
@@ -2233,7 +2320,12 @@ export class PhaseFieldSolver {
     return `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
   }
 
-  private destroy(): void {
+  /**
+   * Releases all GPU resources. The solver is not usable afterwards. Public so
+   * that a quality-tier / grid change can fully release the previous solver.
+   */
+  destroy(): void {
+    this.destroyedIntentionally = true;
     this.stop();
     for (const buffer of [
       ...this.phaseBuffers,

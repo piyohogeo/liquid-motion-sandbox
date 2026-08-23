@@ -15,6 +15,7 @@ import {
 import {
   DEFAULT_HORIZONTAL_WAX_LAYER,
   horizontalWaxLayerParametersFromSearch,
+  type HorizontalWaxLayerParameters,
 } from "./simulation/phase-field/horizontal-layer";
 import {
   deriveRetimedParameters,
@@ -24,6 +25,19 @@ import {
   type RetimingBaseParameters,
   type RetimingMultiplier,
 } from "./simulation/phase-field/parameter-retiming";
+import {
+  DEFAULT_PHASE3_QUALITY_TIER,
+  LOW_BOTTOM_FILM_PINNED_CORE_CELLS,
+  PHASE3_QUALITY_TIER_GRIDS,
+  VERY_LOW_BOTTOM_FILM_PINNED_CORE_CELLS,
+  VERY_LOW_SPATIAL_RATIO,
+  deriveVeryLowSimilarityParameters,
+  validatePhase3QualityTier,
+  validateVeryLowPreset,
+  veryLowPresetGeometry,
+  type Phase3QualityTier,
+  type VeryLowPreset,
+} from "./simulation/phase-field/quality-tier";
 import {
   PASSES_PER_STEP,
   PROBE_HEIGHT,
@@ -245,6 +259,16 @@ const compareRegression =
   requiredElement<HTMLButtonElement>("compare-regression");
 const regressionVerdict = requiredElement<HTMLElement>("regression-verdict");
 const regressionDetails = requiredElement<HTMLElement>("regression-details");
+const qualityTier = requiredElement<HTMLSelectElement>("quality-tier");
+const veryLowPresetControl = requiredElement<HTMLElement>(
+  "very-low-preset-control",
+);
+const veryLowPreset = requiredElement<HTMLSelectElement>("very-low-preset");
+const veryLowNotice = requiredElement<HTMLElement>("very-low-notice");
+const veryLowDerivedTable = requiredElement<HTMLTableSectionElement>(
+  "very-low-derived-table",
+);
+const veryLowStatus = requiredElement<HTMLElement>("very-low-status");
 const benchmarkRecorder = new BenchmarkRecorder();
 const searchParameters = new URLSearchParams(location.search);
 const requestedSolver = searchParameters.get("solver");
@@ -272,9 +296,11 @@ const phaseFieldGrid = {
 const requestedDistributionPrecision: DistributionPrecision =
   searchParameters.get("precision") === "f16" ? "f16" : "f32";
 const requestedCase = searchParameters.get("case");
-const liquidMotionInitialization = phase3Enabled
+let liquidMotionInitialization: HorizontalWaxLayerParameters = phase3Enabled
   ? horizontalWaxLayerParametersFromSearch(searchParameters)
   : DEFAULT_HORIZONTAL_WAX_LAYER;
+const lowBaseInterfaceWidthFraction =
+  liquidMotionInitialization.diffuseInterfaceWidthFraction;
 const singlePhaseScenario: SinglePhaseScenario =
   phase1Enabled && requestedCase === "uniform-rest"
     ? "uniform-rest"
@@ -341,6 +367,8 @@ let appliedRetimingMultiplier: RetimingMultiplier = 1;
 let latestMetrics: ProbeMetrics | null = null;
 const phase3RegressionRecorder = new Phase3RegressionRecorder();
 let loadedRegressionBaseline: Phase3RegressionBaseline | null = null;
+let currentQualityTier: Phase3QualityTier = DEFAULT_PHASE3_QUALITY_TIER;
+let currentVeryLowPreset: VeryLowPreset | null = null;
 
 const setParameterPanelCollapsed = (collapsed: boolean): void => {
   appShell.classList.toggle("panel-collapsed", collapsed);
@@ -388,6 +416,94 @@ const retimingValue = (value: number, responseTime = false): string =>
       ? value.toPrecision(5)
       : value.toExponential(4);
 
+/**
+ * The coefficients that parameter retiming treats as its base. On Low this is
+ * the immutable Low base read from the UI. On Very Low it is the first-order
+ * similarity derivation from that Low base. Heater/cooling response times are
+ * not transformed by Very Low (they belong to the retiming stage only).
+ */
+const currentRetimingBase = (): RetimingBaseParameters => {
+  const lowBase = readRetimingBaseParameters();
+  if (currentQualityTier !== "very-low") return lowBase;
+  const derived = deriveVeryLowSimilarityParameters(lowBase);
+  return {
+    carrierRelaxationTime: derived.carrierRelaxationTime,
+    waxRelaxationTime: derived.waxRelaxationTime,
+    carrierThermalDiffusivity: derived.carrierThermalDiffusivity,
+    waxThermalDiffusivity: derived.waxThermalDiffusivity,
+    buoyancyStrength: derived.buoyancyStrength,
+    surfaceTension: derived.surfaceTension,
+    mobility: derived.mobility,
+    heaterResponseTime: lowBase.heaterResponseTime,
+    coolingResponseTime: lowBase.coolingResponseTime,
+  };
+};
+
+/** Applies the current Low base (or Very Low derived) coefficients to the solver. */
+const applyCycleParametersToSolver = (): void => {
+  if (!phase2Solver) return;
+  const base = currentRetimingBase();
+  phase2Solver.setCycleParameters(
+    {
+      thermalDiffusivity: base.carrierThermalDiffusivity,
+      waxThermalDiffusivity: base.waxThermalDiffusivity,
+      buoyancyStrength: base.buoyancyStrength,
+      surfaceTension: base.surfaceTension,
+      carrierRelaxationTime: base.carrierRelaxationTime,
+      waxRelaxationTime: base.waxRelaxationTime,
+    },
+    { validateBounds: currentQualityTier !== "very-low" },
+  );
+  phase2Solver.setMobilityBase(base.mobility);
+};
+
+const renderVeryLowDerived = (): void => {
+  const isVeryLow = currentQualityTier === "very-low";
+  veryLowPresetControl.hidden = !isVeryLow;
+  veryLowNotice.hidden = !isVeryLow;
+  veryLowDerivedTable.closest("table")!.hidden = !isVeryLow;
+  if (!isVeryLow) {
+    veryLowStatus.textContent = "";
+    return;
+  }
+  const lowBase = readRetimingBaseParameters();
+  const derived = deriveVeryLowSimilarityParameters(lowBase);
+  const rows: Array<[string, number, number]> = [
+    ["Carrier τ", lowBase.carrierRelaxationTime, derived.carrierRelaxationTime],
+    ["Wax τ", lowBase.waxRelaxationTime, derived.waxRelaxationTime],
+    [
+      "Carrier diffusivity",
+      lowBase.carrierThermalDiffusivity,
+      derived.carrierThermalDiffusivity,
+    ],
+    [
+      "Wax diffusivity",
+      lowBase.waxThermalDiffusivity,
+      derived.waxThermalDiffusivity,
+    ],
+    ["Buoyancy", lowBase.buoyancyStrength, derived.buoyancyStrength],
+    ["Surface tension", lowBase.surfaceTension, derived.surfaceTension],
+    ["Mobility", lowBase.mobility, derived.mobility],
+  ];
+  veryLowDerivedTable.replaceChildren(
+    ...rows.map(([label, low, veryLowValue]) => {
+      const row = document.createElement("tr");
+      const name = document.createElement("td");
+      const lowCell = document.createElement("td");
+      const derivedCell = document.createElement("td");
+      name.textContent = label;
+      lowCell.textContent = retimingValue(low);
+      derivedCell.textContent = retimingValue(veryLowValue);
+      row.append(name, lowCell, derivedCell);
+      return row;
+    }),
+  );
+  const geometry = veryLowPresetGeometry(
+    currentVeryLowPreset ?? "playable-preview",
+  );
+  veryLowStatus.textContent = `Very Low ${currentVeryLowPreset} · r=${VERY_LOW_SPATIAL_RATIO} · interface ${geometry.interfaceWidthCells} cells · pinned core ${geometry.pinnedCoreCells} cell · film transition ${geometry.transitionCells} cells. Experimental preview; not physically equivalent to Low.`;
+};
+
 const retimingWarningLabels = {
   "thermal-diffusion": "thermal diffusion explicit stability limit exceeded",
   "phase-field-mobility": "phase-field mobility stability limit exceeded",
@@ -397,7 +513,7 @@ const retimingWarningLabels = {
 } as const;
 
 const renderRetimingPreview = (): RetimedParameters => {
-  const base = readRetimingBaseParameters();
+  const base = currentRetimingBase();
   const derived = deriveRetimedParameters(base, selectedRetimingMultiplier());
   const rows: Array<[string, keyof RetimingBaseParameters, boolean?]> = [
     ["Carrier diffusivity", "carrierThermalDiffusivity"],
@@ -442,11 +558,7 @@ const renderRetimingPreview = (): RetimedParameters => {
   return derived;
 };
 
-if (phase2Enabled) {
-  if (sideLayoutEnabled) {
-    heaterPosition.value = String(initialHeaterCenterX);
-    heaterWidth.value = "0.45";
-  }
+const renderInitializationSummary = (): void => {
   requiredElement("wax-layer-height").textContent =
     `${(liquidMotionInitialization.waxLayerHeightFraction * 100).toFixed(1)}% of domain height`;
   requiredElement("initial-layer-temperature").textContent =
@@ -455,6 +567,14 @@ if (phase2Enabled) {
     `${((1 - liquidMotionInitialization.waxLayerHeightFraction) * 100).toFixed(1)}% from top`;
   requiredElement("initial-interface-width").textContent =
     `${(liquidMotionInitialization.diffuseInterfaceWidthFraction * 100).toFixed(3)}% (${(liquidMotionInitialization.diffuseInterfaceWidthFraction * phaseFieldGrid.height).toFixed(1)} cells)`;
+};
+
+if (phase2Enabled) {
+  if (sideLayoutEnabled) {
+    heaterPosition.value = String(initialHeaterCenterX);
+    heaterWidth.value = "0.45";
+  }
+  renderInitializationSummary();
   document.title = `${phase3Enabled ? "Phase 3" : "Phase 2"} | Liquid Motion Sandbox`;
   requiredElement("stage").setAttribute(
     "aria-label",
@@ -1196,13 +1316,17 @@ resetState.addEventListener("click", () => {
   retimingFailure.textContent = "";
 });
 
-timeScale.addEventListener("change", () => {
+const applyTimeScale = (): void => {
   const value = Number(timeScale.value);
   phase2Solver?.setTimeScale(value);
   timeScaleMetric.textContent = `${value}×`;
   targetSteps.textContent = `${(value * 60).toFixed(1)} / s`;
   requestedSpeedStatus.textContent = "Measuring";
   requestedSpeedStatus.dataset.state = "";
+};
+
+timeScale.addEventListener("change", () => {
+  applyTimeScale();
   renderRetimingPreview();
   updateRegressionCanonicalStatus();
 });
@@ -1299,8 +1423,10 @@ const updateBottomWettingModel = (announce = true): void => {
   phase2Solver?.setBottomWettingModel(model);
   const projectionText =
     "Experimental periodic mass projection. Total Wax mass error is re-projected onto the full-domain interface at a fixed step interval; it is not local conservation, momentum-consistent mass flux, or bottom adhesion.";
-  const filmText =
-    "Assisted/Sandbox bottom Wax film. A two-cell pinned Wax core is maintained at the bottom wall while total mass is conserved by non-locally transferring Wax between the interface and the bottom film. It is not local conservation, momentum-consistent mass flux, a contact-angle boundary, or bottom adhesion.";
+  const pinnedCoreCells =
+    phase2Solver?.getConfiguredBottomFilmPinnedCoreCells() ??
+    LOW_BOTTOM_FILM_PINNED_CORE_CELLS;
+  const filmText = `Assisted/Sandbox bottom Wax film. A ${pinnedCoreCells}-cell pinned Wax core is maintained at the bottom wall while total mass is conserved by non-locally transferring Wax between the interface and the bottom film. It is not local conservation, momentum-consistent mass flux, a contact-angle boundary, or bottom adhesion.`;
   const legacyStatus =
     "Legacy compatibility path. It preserves the previously playable floor-contact behavior and lower pass count, but is not a strict impermeable or mass-conserving wall.";
   requiredElement("bottom-wetting-model-status").textContent =
@@ -1381,6 +1507,14 @@ const regressionRuntimeConfig = () => {
 const regressionProvenance = (): Phase3RegressionProvenance => {
   const base = readRetimingBaseParameters();
   const adapter = probeInfo?.adapter ?? {};
+  const isVeryLow = currentQualityTier === "very-low";
+  const veryLowDerived = isVeryLow
+    ? deriveVeryLowSimilarityParameters(base)
+    : null;
+  const retimedBase = currentRetimingBase();
+  const geometry = isVeryLow
+    ? veryLowPresetGeometry(currentVeryLowPreset ?? "playable-preview")
+    : null;
   return {
     schemaVersion: PHASE3_REGRESSION_SCHEMA_VERSION,
     createdAt: new Date().toISOString(),
@@ -1422,6 +1556,28 @@ const regressionProvenance = (): Phase3RegressionProvenance => {
           ? 16
           : 8,
     passesPerStep: phase2Solver?.getPassesPerStep() ?? 4,
+    qualityTier: currentQualityTier,
+    veryLowPreset: currentVeryLowPreset,
+    spatialRatio: isVeryLow ? VERY_LOW_SPATIAL_RATIO : null,
+    veryLowDerived,
+    retimedResolved: deriveRetimedParameters(
+      retimedBase,
+      appliedRetimingMultiplier,
+    ),
+    interfaceWidthCells:
+      liquidMotionInitialization.diffuseInterfaceWidthFraction *
+      phaseFieldGrid.height,
+    interfaceWidthFraction:
+      liquidMotionInitialization.diffuseInterfaceWidthFraction,
+    bottomFilmPinnedCoreCells:
+      phase2Solver?.getConfiguredBottomFilmPinnedCoreCells() ??
+      (isVeryLow
+        ? VERY_LOW_BOTTOM_FILM_PINNED_CORE_CELLS
+        : LOW_BOTTOM_FILM_PINNED_CORE_CELLS),
+    bottomFilmTransitionCells:
+      phase2Solver?.getBottomFilmTransitionCells() ??
+      geometry?.transitionCells ??
+      null,
   };
 };
 
@@ -1632,14 +1788,7 @@ const updatePhase3ThermalBoundary = (): void => {
     carrierRelaxationTimeValue.toFixed(2);
   requiredElement<HTMLOutputElement>("wax-relaxation-time-value").value =
     waxRelaxationTimeValue.toFixed(2);
-  phase2Solver?.setCycleParameters({
-    thermalDiffusivity: thermalDiffusivityValue,
-    waxThermalDiffusivity: waxThermalDiffusivityValue,
-    buoyancyStrength: buoyancyStrengthValue,
-    surfaceTension: surfaceTensionValue,
-    carrierRelaxationTime: carrierRelaxationTimeValue,
-    waxRelaxationTime: waxRelaxationTimeValue,
-  });
+  applyCycleParametersToSolver();
   const contactAngleDegrees = Number(bottomContactAngle.value);
   const wettingLabel =
     contactAngleDegrees < 90
@@ -1650,7 +1799,10 @@ const updatePhase3ThermalBoundary = (): void => {
   requiredElement<HTMLOutputElement>("bottom-contact-angle-value").value =
     `${contactAngleDegrees}° — ${wettingLabel}`;
   phase2Solver?.setBottomContactAngle(contactAngleDegrees);
-  if (phase3Enabled) renderRetimingPreview();
+  if (phase3Enabled) {
+    renderRetimingPreview();
+    renderVeryLowDerived();
+  }
 };
 
 for (const control of [
@@ -1909,6 +2061,117 @@ if (!isVideoCaptureSupported(canvas)) {
   recordStatus.dataset.state = "error";
 }
 
+const callbacks = {
+  onReady: renderInfo,
+  onMetrics: renderMetrics,
+  onDiagnostics: renderDiagnostics,
+  onPhaseDiagnostics: renderPhaseDiagnostics,
+  onPhaseInstability: renderPhaseInstability,
+  onDeviceLost: (message: string) =>
+    showUnsupported(
+      `The GPU device was lost. Reload to restart the simulation. ${message}`,
+    ),
+};
+
+/**
+ * Recreates the solver for the selected quality tier and Very Low preset. A
+ * grid or preset change never interpolates or carries the previous state to a
+ * new resolution: the new solver starts from the flat Wax-layer reset.
+ */
+const applyTierChange = async (): Promise<void> => {
+  if (!phase3Enabled) return;
+  const tier = qualityTier.value;
+  validatePhase3QualityTier(tier);
+  const preset =
+    tier === "very-low" ? (veryLowPreset.value as VeryLowPreset) : null;
+  if (tier === "very-low") validateVeryLowPreset(preset);
+
+  const previousTier = currentQualityTier;
+  currentQualityTier = tier;
+  currentVeryLowPreset = preset;
+
+  const grid = PHASE3_QUALITY_TIER_GRIDS[tier];
+  phaseFieldGrid.width = grid.width;
+  phaseFieldGrid.height = grid.height;
+  runtime.width = grid.width;
+  runtime.height = grid.height;
+  liquidMotionInitialization = {
+    ...liquidMotionInitialization,
+    diffuseInterfaceWidthFraction:
+      tier === "very-low" && preset
+        ? veryLowPresetGeometry(preset).interfaceWidthFraction
+        : lowBaseInterfaceWidthFraction,
+  };
+  requiredElement("stage").style.setProperty(
+    "--simulation-aspect-ratio",
+    `${grid.width} / ${grid.height}`,
+  );
+
+  const pinnedCoreCells =
+    tier === "very-low"
+      ? VERY_LOW_BOTTOM_FILM_PINNED_CORE_CELLS
+      : LOW_BOTTOM_FILM_PINNED_CORE_CELLS;
+  const mobilityBase =
+    tier === "very-low"
+      ? deriveVeryLowSimilarityParameters(readRetimingBaseParameters()).mobility
+      : DEFAULT_PHASE_FIELD_MOBILITY;
+
+  const previousSolver = phase2Solver;
+  const wasPaused = phase3Paused;
+  phase2Solver = null;
+  previousSolver?.destroy();
+  phase3RegressionRecorder.reset();
+  phase3Paused = false;
+
+  try {
+    phase2Solver = await PhaseFieldSolver.create(
+      canvas,
+      callbacks,
+      phaseFieldScenario,
+      phaseFieldGrid,
+      liquidMotionInitialization,
+      requestedDistributionPrecision,
+      { bottomFilmPinnedCoreCells: pinnedCoreCells, mobilityBase },
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    showUnsupported(`The WebGPU workload could not restart: ${message}`);
+    return;
+  }
+
+  updateBottomWettingModel(false);
+  updatePhase3ThermalBoundary();
+  updateTemperatureCflGuard();
+  phase2Solver.applyParameterRetimingAndReset(appliedRetimingMultiplier);
+  applyTimeScale();
+  phase2Solver.setPaused(wasPaused);
+  phase3Paused = wasPaused;
+  pauseSimulation.textContent = wasPaused ? "Resume" : "Pause";
+  pauseSimulation.setAttribute("aria-pressed", String(wasPaused));
+  stepSimulation.disabled = !wasPaused;
+
+  renderInitializationSummary();
+  renderVeryLowDerived();
+  updateRegressionCanonicalStatus();
+  renderProjectionStaticSummary();
+
+  status.textContent =
+    tier === "very-low"
+      ? `Switched to Very Low 128×256 (${preset}). GPU resources and simulation state were reinitialized from the flat Wax layer; no state was interpolated across resolutions. Very Low derived coefficients applied (r=${VERY_LOW_SPATIAL_RATIO}); retiming ${appliedRetimingMultiplier}× applies on top.`
+      : `Switched back to Low 256×512 canonical. GPU resources and simulation state were reinitialized from the flat Wax layer; Low base parameters restored.`;
+  validationResult.textContent = "State reset · step 0";
+
+  phase2Solver.start();
+  void previousTier;
+};
+
+qualityTier.addEventListener("change", () => {
+  void applyTierChange();
+});
+veryLowPreset.addEventListener("change", () => {
+  if (currentQualityTier === "very-low") void applyTierChange();
+});
+
 const start = async (): Promise<void> => {
   if (!("gpu" in navigator)) {
     showUnsupported(
@@ -1916,17 +2179,6 @@ const start = async (): Promise<void> => {
     );
     return;
   }
-  const callbacks = {
-    onReady: renderInfo,
-    onMetrics: renderMetrics,
-    onDiagnostics: renderDiagnostics,
-    onPhaseDiagnostics: renderPhaseDiagnostics,
-    onPhaseInstability: renderPhaseInstability,
-    onDeviceLost: (message: string) =>
-      showUnsupported(
-        `The GPU device was lost. Reload to restart the simulation. ${message}`,
-      ),
-  };
   try {
     if (phase2Enabled) {
       phase2Solver = await PhaseFieldSolver.create(
@@ -1942,6 +2194,7 @@ const start = async (): Promise<void> => {
         updatePhase3ThermalBoundary();
         updateTemperatureCflGuard();
         updateRegressionCanonicalStatus();
+        renderVeryLowDerived();
       }
       if (phase3Enabled && searchParameters.get("paused") === "1") {
         phase3Paused = true;

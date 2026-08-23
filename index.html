@@ -179,6 +179,41 @@
               second. This does not increase the numerical timestep or change
               the recipe physics.
             </p>
+            <h3>Quality tier</h3>
+            <label>
+              Grid / quality tier
+              <select id="quality-tier">
+                <option value="low" selected>Low 256×512 — Canonical</option>
+                <option value="very-low">
+                  Very Low 128×256 — Experimental
+                </option>
+              </select>
+            </label>
+            <label id="very-low-preset-control" hidden>
+              Very Low preset
+              <select id="very-low-preset">
+                <option value="playable-preview" selected>
+                  Playable preview
+                </option>
+                <option value="similarity-probe">Similarity probe</option>
+              </select>
+            </label>
+            <p id="very-low-notice" class="control-status" hidden>
+              Experimental 128×256 preview for visual and performance
+              evaluation. Coarse interface, curvature, wetting, breakup, and
+              detachment can differ materially from Low.
+            </p>
+            <table class="retiming-table" hidden>
+              <thead>
+                <tr>
+                  <th>Parameter</th>
+                  <th>Low base</th>
+                  <th>Very Low derived</th>
+                </tr>
+              </thead>
+              <tbody id="very-low-derived-table"></tbody>
+            </table>
+            <p id="very-low-status" class="control-status"></p>
             <h3>Experimental numerical sandbox</h3>
             <label>
               D2Q9 storage precision (experimental)
