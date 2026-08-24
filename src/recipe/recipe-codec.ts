@@ -19,8 +19,14 @@ import {
   type RgbColor,
   type VisualSettings,
 } from "./visual-settings";
+import {
+  INITIAL_PERTURBATION_MODES,
+  PERTURBATION_AMPLITUDE_CHOICES,
+  type InitialPerturbationMode,
+  type PerturbationAmplitude,
+} from "../simulation/phase-field/seeded-thermal";
 
-export const SHARE_RECIPE_SCHEMA_VERSION = 1;
+export const SHARE_RECIPE_SCHEMA_VERSION = 2;
 
 export type ShareMode = "sandbox" | "physical" | "assisted" | "visual";
 export type ProceduralInitPreset = "flat-wax-layer";
@@ -82,6 +88,10 @@ export interface ShareNumericalParameters {
 export interface ShareSimulationSetup {
   seed: number;
   proceduralInitPreset: ProceduralInitPreset;
+  /** Initial-temperature asymmetry mode. Schema v1 migrates to "off". */
+  initialPerturbationMode: InitialPerturbationMode;
+  /** Initial-temperature asymmetry amplitude (0 when mode is "off"). */
+  initialPerturbationAmplitude: PerturbationAmplitude;
   qualityTier: ShareQualityTier;
   veryLowPreset: ShareVeryLowPreset | null;
   physical: SharePhysicalParameters;
@@ -89,7 +99,7 @@ export interface ShareSimulationSetup {
 }
 
 export interface ShareRecipe {
-  schemaVersion: 1;
+  schemaVersion: 2;
   featureFlags: number;
   mode: ShareMode;
   setup: ShareSimulationSetup;
@@ -166,12 +176,14 @@ export const DEFAULT_SHARE_NUMERICAL: ShareNumericalParameters = {
 };
 
 export const DEFAULT_SHARE_RECIPE: ShareRecipe = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   featureFlags: 0,
   mode: "sandbox",
   setup: {
     seed: 1,
     proceduralInitPreset: "flat-wax-layer",
+    initialPerturbationMode: "off",
+    initialPerturbationAmplitude: 0,
     qualityTier: "low",
     veryLowPreset: null,
     physical: DEFAULT_SHARE_PHYSICAL,
@@ -674,6 +686,28 @@ const validateNumerical = (numerical: ShareNumericalParameters): void => {
   assertInRange(numerical.thermalCflTarget, 0.5, 1, "thermal CFL target");
 };
 
+const validatePerturbation = (setup: ShareSimulationSetup): void => {
+  validateEnum(
+    INITIAL_PERTURBATION_MODES,
+    setup.initialPerturbationMode,
+    "initial perturbation mode",
+  );
+  validateEnum(
+    PERTURBATION_AMPLITUDE_CHOICES,
+    setup.initialPerturbationAmplitude,
+    "initial perturbation amplitude",
+  );
+  const base = setup.physical.initialTemperature;
+  if (
+    base - setup.initialPerturbationAmplitude < 0 ||
+    base + setup.initialPerturbationAmplitude > 1
+  ) {
+    throw new Error(
+      "Recipe is invalid: initial perturbation amplitude pushes temperature outside [0, 1].",
+    );
+  }
+};
+
 const validateVisual = (visual: VisualSettings): void => {
   assertRgbChannel(visual.carrierColor.r, "carrier color red");
   assertRgbChannel(visual.carrierColor.g, "carrier color green");
@@ -742,6 +776,7 @@ const validateShareRecipe = (recipe: ShareRecipe): void => {
   }
 
   validatePhysical(setup.physical);
+  validatePerturbation(setup);
   validateNumerical(setup.numerical);
   validateVisual(recipe.visual);
 };
@@ -768,6 +803,22 @@ const encodeBits = (recipe: ShareRecipe, includeVisual: boolean): string => {
       : encodeEnum(VERY_LOW_PRESETS, setup.veryLowPreset, "Very Low preset") +
           1,
     2,
+  );
+  writer.write(
+    encodeEnum(
+      INITIAL_PERTURBATION_MODES,
+      setup.initialPerturbationMode,
+      "initial perturbation mode",
+    ),
+    1,
+  );
+  writer.write(
+    encodeEnum(
+      PERTURBATION_AMPLITUDE_CHOICES,
+      setup.initialPerturbationAmplitude,
+      "initial perturbation amplitude",
+    ),
+    3,
   );
 
   const numerical = setup.numerical;
@@ -859,7 +910,7 @@ const decodeBits = (
 
   const reader = new BitReader(body);
   const schemaVersion = reader.read(4);
-  if (schemaVersion !== SHARE_RECIPE_SCHEMA_VERSION) {
+  if (schemaVersion !== 1 && schemaVersion !== SHARE_RECIPE_SCHEMA_VERSION) {
     throw new Error(
       `Unsupported recipe schema version: ${String(schemaVersion)}.`,
     );
@@ -903,6 +954,29 @@ const decodeBits = (
     throw new Error(
       "Recipe is invalid: Very Low tier requires a Very Low preset.",
     );
+  }
+
+  // Seeded-thermal perturbation fields exist only in schema v2. A schema v1
+  // payload explicitly migrates to mode "off" with zero amplitude, so existing
+  // public URLs never acquire seed-dependent asymmetry.
+  let initialPerturbationMode: InitialPerturbationMode;
+  let initialPerturbationAmplitude: PerturbationAmplitude;
+  if (schemaVersion === 1) {
+    initialPerturbationMode = "off";
+    initialPerturbationAmplitude = 0;
+  } else {
+    const perturbationModeIndex = reader.read(1);
+    initialPerturbationMode =
+      INITIAL_PERTURBATION_MODES[perturbationModeIndex] ?? "off";
+    if (INITIAL_PERTURBATION_MODES[perturbationModeIndex] === undefined) {
+      throw new Error("Initial perturbation mode is out of range.");
+    }
+    const amplitudeIndex = reader.read(3);
+    initialPerturbationAmplitude =
+      PERTURBATION_AMPLITUDE_CHOICES[amplitudeIndex] ?? 0;
+    if (PERTURBATION_AMPLITUDE_CHOICES[amplitudeIndex] === undefined) {
+      throw new Error("Initial perturbation amplitude is out of range.");
+    }
   }
 
   const timeScaleIndex = reader.read(4);
@@ -952,12 +1026,14 @@ const decodeBits = (
   }
 
   const recipe: ShareRecipe = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     featureFlags,
     mode,
     setup: {
       seed,
       proceduralInitPreset,
+      initialPerturbationMode,
+      initialPerturbationAmplitude,
       qualityTier,
       veryLowPreset,
       physical,

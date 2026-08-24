@@ -54,4 +54,19 @@ export const integerSeedFrom = (value: string): number => {
   return hashSeedString(trimmed);
 };
 
+/**
+ * Strict decimal unsigned-32-bit parser for the seed UI. Returns `null` for
+ * anything that is not a plain non-negative decimal integer in
+ * `0..4294967295` (surrounding whitespace is tolerated). Unlike
+ * `integerSeedFrom`, it never wraps, hashes, or remaps the input to a
+ * different seed, so a rejected value must not be committed.
+ */
+export const strictUint32SeedFrom = (value: string): number | null => {
+  const trimmed = value.trim();
+  if (!/^[0-9]+$/.test(trimmed)) return null;
+  const numeric = Number(trimmed);
+  if (!Number.isSafeInteger(numeric) || numeric > 0xffffffff) return null;
+  return numeric;
+};
+
 export const DEFAULT_SEED = 1;

@@ -185,6 +185,51 @@ a 6-cell interface and Normal uses a 12-cell interface while preserving the
 same normalized geometry. These values, including finite and bounded checks,
 are validated before the WebGPU adapter/device and field buffers are requested.
 
+#### 5.8.1 Seeded thermal asymmetry (Experimental)
+
+The integer seed may optionally initialize a small, smooth temperature
+asymmetry. It must never perturb the Wax geometry: `phi` remains exactly
+row-uniform according to the planar formula above, velocity and net momentum
+start at zero, and the D2Q9 populations start at rest equilibrium. Wax amount,
+interface position and width, heater geometry, boundary values, and physical
+coefficients are unchanged. The canonical Phase 3 initial condition and all
+schema-version-1 recipes keep this feature `Off`.
+
+For cell-center normalized coordinates `x,y in (0,1)`, the Experimental
+`Seeded thermal` mode uses
+
+```text
+T(x,y) = T0 + A E(x,y) Nseed(x,y)
+E(x,y) = 16 x(1-x) y(1-y)
+Nseed(x,y) = 0.5 [Pseed(x,y) - Pseed(1-x,y)].
+```
+
+The envelope is zero at every wall and at most one in the interior. The
+antisymmetric construction adds no net heat for paired cell centers, apart
+from floating-point rounding, while providing a deterministic left/right
+symmetry-breaking perturbation. It is an initial condition only and applies no
+ongoing noise or force.
+
+`Pseed` is resolution-independent smooth noise sampled from a fixed `8 x 16`
+control lattice in normalized domain coordinates. Generate that lattice on the
+CPU in row-major order with the specified unsigned 32-bit SplitMix32 generator,
+map samples to `[-1,1)`, and evaluate it with bilinear interpolation. Do not use
+`Math.random`, per-cell white noise, shader/vendor-dependent random functions,
+or a resolution-dependent random sequence. Low and Very Low therefore sample
+the same normalized pattern rather than unrelated grids.
+
+The initial candidate amplitude is `A = 0.002`. Validation probes compare
+`Off`, `0.00025`, `0.0005`, `0.001`, `0.002`, and `0.004`. Encoding and runtime
+validation require a finite non-negative amplitude and require both `T0 - A`
+and `T0 + A` to remain inside the supported temperature range. Seeded thermal
+initialization remains Experimental and is not the no-URL Product default until
+human multi-seed comparison shows useful symmetry breaking without materially
+increasing fragmentation, stopping modes, or numerical failures.
+
+For the provisional regression baseline, a `Seeded thermal` run is
+non-canonical: the canonical configuration requires this mode to be `Off`, so a
+seeded run is non-comparable against an `Off` baseline (see Section 7.5).
+
 The provisional Phase 3 Sandbox recipe uses heater center `0.50`, heater width
 `0.70`, heater temperature `1.00`, fixed heater/cooling response, side
 temperature `0.40`, carrier/Wax thermal diffusivity `0.020/0.100`, buoyancy
@@ -381,10 +426,24 @@ Initial tools:
 - Reset simulation fields to the current recipe's initial state while preserving
   all current parameters, time scale, and pause state
 - Reset parameters and state by reloading the current recipe/URL defaults
-- Reroll seed while preserving parameters
+- Apply seed and reset
+- Reroll seed and reset
 - Tilt or temporarily reverse gravity
 
 Later tools may add obstacles, wetting regions, multiple sources, and shake impulses. Arbitrary painted fields are not part of a compact shared recipe unless represented procedurally.
+
+The initial-condition controls expose `Initial asymmetry` as `Off` or `Seeded
+thermal - Experimental`, an unsigned 32-bit `Seed`, the perturbation
+`Amplitude`, `Apply seed and reset`, and `Reroll seed and reset`. Editing seed or
+amplitude changes pending UI state only; it must not mutate a running field.
+The Seed input accepts only a plain decimal integer in `0..4294967295`; any
+other value (signs, fractions, text, or out-of-range numbers) shows a
+validation error and is rejected without committing a new seed or resetting the
+simulation — it is never wrapped or hashed to a different value. `Reroll seed`
+draws uniformly from the full uint32 range via `crypto.getRandomValues`, not
+from a reduced range. Both apply actions perform a complete deterministic state
+reset. When the mode is `Off`, the UI explicitly states that changing the seed
+has no effect on the initial field.
 
 ### 7.4 Diagnostics
 
@@ -509,7 +568,8 @@ verify that selecting a diagnostics profile does not alter simulation fields.
 
 Phase 3 also exposes a **provisional regression baseline** flow. A canonical
 run (Low 256 × 512, Upwind, f32, retiming `1x`, Time scale `x64`, Assisted
-bottom Wax film at 16-step projection) downloads a versioned regression report
+bottom Wax film at 16-step projection, initial perturbation mode `Off`)
+downloads a versioned regression report
 containing:
 
 - **Provenance**: baseline schema version, creation time, commit hash when
@@ -546,6 +606,18 @@ simulation. Finalization also records explicit human review of the visible
 upward excursion, neck, separation, and separation motion phase; human review
 cannot override a hard numerical failure. See Performance acceptance for the
 provisional envelope rules.
+
+The canonical comparison requires the initial perturbation mode to be `Off`.
+A `Seeded thermal` run therefore never matches the canonical configuration and
+is non-comparable against an `Off` baseline: its initial temperature field
+differs even when the grid, transport, precision, retiming, and boundary
+settings otherwise match. Two `Seeded thermal` runs are comparable only when
+both carry a complete provenance — a finite, supported perturbation amplitude
+and an unsigned 32-bit seed — and their amplitudes and seeds match. A missing
+or invalid amplitude/seed is treated as non-comparable (`seeded perturbation
+provenance is incomplete`) and is never defaulted; a mode missing from an old
+report still migrates to `Off`. Multi-seed evaluation is a separate, explicit
+evaluation type rather than the single-envelope comparison.
 
 The report and baseline schema is version 2. Version 1 payloads decode by
 migration: the legacy `riseStep` is copied to `postSeparationRiseStep`, new
@@ -1101,7 +1173,8 @@ A recipe contains:
 - schema version and feature flags;
 - mode;
 - integer seed;
-- procedural initial-condition preset;
+- procedural initial-condition preset, perturbation mode, and perturbation
+  amplitude;
 - physical parameters;
 - numerical parameters;
 - serializable boundary/heater configuration;
@@ -1148,7 +1221,7 @@ UI wording should say “replay this setup,” not “restore this exact moment.
 
 ### 10.3 Codec wire format
 
-The public Share codec is schema version 1 and is independent of the internal
+The public Share codec is schema version 2 and is independent of the internal
 Phase 3 recipe and the regression report. It is a fixed-field-order bit-packed
 blob followed by a 32-bit **CRC32 (IEEE 802.3)** of every preceding byte, then
 Base64URL-encoded. A leading `hasVisual` flag selects the full Share payload
@@ -1160,6 +1233,9 @@ Field order and quantization:
 - 4-bit schema version, 8-bit feature flags, 2-bit mode, 1-bit `hasVisual`;
 - 32-bit unsigned integer seed (`0..4294967295`); 2-bit procedural-init preset;
 - 1-bit quality tier, 2-bit Very Low preset;
+- 1-bit initial-perturbation mode (`off` or `seeded-thermal`), 3-bit
+  initial-perturbation amplitude (an index into the six allowed amplitudes
+  `0, 0.00025, 0.0005, 0.001, 0.002, 0.004`; raw indexes `6..7` are rejected);
 - 4-bit time-scale index, 2-bit retiming index, 1-bit transport scheme,
   1-bit distribution precision, 2-bit bottom-wetting model, 2-bit projection
   interval, 1-bit thermal-CFL guard, 1-bit substep mode, 3-bit manual substeps,
@@ -1183,11 +1259,22 @@ same invariant validator before any bit packing: it rejects non-finite or
 out-of-range numbers (rather than clamping them), non-integer or out-of-range
 seeds, unknown enum values, invalid boolean flags, contact angles outside
 `5..165` or off the 5° grid, and tier/preset combinations that are inconsistent
-(Low must carry no preset; Very Low must carry one). Version 1 has no prior
-version, so no migration fixture exists yet; future versions keep an explicit
-migration registry. Derived values (retiming, Very Low similarity) are never
-stored: the codec stores base values plus the multiplier/preset and re-derives
-on load.
+(Low must carry no preset; Very Low must carry one). Derived values (retiming,
+Very Low similarity) are never stored: the codec stores base values plus the
+multiplier/preset and re-derives on load.
+
+Schema version 2 activates seeded thermal initialization by adding
+`initialPerturbationMode` (`off` or `seeded-thermal`) and
+`initialPerturbationAmplitude` (a 3-bit index into the six allowed amplitudes)
+to the setup section; these fields are physical/numerical setup, not visual
+settings. Version 2 encoding validates the mode, finite amplitude, supported
+amplitude/temperature bounds (`T0 - A` and `T0 + A` must remain inside the
+supported temperature range), and unsigned 32-bit seed before packing. Version
+1 remains decodable and migrates explicitly to mode `off` and amplitude `0`, so
+existing public URLs reproduce their previous planar initial state without
+silently acquiring seed-dependent asymmetry. Both full Share and Copy setup
+parameters include the version-2 fields, and both are covered by migration
+fixtures and malformed-boundary tests.
 
 ## 11. Capture and sharing
 
@@ -1250,6 +1337,19 @@ Automatic media attachment requires platform authentication/integration and is o
 - Thermal-convection reference case where appropriate.
 - No-slip and thermal-boundary cases.
 - Recipe round trips and migration fixtures.
+- Seeded initialization is deterministic: the same seed, amplitude, tier, and
+  preset reproduce the same initial temperature field or checksum.
+- Distinct representative seeds produce distinct initial temperature fields,
+  while `phi`, Wax mass, velocity, momentum, and all boundary values remain
+  identical to the unperturbed planar initialization.
+- Seeded perturbation has approximately zero net thermal sum, remains finite
+  and bounded, is zero at the walls, and has matching normalized structure
+  across Low and Very Low sampling.
+- The seeded-thermal configuration is validated at the solver boundary (the
+  constructor and the atomic `setSeededThermal` setter) with the same rules as
+  the recipe codec: an unknown mode, a non-finite/unsupported/out-of-range
+  amplitude, or a seed outside unsigned 32-bit range is rejected, and a rejected
+  setter call leaves the previous committed configuration unchanged.
 
 ### 13.2 Runtime cases
 
@@ -1273,6 +1373,11 @@ Automatic media attachment requires platform authentication/integration and is o
 - Validation governor options (5/10/15/30/50 ms and Maximum throughput): each
   option changes execution pacing only, reports its active value, remains out
   of shared recipes, and retains the finite in-flight submission bound.
+- Experimental seeded initialization is reviewed across multiple fixed seeds
+  and amplitudes for symmetry breaking, fragmentation, stopping modes, mass
+  drift, non-finite detection, and sustained default-recipe behavior. Reports
+  record seed, perturbation mode, and amplitude; human perceptual comparison is
+  required before promotion to a Product default.
 
 ### 13.3 Browser/GPU matrix
 

@@ -119,7 +119,13 @@ import {
   type RgbColor,
   type VisualSettings,
 } from "./recipe/visual-settings";
-import { DEFAULT_SEED, integerSeedFrom, SplitMix32 } from "./recipe/prng";
+import { DEFAULT_SEED, strictUint32SeedFrom } from "./recipe/prng";
+import {
+  PERTURBATION_AMPLITUDE_CHOICES,
+  validatePerturbationAmplitude,
+  type InitialPerturbationMode,
+  type PerturbationAmplitude,
+} from "./simulation/phase-field/seeded-thermal";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -352,7 +358,19 @@ const copySetupParameters = requiredElement<HTMLButtonElement>(
 const openXComposer = requiredElement<HTMLButtonElement>("open-x-composer");
 const saveScreenshot = requiredElement<HTMLButtonElement>("save-screenshot");
 const seedInput = requiredElement<HTMLInputElement>("seed-input");
+const seedInputStatus = requiredElement<HTMLElement>("seed-input-status");
 const rerollSeedButton = requiredElement<HTMLButtonElement>("reroll-seed");
+const initialPerturbationModeSelect = requiredElement<HTMLSelectElement>(
+  "initial-perturbation-mode",
+);
+const initialPerturbationAmplitudeSelect = requiredElement<HTMLSelectElement>(
+  "initial-perturbation-amplitude",
+);
+const applySeedResetButton =
+  requiredElement<HTMLButtonElement>("apply-seed-reset");
+const initialAsymmetryStatus = requiredElement<HTMLElement>(
+  "initial-asymmetry-status",
+);
 const shareStatus = requiredElement<HTMLElement>("share-status");
 const recordFps = requiredElement<HTMLSelectElement>("record-fps");
 const recordDuration = requiredElement<HTMLSelectElement>("record-duration");
@@ -517,6 +535,14 @@ let currentVeryLowPreset: VeryLowPreset | null = defaultVeryLowPreset;
 let currentVisualSettings: VisualSettings = { ...DEFAULT_VISUAL_SETTINGS };
 let currentSeed = DEFAULT_SEED;
 /**
+ * Seeded thermal asymmetry: an Experimental deterministic initial-temperature
+ * perturbation. Product no-URL default and Phase 3 canonical stay "off". The
+ * seed is shared with the recipe seed; the amplitude/mode are physical setup
+ * and are serialized in Share schema v2.
+ */
+let initialPerturbationMode: InitialPerturbationMode = "off";
+let initialPerturbationAmplitude: PerturbationAmplitude = 0;
+/**
  * Latched runtime device failure (device loss or failed solver recreation).
  * Cleared only by a successful device/solver recreation or a page reload.
  * Distinct from the non-finite fatal instability, which a state reset recovers.
@@ -588,12 +614,14 @@ const applyVisualSettings = (settings: VisualSettings): void => {
 
 /** Builds the shareable recipe from the current UI and solver state. */
 const readCurrentShareRecipe = (): ShareRecipe => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   featureFlags: 0,
   mode: "sandbox",
   setup: {
     seed: currentSeed,
     proceduralInitPreset: "flat-wax-layer",
+    initialPerturbationMode: initialPerturbationMode,
+    initialPerturbationAmplitude: initialPerturbationAmplitude,
     qualityTier: currentQualityTier,
     veryLowPreset: currentVeryLowPreset,
     physical: {
@@ -2011,6 +2039,7 @@ const regressionRuntimeConfig = () => {
     bottomWettingModel: bottomWettingModel.value as BottomWettingModel,
     waxMassProjectionInterval: interval,
     fixedTimestepSeconds: PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
+    initialPerturbationMode: initialPerturbationMode,
   };
 };
 
@@ -2079,6 +2108,9 @@ const regressionProvenance = (): Phase3RegressionProvenance => {
       phaseFieldGrid.height,
     interfaceWidthFraction:
       liquidMotionInitialization.diffuseInterfaceWidthFraction,
+    seed: currentSeed,
+    initialPerturbationMode: initialPerturbationMode,
+    initialPerturbationAmplitude: initialPerturbationAmplitude,
     bottomFilmPinnedCoreCells:
       phase2Solver?.getConfiguredBottomFilmPinnedCoreCells() ??
       (isVeryLow
@@ -2792,6 +2824,9 @@ const syncReinitControlsDisabled = (): void => {
   waxMassProjectionInterval.disabled = stale;
   seedInput.disabled = stale;
   rerollSeedButton.disabled = stale;
+  initialPerturbationModeSelect.disabled = stale;
+  initialPerturbationAmplitudeSelect.disabled = stale;
+  applySeedResetButton.disabled = stale;
   applyParameterRetiming.disabled = stale;
   resetState.disabled = stale;
   pointerTool.disabled = stale;
@@ -2902,6 +2937,12 @@ const performTierChange = async (): Promise<void> => {
         mobilityBase,
         diagnosticsProfile,
         interactiveGpuBudgetMilliseconds: governorBudgetMilliseconds,
+        computeInitialChecksums: import.meta.env.DEV,
+        seededThermal: {
+          mode: initialPerturbationMode,
+          amplitude: initialPerturbationAmplitude,
+          seed: currentSeed,
+        },
       },
     );
     // A fresh device was acquired successfully: clear any prior hard failure.
@@ -3020,6 +3061,13 @@ const reflectSharedRecipeInitialState = (recipe: ShareRecipe): void => {
   };
   currentSeed = recipe.setup.seed;
   seedInput.value = String(recipe.setup.seed);
+  initialPerturbationMode = recipe.setup.initialPerturbationMode;
+  initialPerturbationAmplitude = recipe.setup.initialPerturbationAmplitude;
+  initialPerturbationModeSelect.value = initialPerturbationMode;
+  initialPerturbationAmplitudeSelect.value = String(
+    initialPerturbationAmplitude,
+  );
+  updateInitialAsymmetryStatus();
   requiredElement("stage").style.setProperty(
     "--simulation-aspect-ratio",
     `${grid.width} / ${grid.height}`,
@@ -3030,6 +3078,18 @@ const applySetupToSolver = (recipe: ShareRecipe): void => {
   const setup = recipe.setup;
   currentSeed = setup.seed;
   seedInput.value = String(setup.seed);
+  initialPerturbationMode = setup.initialPerturbationMode;
+  initialPerturbationAmplitude = setup.initialPerturbationAmplitude;
+  initialPerturbationModeSelect.value = initialPerturbationMode;
+  initialPerturbationAmplitudeSelect.value = String(
+    initialPerturbationAmplitude,
+  );
+  updateInitialAsymmetryStatus();
+  phase2Solver?.setSeededThermal({
+    mode: initialPerturbationMode,
+    amplitude: initialPerturbationAmplitude,
+    seed: currentSeed,
+  });
 
   heaterPosition.value = String(setup.physical.heaterCenterX);
   heaterWidth.value = String(setup.physical.heaterWidth);
@@ -3181,12 +3241,72 @@ saveScreenshot.addEventListener("click", () => {
   }, "image/png");
 });
 
-rerollSeedButton.addEventListener("click", () => {
-  if (deviceFailureController.isFailed) return;
-  currentSeed =
-    (new SplitMix32(Date.now() & 0xffffffff).nextUint32() % 0x7fffffff) + 1;
-  seedInput.value = String(currentSeed);
+const readPendingPerturbation = (): {
+  mode: InitialPerturbationMode;
+  amplitude: PerturbationAmplitude;
+} => {
+  const mode = initialPerturbationModeSelect.value;
+  if (mode !== "off" && mode !== "seeded-thermal") {
+    throw new Error("Unsupported initial asymmetry mode.");
+  }
+  const amplitude = Number(initialPerturbationAmplitudeSelect.value);
+  if (
+    !PERTURBATION_AMPLITUDE_CHOICES.includes(amplitude as PerturbationAmplitude)
+  ) {
+    throw new Error("Unsupported initial perturbation amplitude.");
+  }
+  validatePerturbationAmplitude(
+    amplitude,
+    liquidMotionInitialization.initialTemperature,
+  );
+  return {
+    mode,
+    amplitude: amplitude as PerturbationAmplitude,
+  };
+};
+
+const updateInitialAsymmetryStatus = (): void => {
+  initialAsymmetryStatus.textContent =
+    initialPerturbationModeSelect.value === "off"
+      ? "Off: changing the seed does not affect the initial field."
+      : "Seeded thermal — Experimental: the seed determines a small initial temperature asymmetry. Wax geometry is unchanged.";
+};
+
+const SEED_RANGE_ERROR = "Seed must be an integer from 0 to 4294967295.";
+
+const showSeedInputError = (): void => {
+  seedInputStatus.textContent = SEED_RANGE_ERROR;
+  seedInputStatus.dataset.state = "error";
+  seedInput.setAttribute("aria-invalid", "true");
+};
+
+const clearSeedInputError = (): void => {
+  seedInputStatus.textContent = "";
+  seedInputStatus.dataset.state = "";
+  seedInput.removeAttribute("aria-invalid");
+};
+
+/**
+ * Commits the pending seed/mode/amplitude and performs a complete state reset.
+ * The seed argument is already validated to be a uint32. Refused (at the
+ * handler level, not just via `disabled`) while a device failure or in-flight
+ * tier change blocks reinitialization.
+ */
+const commitSeededThermalAndReset = (seed: number): void => {
+  if (deviceFailureController.isFailed || tierChangeRunning) return;
+  const pending = readPendingPerturbation();
+  currentSeed = seed;
+  seedInput.value = String(seed);
+  clearSeedInputError();
+  initialPerturbationMode = pending.mode;
+  initialPerturbationAmplitude = pending.amplitude;
+  updateInitialAsymmetryStatus();
   const solver = phase2Solver;
+  solver?.setSeededThermal({
+    mode: pending.mode,
+    amplitude: pending.amplitude,
+    seed,
+  });
   if (solver) {
     solver.resetState();
     phase3RegressionRecorder.reset();
@@ -3195,15 +3315,47 @@ rerollSeedButton.addEventListener("click", () => {
     syncSimulationControls();
     resetValidationDisplay();
   }
-  reportShareStatus(
-    `New seed ${currentSeed}. The flat Wax layer is unchanged.`,
-    "healthy",
-  );
+  updateRegressionCanonicalStatus();
+  status.textContent = "Initial condition applied and simulation state reset.";
+  status.dataset.state = "";
+  syncViewportDisplay(phase3Paused ? "paused" : "running");
+};
+
+rerollSeedButton.addEventListener("click", () => {
+  if (deviceFailureController.isFailed || tierChangeRunning) return;
+  const values = new Uint32Array(1);
+  crypto.getRandomValues(values);
+  const seed = values[0] ?? 1;
+  commitSeededThermalAndReset(seed);
+  reportShareStatus(`New seed ${currentSeed} applied.`, "healthy");
+});
+
+applySeedResetButton.addEventListener("click", () => {
+  if (deviceFailureController.isFailed || tierChangeRunning) return;
+  const parsed = strictUint32SeedFrom(seedInput.value);
+  if (parsed === null) {
+    // Reject without mutating the committed state or the running simulation.
+    showSeedInputError();
+    return;
+  }
+  commitSeededThermalAndReset(parsed);
+  reportShareStatus(`Seed ${currentSeed} applied.`, "healthy");
+});
+
+initialPerturbationModeSelect.addEventListener("change", () => {
+  // Pending only: never mutates a running field.
+  updateInitialAsymmetryStatus();
 });
 
 seedInput.addEventListener("change", () => {
-  currentSeed = integerSeedFrom(seedInput.value);
-  seedInput.value = String(currentSeed);
+  // Pending only: validate the displayed seed without committing it.
+  const parsed = strictUint32SeedFrom(seedInput.value);
+  if (parsed === null) {
+    showSeedInputError();
+  } else {
+    clearSeedInputError();
+    seedInput.value = String(parsed);
+  }
 });
 
 paletteSelect.addEventListener("change", () => {
@@ -3269,6 +3421,12 @@ const start = async (): Promise<void> => {
           mobilityBase: tierMobilityBase(currentQualityTier),
           diagnosticsProfile,
           interactiveGpuBudgetMilliseconds: governorBudgetMilliseconds,
+          computeInitialChecksums: import.meta.env.DEV,
+          seededThermal: {
+            mode: initialPerturbationMode,
+            amplitude: initialPerturbationAmplitude,
+            seed: currentSeed,
+          },
         },
       );
       deviceFailureController.attemptRecovery(true);
@@ -3380,6 +3538,26 @@ if (import.meta.env.DEV) {
       PhaseFieldSolver["getSubmissionGovernorInfo"]
     > | null {
       return phase2Solver?.getSubmissionGovernorInfo() ?? null;
+    },
+    /** FNV-1a fingerprint of the initial temperature field (test only). */
+    getInitialTemperatureChecksum(): number | null {
+      return phase2Solver?.getInitialTemperatureChecksum() ?? null;
+    },
+    /** FNV-1a fingerprint of the initial phase field (test only). */
+    getInitialPhaseChecksum(): number | null {
+      return phase2Solver?.getInitialPhaseChecksum() ?? null;
+    },
+    /** Committed seeded-thermal config (mode/amplitude/seed). */
+    getSeededThermalConfig(): {
+      mode: "off" | "seeded-thermal";
+      amplitude: number;
+      seed: number;
+    } {
+      return {
+        mode: initialPerturbationMode,
+        amplitude: initialPerturbationAmplitude,
+        seed: currentSeed,
+      };
     },
     /**
      * Synthesizes a sustained performance shortfall so the requested-vs-

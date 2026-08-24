@@ -15,6 +15,7 @@ import type {
 } from "./parameter-retiming";
 import type { TemperatureTransportScheme } from "../thermal/temperature-substeps";
 import type { WaxMassProjectionInterval } from "./wax-mass-projection";
+import { isValidPerturbationAmplitude } from "./seeded-thermal";
 import type {
   Phase3QualityTier,
   VeryLowDerivedParameters,
@@ -57,6 +58,8 @@ export interface CanonicalPhase3RegressionConfig {
   bottomWettingModel: BottomWettingModel;
   waxMassProjectionInterval: WaxMassProjectionInterval;
   fixedTimestepSeconds: number;
+  /** Canonical initial-temperature asymmetry mode is `off`. */
+  initialPerturbationMode: "off" | "seeded-thermal";
 }
 
 export const CANONICAL_PHASE3_REGRESSION_CONFIG: CanonicalPhase3RegressionConfig =
@@ -70,6 +73,7 @@ export const CANONICAL_PHASE3_REGRESSION_CONFIG: CanonicalPhase3RegressionConfig
     bottomWettingModel: "legacy-projection-bottom-film",
     waxMassProjectionInterval: 16,
     fixedTimestepSeconds: 1 / 60,
+    initialPerturbationMode: "off",
   };
 
 export interface Phase3RegressionConfigMismatch {
@@ -92,6 +96,7 @@ export const phase3RegressionConfigMismatches = (
     ["bottomWettingModel", "bottom wetting model"],
     ["waxMassProjectionInterval", "wax mass projection interval"],
     ["fixedTimestepSeconds", "fixed timestep"],
+    ["initialPerturbationMode", "initial perturbation mode"],
   ];
   return entries
     .filter(([key]) => runtime[key] !== canonical[key])
@@ -215,6 +220,12 @@ export interface Phase3RegressionProvenance {
   bottomFilmPinnedCoreCells?: number;
   /** Assisted bottom-film transition cells. */
   bottomFilmTransitionCells?: number | null;
+  /** Recipe seed (unsigned 32-bit). */
+  seed?: number;
+  /** Initial-temperature asymmetry mode. */
+  initialPerturbationMode?: "off" | "seeded-thermal" | null;
+  /** Initial-temperature asymmetry amplitude. */
+  initialPerturbationAmplitude?: number | null;
 }
 
 /**
@@ -1133,6 +1144,44 @@ export const comparePhase3Regression = (input: {
     baseline.provenance.waxMassProjectionInterval
   ) {
     nonComparableReasons.push("mass projection interval differs");
+  }
+
+  // Seeded thermal asymmetry changes the initial temperature field, so a run
+  // is only comparable to a baseline with the same mode. For two seeded runs,
+  // amplitude and seed must both be present and valid (a missing or invalid
+  // field is never defaulted) and must match; a multi-seed evaluation is a
+  // separate, explicit evaluation type.
+  const reportPerturbationMode =
+    report.provenance.initialPerturbationMode ?? "off";
+  const baselinePerturbationMode =
+    baseline.provenance.initialPerturbationMode ?? "off";
+  if (reportPerturbationMode !== baselinePerturbationMode) {
+    nonComparableReasons.push("initial perturbation mode differs");
+  } else if (reportPerturbationMode === "seeded-thermal") {
+    const reportAmplitude = report.provenance.initialPerturbationAmplitude;
+    const baselineAmplitude = baseline.provenance.initialPerturbationAmplitude;
+    const reportSeed = report.provenance.seed;
+    const baselineSeed = baseline.provenance.seed;
+    const validSeed = (value: unknown): value is number =>
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 0 &&
+      value <= 0xffffffff;
+    if (
+      !isValidPerturbationAmplitude(reportAmplitude) ||
+      !isValidPerturbationAmplitude(baselineAmplitude) ||
+      !validSeed(reportSeed) ||
+      !validSeed(baselineSeed)
+    ) {
+      nonComparableReasons.push("seeded perturbation provenance is incomplete");
+    } else {
+      if (reportAmplitude !== baselineAmplitude) {
+        nonComparableReasons.push("initial perturbation amplitude differs");
+      }
+      if (reportSeed !== baselineSeed) {
+        nonComparableReasons.push("initial perturbation seed differs");
+      }
+    }
   }
 
   // Unconditional failures independent of the envelope.

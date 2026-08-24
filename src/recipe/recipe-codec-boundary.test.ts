@@ -103,10 +103,11 @@ const rebuildWithExtraByte = (payload: string, extraByte: number): string => {
 };
 
 /**
- * Schema v1 bit layout, MSB-first, matching the codec's BitWriter/BitReader
- * ordering. Offsets are zero-based bit positions within the body.
+ * Schema v2 bit layout, MSB-first, matching the codec's BitWriter/BitReader
+ * ordering. Offsets are zero-based bit positions within the body. Schema v1 is
+ * identical except it omits the two initial-perturbation fields.
  */
-const V1_BITS = {
+const BITS = {
   schemaVersion: { offset: 0, width: 4 },
   featureFlags: { offset: 4, width: 8 },
   mode: { offset: 12, width: 2 },
@@ -115,23 +116,25 @@ const V1_BITS = {
   initPreset: { offset: 47, width: 2 },
   qualityTier: { offset: 49, width: 1 },
   veryLowPreset: { offset: 50, width: 2 },
-  timeScale: { offset: 52, width: 4 },
-  retimingMultiplier: { offset: 56, width: 2 },
-  temperatureTransportScheme: { offset: 58, width: 1 },
-  distributionPrecision: { offset: 59, width: 1 },
-  bottomWettingModel: { offset: 60, width: 2 },
-  projectionInterval: { offset: 62, width: 2 },
-  thermalCflEnabled: { offset: 64, width: 1 },
-  temperatureSubstepsMode: { offset: 65, width: 1 },
-  temperatureSubsteps: { offset: 66, width: 3 },
-  thermalCflTarget: { offset: 69, width: 8 },
-  contactAngle: { offset: 181, width: 6 },
+  initialPerturbationMode: { offset: 52, width: 1 },
+  initialPerturbationAmplitude: { offset: 53, width: 3 },
+  timeScale: { offset: 56, width: 4 },
+  retimingMultiplier: { offset: 60, width: 2 },
+  temperatureTransportScheme: { offset: 62, width: 1 },
+  distributionPrecision: { offset: 63, width: 1 },
+  bottomWettingModel: { offset: 64, width: 2 },
+  projectionInterval: { offset: 66, width: 2 },
+  thermalCflEnabled: { offset: 68, width: 1 },
+  temperatureSubstepsMode: { offset: 69, width: 1 },
+  temperatureSubsteps: { offset: 70, width: 3 },
+  thermalCflTarget: { offset: 73, width: 8 },
+  contactAngle: { offset: 185, width: 6 },
 } as const;
 
-/** Logical bit length of a setup-only body (227 bits + 5 zero padding bits). */
-const SETUP_ONLY_BITS = 227;
-/** Logical bit length of a full Share body (355 bits + 5 zero padding bits). */
-const VISUAL_BITS = 355;
+/** Logical bit length of a setup-only body (231 bits + 1 zero padding bit). */
+const SETUP_ONLY_BITS = 231;
+/** Logical bit length of a full Share body (359 bits + 1 zero padding bit). */
+const VISUAL_BITS = 359;
 
 describe("seed validation", () => {
   it.each([0, 1, 0x7fffffff, 0x80000000, 0xffffffff])(
@@ -177,8 +180,8 @@ describe("contact angle validation", () => {
       const payload = encodeSetupParameters(recipe());
       const malformed = rebuildWithBits(
         payload,
-        V1_BITS.contactAngle.offset,
-        V1_BITS.contactAngle.width,
+        BITS.contactAngle.offset,
+        BITS.contactAngle.width,
         index,
       );
       expect(() => decodeShareRecipe(malformed)).toThrow("contact angle");
@@ -332,8 +335,8 @@ describe("quality tier and Very Low preset combinations", () => {
     const payload = encodeSetupParameters(recipe());
     const malformed = rebuildWithBits(
       payload,
-      V1_BITS.veryLowPreset.offset,
-      V1_BITS.veryLowPreset.width,
+      BITS.veryLowPreset.offset,
+      BITS.veryLowPreset.width,
       3,
     );
     expect(() => decodeShareRecipe(malformed)).toThrow("Very Low preset");
@@ -553,8 +556,8 @@ describe("raw index rejection", () => {
     const payload = encodeSetupParameters(recipe());
     const malformed = rebuildWithBits(
       payload,
-      V1_BITS.initPreset.offset,
-      V1_BITS.initPreset.width,
+      BITS.initPreset.offset,
+      BITS.initPreset.width,
       index,
     );
     expect(() => decodeShareRecipe(malformed)).toThrow("initialization preset");
@@ -565,8 +568,8 @@ describe("raw index rejection", () => {
     const payload = encodeSetupParameters(recipe());
     const malformed = rebuildWithBits(
       payload,
-      V1_BITS.timeScale.offset,
-      V1_BITS.timeScale.width,
+      BITS.timeScale.offset,
+      BITS.timeScale.width,
       index,
     );
     expect(() => decodeShareRecipe(malformed)).toThrow("Time scale");
@@ -577,8 +580,8 @@ describe("raw index rejection", () => {
     const payload = encodeSetupParameters(recipe());
     const malformed = rebuildWithBits(
       payload,
-      V1_BITS.projectionInterval.offset,
-      V1_BITS.projectionInterval.width,
+      BITS.projectionInterval.offset,
+      BITS.projectionInterval.width,
       3,
     );
     expect(() => decodeShareRecipe(malformed)).toThrow("projection interval");
@@ -589,20 +592,20 @@ describe("raw index rejection", () => {
     const payload = encodeSetupParameters(recipe());
     const malformed = rebuildWithBits(
       payload,
-      V1_BITS.temperatureSubsteps.offset,
-      V1_BITS.temperatureSubsteps.width,
+      BITS.temperatureSubsteps.offset,
+      BITS.temperatureSubsteps.width,
       7,
     );
     expect(() => decodeShareRecipe(malformed)).toThrow("substeps");
     expect(() => decodeShareRecipe(malformed)).not.toThrow("checksum");
   });
 
-  it.each([0, 2, 15])("rejects schema version raw value %d", (version) => {
+  it.each([0, 3, 15])("rejects schema version raw value %d", (version) => {
     const payload = encodeSetupParameters(recipe());
     const malformed = rebuildWithBits(
       payload,
-      V1_BITS.schemaVersion.offset,
-      V1_BITS.schemaVersion.width,
+      BITS.schemaVersion.offset,
+      BITS.schemaVersion.width,
       version,
     );
     expect(() => decodeShareRecipe(malformed)).toThrow("schema version");
@@ -613,8 +616,8 @@ describe("raw index rejection", () => {
     const payload = encodeSetupParameters(recipe());
     const malformed = rebuildWithBits(
       payload,
-      V1_BITS.featureFlags.offset,
-      V1_BITS.featureFlags.width,
+      BITS.featureFlags.offset,
+      BITS.featureFlags.width,
       1,
     );
     expect(() => decodeShareRecipe(malformed)).toThrow("feature flags");
@@ -623,25 +626,19 @@ describe("raw index rejection", () => {
 });
 
 describe("non-zero padding bits", () => {
-  it.each([SETUP_ONLY_BITS, SETUP_ONLY_BITS + 4])(
-    "rejects non-zero setup-only padding at bit %d",
-    (bit) => {
-      const payload = encodeSetupParameters(recipe());
-      const malformed = rebuildWithBits(payload, bit, 1, 1);
-      expect(() => decodeShareRecipe(malformed)).toThrow("padding");
-      expect(() => decodeShareRecipe(malformed)).not.toThrow("checksum");
-    },
-  );
+  it("rejects non-zero setup-only padding", () => {
+    const payload = encodeSetupParameters(recipe());
+    const malformed = rebuildWithBits(payload, SETUP_ONLY_BITS, 1, 1);
+    expect(() => decodeShareRecipe(malformed)).toThrow("padding");
+    expect(() => decodeShareRecipe(malformed)).not.toThrow("checksum");
+  });
 
-  it.each([VISUAL_BITS, VISUAL_BITS + 4])(
-    "rejects non-zero visual Share padding at bit %d",
-    (bit) => {
-      const payload = encodeShareRecipe(recipe());
-      const malformed = rebuildWithBits(payload, bit, 1, 1);
-      expect(() => decodeShareRecipe(malformed)).toThrow("padding");
-      expect(() => decodeShareRecipe(malformed)).not.toThrow("checksum");
-    },
-  );
+  it("rejects non-zero visual Share padding", () => {
+    const payload = encodeShareRecipe(recipe());
+    const malformed = rebuildWithBits(payload, VISUAL_BITS, 1, 1);
+    expect(() => decodeShareRecipe(malformed)).toThrow("padding");
+    expect(() => decodeShareRecipe(malformed)).not.toThrow("checksum");
+  });
 });
 
 describe("trailing bytes", () => {
@@ -660,16 +657,89 @@ describe("trailing bytes", () => {
 });
 
 describe("canonical schema v1 compatibility", () => {
-  const CANONICAL_PAYLOAD =
+  const CANONICAL_V1_PAYLOAD =
     "EAIAAAACAgoGZAF___VQAAAJ75Xof_hH1GaoVQOkiF_0iKOkiF2MPKAIEAAAgn5_KQ";
+  const CANONICAL_V1_SETUP = "EAAAAAACAgoGZAF___VQAAAJ75Xof_hH1GaoVQDzyVNP";
 
-  it("decodes a known canonical v1 payload unchanged", () => {
-    const decoded = decodeShareRecipe(CANONICAL_PAYLOAD);
-    expect(decoded.setup.seed).toBe(DEFAULT_SHARE_RECIPE.setup.seed);
-    expect(decoded.setup).toEqual(DEFAULT_SHARE_RECIPE.setup);
+  it("decodes a known canonical v1 payload with explicit off migration", () => {
+    const decoded = decodeShareRecipe(CANONICAL_V1_PAYLOAD);
+    expect(decoded.schemaVersion).toBe(2);
+    expect(decoded.setup.seed).toBe(1);
+    expect(decoded.setup.initialPerturbationMode).toBe("off");
+    expect(decoded.setup.initialPerturbationAmplitude).toBe(0);
+    expect(decoded.setup.physical).toEqual(DEFAULT_SHARE_RECIPE.setup.physical);
+    expect(decoded.setup.numerical).toEqual(
+      DEFAULT_SHARE_RECIPE.setup.numerical,
+    );
   });
 
-  it("re-encodes the canonical recipe to the same payload", () => {
-    expect(encodeShareRecipe(DEFAULT_SHARE_RECIPE)).toBe(CANONICAL_PAYLOAD);
+  it("decodes the canonical v1 setup-only payload", () => {
+    const decoded = decodeShareRecipe(CANONICAL_V1_SETUP);
+    expect(decoded.setup.initialPerturbationMode).toBe("off");
+    expect(decoded.setup.initialPerturbationAmplitude).toBe(0);
+  });
+
+  it("re-encodes a migrated v1 recipe to a stable v2 payload", () => {
+    const migrated = decodeShareRecipe(CANONICAL_V1_PAYLOAD);
+    const reencoded = encodeShareRecipe(migrated);
+    expect(decodeShareRecipe(reencoded).setup).toEqual(migrated.setup);
+  });
+});
+
+describe("schema v2 seeded thermal perturbation", () => {
+  it("round-trips the seeded-thermal mode and amplitude", () => {
+    const original = recipe();
+    original.setup.initialPerturbationMode = "seeded-thermal";
+    original.setup.initialPerturbationAmplitude = 0.002;
+    const decoded = decodeShareRecipe(encodeShareRecipe(original));
+    expect(decoded.setup.initialPerturbationMode).toBe("seeded-thermal");
+    expect(decoded.setup.initialPerturbationAmplitude).toBe(0.002);
+  });
+
+  it.each([0, 0.00025, 0.0005, 0.001, 0.002, 0.004])(
+    "round-trips amplitude %s",
+    (amplitude) => {
+      const original = recipe();
+      original.setup.initialPerturbationMode = "seeded-thermal";
+      original.setup.initialPerturbationAmplitude = amplitude as never;
+      const decoded = decodeShareRecipe(encodeShareRecipe(original));
+      expect(decoded.setup.initialPerturbationAmplitude).toBe(amplitude);
+    },
+  );
+
+  it("rejects an unknown perturbation mode", () => {
+    const original = recipe();
+    original.setup.initialPerturbationMode =
+      "bogus" as unknown as ShareRecipe["setup"]["initialPerturbationMode"];
+    expect(() => encodeShareRecipe(original)).toThrow("perturbation mode");
+  });
+
+  it("rejects an unknown perturbation amplitude", () => {
+    const original = recipe();
+    original.setup.initialPerturbationAmplitude =
+      0.003 as unknown as ShareRecipe["setup"]["initialPerturbationAmplitude"];
+    expect(() => encodeShareRecipe(original)).toThrow("perturbation amplitude");
+  });
+
+  it("rejects an amplitude that pushes temperature out of range", () => {
+    const original = recipe();
+    original.setup.physical.initialTemperature = 0.999;
+    original.setup.initialPerturbationMode = "seeded-thermal";
+    original.setup.initialPerturbationAmplitude = 0.004;
+    expect(() => encodeShareRecipe(original)).toThrow("outside [0, 1]");
+  });
+
+  it.each([6, 7])("rejects raw perturbation amplitude index %d", (index) => {
+    const payload = encodeSetupParameters(recipe());
+    const malformed = rebuildWithBits(
+      payload,
+      BITS.initialPerturbationAmplitude.offset,
+      BITS.initialPerturbationAmplitude.width,
+      index,
+    );
+    expect(() => decodeShareRecipe(malformed)).toThrow(
+      "perturbation amplitude",
+    );
+    expect(() => decodeShareRecipe(malformed)).not.toThrow("checksum");
   });
 });

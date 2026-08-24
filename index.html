@@ -848,6 +848,16 @@
               <button id="open-x-composer" type="button">Open in X</button>
               <button id="save-screenshot" type="button">Save PNG</button>
             </div>
+            <h3>Initial asymmetry</h3>
+            <label>
+              Initial asymmetry
+              <select id="initial-perturbation-mode">
+                <option value="off" selected>Off</option>
+                <option value="seeded-thermal">
+                  Seeded thermal — Experimental
+                </option>
+              </select>
+            </label>
             <label>
               Seed
               <input
@@ -857,7 +867,29 @@
                 value="1"
               />
             </label>
-            <button id="reroll-seed" type="button">Reroll seed</button>
+            <p id="seed-input-status" class="control-status"></p>
+            <label>
+              Amplitude
+              <select id="initial-perturbation-amplitude">
+                <option value="0">0</option>
+                <option value="0.00025">0.00025</option>
+                <option value="0.0005">0.0005</option>
+                <option value="0.001">0.001</option>
+                <option value="0.002" selected>0.002</option>
+                <option value="0.004">0.004</option>
+              </select>
+            </label>
+            <div class="capture-controls">
+              <button id="apply-seed-reset" type="button">
+                Apply seed and reset
+              </button>
+              <button id="reroll-seed" type="button">
+                Reroll seed and reset
+              </button>
+            </div>
+            <p id="initial-asymmetry-status" class="control-status">
+              Off: changing the seed does not affect the initial field.
+            </p>
             <p id="share-status" class="control-status">
               Replay this setup (not an exact trajectory).
             </p>

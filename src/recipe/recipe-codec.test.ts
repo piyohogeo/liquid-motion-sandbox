@@ -21,7 +21,7 @@ describe("recipe codec", () => {
     original.setup.numerical.retimingMultiplier = 2;
     original.setup.numerical.distributionPrecision = "f16";
     const decoded = decodeShareRecipe(encodeShareRecipe(original));
-    expect(decoded.schemaVersion).toBe(1);
+    expect(decoded.schemaVersion).toBe(2);
     expect(decoded.setup).toEqual(original.setup);
     // Colors quantize to 8 bits/channel, so they round-trip within 1/255.
     expect(decoded.visual.carrierColor.r).toBeCloseTo(

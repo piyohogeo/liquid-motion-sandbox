@@ -24,6 +24,12 @@ import {
   validateHorizontalWaxLayerParameters,
   type HorizontalWaxLayerParameters,
 } from "../phase-field/horizontal-layer";
+import {
+  createSeededThermalTemperature,
+  DEFAULT_SEEDED_THERMAL_CONFIG,
+  validateSeededThermalConfig,
+  type SeededThermalConfig,
+} from "../phase-field/seeded-thermal";
 import { analyzeCompactInterfaceRows } from "../phase-field/interface-diagnostics";
 import {
   RETIMED_DIAGNOSTIC_STEP_INTERVAL,
@@ -307,6 +313,15 @@ export interface PhaseFieldSolverOptions {
    * execution state; never serialized in a recipe.
    */
   interactiveGpuBudgetMilliseconds?: number | null;
+  /** Deterministic initial-temperature asymmetry (off by default). */
+  seededThermal?: SeededThermalConfig;
+  /**
+   * Compute FNV-1a fingerprints of the initial phase/temperature fields for
+   * tests. Defaults to off; also enabled automatically under the `validation`
+   * diagnostics profile. Production Product keeps this off so resets do not
+   * scan multi-MiB field buffers on the CPU.
+   */
+  computeInitialChecksums?: boolean;
 }
 
 export class PhaseFieldSolver {
@@ -370,6 +385,7 @@ export class PhaseFieldSolver {
   private readonly clock: FixedStepClock;
   private readonly governor: SubmissionGovernor;
   private readonly diagnosticsProfile: DiagnosticsProfile;
+  private readonly computeInitialChecksums: boolean;
   private phaseSourceIndex: 0 | 1 = 0;
   private temperatureSourceIndex: 0 | 1 = 0;
   private animationFrame = 0;
@@ -402,6 +418,13 @@ export class PhaseFieldSolver {
   };
   private bottomFilmPinnedCoreCells = LOW_BOTTOM_FILM_PINNED_CORE_CELLS;
   private mobilityBase = DEFAULT_PHASE_FIELD_MOBILITY;
+  private seededThermal: SeededThermalConfig = {
+    ...DEFAULT_SEEDED_THERMAL_CONFIG,
+  };
+  /** FNV-1a over the initial temperature field (Validation/test diagnostics). */
+  private initialTemperatureChecksum: number | null = null;
+  /** FNV-1a over the initial phase field (Validation/test diagnostics). */
+  private initialPhaseChecksum: number | null = null;
   private bottomWettingBoundary: BottomWettingBoundary = {
     ...DEFAULT_BOTTOM_WETTING_BOUNDARY,
   };
@@ -453,7 +476,17 @@ export class PhaseFieldSolver {
       }
       this.mobilityBase = options.mobilityBase;
     }
+    if (options.seededThermal !== undefined) {
+      validateSeededThermalConfig(
+        options.seededThermal,
+        this.liquidMotionInitialization.initialTemperature,
+      );
+      this.seededThermal = { ...options.seededThermal };
+    }
     this.diagnosticsProfile = options.diagnosticsProfile ?? "validation";
+    this.computeInitialChecksums =
+      options.computeInitialChecksums === true ||
+      this.diagnosticsProfile === "validation";
     const maxStepsPerFrame =
       scenario === "liquid-motion" || scenario === "sessile-droplet"
         ? PHASE3_MAX_STEPS_PER_FRAME
@@ -1259,6 +1292,21 @@ export class PhaseFieldSolver {
   }
 
   /**
+   * Changes the deterministic initial-temperature asymmetry. Takes effect on
+   * the next `resetState()` (which re-runs initialization); it never mutates a
+   * running field directly.
+   */
+  setSeededThermal(config: SeededThermalConfig): void {
+    // Validate before replacing: a rejected config must leave the current
+    // committed configuration untouched (atomic setter).
+    validateSeededThermalConfig(
+      config,
+      this.liquidMotionInitialization.initialTemperature,
+    );
+    this.seededThermal = { ...config };
+  }
+
+  /**
    * Changes the per-frame GPU responsiveness budget at runtime. `null`
    * selects maximum throughput. Ephemeral execution pacing only; it never
    * changes the fixed timestep, recipe physics, retiming, or quality tier.
@@ -1600,6 +1648,16 @@ export class PhaseFieldSolver {
     for (const buffer of this.distributionBuffers) {
       this.device.queue.writeBuffer(buffer, 0, distributionWrite);
     }
+    const seededTemperature =
+      this.scenario === "liquid-motion" &&
+      this.seededThermal.mode === "seeded-thermal"
+        ? createSeededThermalTemperature(
+            this.grid.width,
+            this.grid.height,
+            this.liquidMotionInitialization.initialTemperature,
+            this.seededThermal,
+          )
+        : null;
     const temperature = new Float32Array(phase.length);
     for (let y = 0; y < this.grid.height; y += 1) {
       const vertical = y / (this.grid.height - 1);
@@ -1611,7 +1669,8 @@ export class PhaseFieldSolver {
             : this.scenario === "controlled-fall"
               ? 0.5 - 0.1 * (phase[cell] ?? 0)
               : this.scenario === "liquid-motion"
-                ? this.liquidMotionInitialization.initialTemperature
+                ? (seededTemperature?.[cell] ??
+                  this.liquidMotionInitialization.initialTemperature)
                 : this.scenario === "thermal-flow-advection"
                   ? Math.min(
                       1,
@@ -1628,6 +1687,28 @@ export class PhaseFieldSolver {
     }
     for (const buffer of this.temperatureBuffers) {
       this.device.queue.writeBuffer(buffer, 0, temperature);
+    }
+    if (this.computeInitialChecksums) {
+      // FNV-1a over the f32 bytes: a cheap deterministic fingerprint of the
+      // initial temperature field for Validation/tests. Test-only diagnostics.
+      let checksum = 0x811c9dc5;
+      const temperatureBytes = new Uint8Array(temperature.buffer);
+      for (const byte of temperatureBytes) {
+        checksum ^= byte;
+        checksum = Math.imul(checksum, 0x01000193);
+      }
+      this.initialTemperatureChecksum = checksum >>> 0;
+
+      let phaseChecksum = 0x811c9dc5;
+      const phaseBytes = new Uint8Array(phase.buffer);
+      for (const byte of phaseBytes) {
+        phaseChecksum ^= byte;
+        phaseChecksum = Math.imul(phaseChecksum, 0x01000193);
+      }
+      this.initialPhaseChecksum = phaseChecksum >>> 0;
+    } else {
+      this.initialTemperatureChecksum = null;
+      this.initialPhaseChecksum = null;
     }
     if (this.temperatureCflStatisticsBuffer !== null) {
       this.device.queue.writeBuffer(
@@ -2680,6 +2761,16 @@ export class PhaseFieldSolver {
 
   getGrid(): PhaseFieldGridSize {
     return { width: this.grid.width, height: this.grid.height };
+  }
+
+  /** FNV-1a fingerprint of the most recent initial temperature field. */
+  getInitialTemperatureChecksum(): number | null {
+    return this.initialTemperatureChecksum;
+  }
+
+  /** FNV-1a fingerprint of the most recent initial phase field. */
+  getInitialPhaseChecksum(): number | null {
+    return this.initialPhaseChecksum;
   }
 
   /** Diagnostic snapshot of the submission governor and step accounting. */

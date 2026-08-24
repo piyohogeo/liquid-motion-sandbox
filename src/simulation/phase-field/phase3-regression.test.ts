@@ -168,6 +168,20 @@ describe("Phase 3 regression canonical configuration", () => {
       "distributionPrecision",
     ]);
   });
+
+  it("lists the perturbation mode as a mismatch for a seeded-thermal run", () => {
+    const mismatches = phase3RegressionConfigMismatches({
+      ...CANONICAL_PHASE3_REGRESSION_CONFIG,
+      initialPerturbationMode: "seeded-thermal",
+    });
+    expect(mismatches.map((m) => m.key)).toEqual(["initialPerturbationMode"]);
+    expect(
+      matchesCanonicalPhase3RegressionConfig({
+        ...CANONICAL_PHASE3_REGRESSION_CONFIG,
+        initialPerturbationMode: "seeded-thermal",
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("Phase 3 regression report/baseline encoding", () => {
@@ -555,6 +569,193 @@ describe("Phase 3 regression verdict", () => {
     });
     expect(verdict.comparable).toBe(false);
     expect(verdict.overall).toBe("Unavailable");
+  });
+
+  it("marks a seeded-thermal report non-comparable against an Off baseline", () => {
+    const verdict = comparePhase3Regression({
+      report: healthyReport({
+        provenance: {
+          ...PROVENANCE,
+          initialPerturbationMode: "seeded-thermal",
+          initialPerturbationAmplitude: 0.002,
+          seed: 7,
+        },
+      }),
+      baseline,
+    });
+    expect(verdict.comparable).toBe(false);
+    expect(verdict.overall).toBe("Unavailable");
+    expect(verdict.nonComparableReasons).toContain(
+      "initial perturbation mode differs",
+    );
+  });
+
+  it("requires matching amplitude for seeded-thermal comparison", () => {
+    const seededBaseline = aggregatePhase3RegressionBaseline({
+      reports: [healthyReport(), healthyReport(), healthyReport()],
+      provenance: {
+        ...PROVENANCE,
+        initialPerturbationMode: "seeded-thermal",
+        initialPerturbationAmplitude: 0.002,
+        seed: 7,
+      },
+      humanVerified: true,
+    });
+    const verdict = comparePhase3Regression({
+      report: healthyReport({
+        provenance: {
+          ...PROVENANCE,
+          initialPerturbationMode: "seeded-thermal",
+          initialPerturbationAmplitude: 0.004,
+          seed: 7,
+        },
+      }),
+      baseline: seededBaseline,
+    });
+    expect(verdict.comparable).toBe(false);
+    expect(verdict.nonComparableReasons).toContain(
+      "initial perturbation amplitude differs",
+    );
+  });
+
+  it("requires matching seed for seeded-thermal comparison", () => {
+    const seededBaseline = aggregatePhase3RegressionBaseline({
+      reports: [healthyReport(), healthyReport(), healthyReport()],
+      provenance: {
+        ...PROVENANCE,
+        initialPerturbationMode: "seeded-thermal",
+        initialPerturbationAmplitude: 0.002,
+        seed: 7,
+      },
+      humanVerified: true,
+    });
+    const verdict = comparePhase3Regression({
+      report: healthyReport({
+        provenance: {
+          ...PROVENANCE,
+          initialPerturbationMode: "seeded-thermal",
+          initialPerturbationAmplitude: 0.002,
+          seed: 8,
+        },
+      }),
+      baseline: seededBaseline,
+    });
+    expect(verdict.comparable).toBe(false);
+    expect(verdict.nonComparableReasons).toContain(
+      "initial perturbation seed differs",
+    );
+  });
+
+  it("compares a matching seeded-thermal report against a seeded baseline", () => {
+    const seededBaseline = aggregatePhase3RegressionBaseline({
+      reports: [healthyReport(), healthyReport(), healthyReport()],
+      provenance: {
+        ...PROVENANCE,
+        initialPerturbationMode: "seeded-thermal",
+        initialPerturbationAmplitude: 0.002,
+        seed: 7,
+      },
+      humanVerified: true,
+    });
+    const verdict = comparePhase3Regression({
+      report: healthyReport({
+        provenance: {
+          ...PROVENANCE,
+          initialPerturbationMode: "seeded-thermal",
+          initialPerturbationAmplitude: 0.002,
+          seed: 7,
+        },
+      }),
+      baseline: seededBaseline,
+    });
+    expect(verdict.comparable).toBe(true);
+  });
+
+  it("rejects an incomplete seeded provenance (missing amplitude or seed)", () => {
+    const seededBaseline = aggregatePhase3RegressionBaseline({
+      reports: [healthyReport(), healthyReport(), healthyReport()],
+      provenance: {
+        ...PROVENANCE,
+        initialPerturbationMode: "seeded-thermal",
+        initialPerturbationAmplitude: 0.002,
+        seed: 7,
+      },
+      humanVerified: true,
+    });
+    const cases = [
+      // Report amplitude missing.
+      {
+        provenance: {
+          ...PROVENANCE,
+          initialPerturbationMode: "seeded-thermal" as const,
+          seed: 7,
+        },
+      },
+      // Report seed missing.
+      {
+        provenance: {
+          ...PROVENANCE,
+          initialPerturbationMode: "seeded-thermal" as const,
+          initialPerturbationAmplitude: 0.002,
+        },
+      },
+      // Report amplitude not a supported candidate.
+      {
+        provenance: {
+          ...PROVENANCE,
+          initialPerturbationMode: "seeded-thermal" as const,
+          initialPerturbationAmplitude: 0.003,
+          seed: 7,
+        },
+      },
+      // Report seed not an unsigned 32-bit integer.
+      {
+        provenance: {
+          ...PROVENANCE,
+          initialPerturbationMode: "seeded-thermal" as const,
+          initialPerturbationAmplitude: 0.002,
+          seed: -1,
+        },
+      },
+    ];
+    for (const { provenance } of cases) {
+      const verdict = comparePhase3Regression({
+        report: healthyReport({ provenance }),
+        baseline: seededBaseline,
+      });
+      expect(verdict.comparable).toBe(false);
+      expect(verdict.nonComparableReasons).toContain(
+        "seeded perturbation provenance is incomplete",
+      );
+    }
+  });
+
+  it("rejects an incomplete seeded baseline provenance", () => {
+    const incompleteBaseline = aggregatePhase3RegressionBaseline({
+      reports: [healthyReport(), healthyReport(), healthyReport()],
+      provenance: {
+        ...PROVENANCE,
+        initialPerturbationMode: "seeded-thermal",
+        initialPerturbationAmplitude: 0.002,
+        // seed intentionally omitted
+      },
+      humanVerified: true,
+    });
+    const verdict = comparePhase3Regression({
+      report: healthyReport({
+        provenance: {
+          ...PROVENANCE,
+          initialPerturbationMode: "seeded-thermal",
+          initialPerturbationAmplitude: 0.002,
+          seed: 7,
+        },
+      }),
+      baseline: incompleteBaseline,
+    });
+    expect(verdict.comparable).toBe(false);
+    expect(verdict.nonComparableReasons).toContain(
+      "seeded perturbation provenance is incomplete",
+    );
   });
 
   it("marks performance unavailable on a different adapter without failing overall", () => {
