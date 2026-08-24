@@ -1,9 +1,11 @@
 /**
- * Browser regression test for seeded thermal asymmetry (Experimental).
+ * Browser regression test for seeded thermal asymmetry.
  *
  * Verifies in a real browser that:
  *
- *   - the Product default commits `Off` with amplitude 0 and seed 1;
+ *   - the Product default commits `Seeded thermal` at amplitude 0.00025 with
+ *     seed 1;
+ *   - an out-of-range seed is rejected without committing or resetting;
  *   - while `Off`, changing the seed does not change the initial field;
  *   - `Seeded thermal` + Apply performs a state reset and changes the initial
  *     temperature field while leaving the Wax phase field (and therefore the
@@ -125,14 +127,15 @@ try {
       { mode, amplitude, seed },
     );
 
-  // ---- Product default commits Off ----------------------------------------
+  // ---- Product default commits Seeded thermal -----------------------------
   await page.goto(productUrl, { waitUntil: "networkidle", timeout: 30_000 });
   await waitForReady();
 
   const initial = await readSnapshot();
   check(
-    initial.config?.mode === "off" && initial.config?.amplitude === 0,
-    `Product default commits Off with amplitude 0 (got ${JSON.stringify(initial.config)})`,
+    initial.config?.mode === "seeded-thermal" &&
+      initial.config?.amplitude === 0.00025,
+    `Product default commits Seeded thermal at amplitude 0.00025 (got ${JSON.stringify(initial.config)})`,
   );
   check(
     initial.config?.seed === 1,
@@ -142,8 +145,8 @@ try {
     Number.isFinite(initial.temp) && Number.isFinite(initial.phase),
     "initial temperature and phase checksums are available",
   );
-  const offChecksum = initial.temp;
-  const offPhaseChecksum = initial.phase;
+  const defaultChecksum = initial.temp;
+  const planarPhaseChecksum = initial.phase;
 
   // ---- Seed input rejects out-of-range values without committing ----------
   const rejection = await page.evaluate(() => {
@@ -168,7 +171,7 @@ try {
     };
   });
   check(
-    rejection.config?.seed === 1 && rejection.config?.mode === "off",
+    rejection.config?.seed === 1 && rejection.config?.mode === "seeded-thermal",
     `an out-of-range seed leaves the committed setup unchanged (got ${JSON.stringify(rejection.config)})`,
   );
   check(
@@ -185,13 +188,24 @@ try {
   );
 
   // ---- Off: changing the seed does not change the field -------------------
-  const offOtherSeed = await applyAndRead("off", "0", "99");
+  const off1 = await applyAndRead("off", "0", "99");
   check(
-    offOtherSeed.config?.mode === "off" && offOtherSeed.config?.seed === 99,
-    `Off + Apply commits seed 99 (got ${JSON.stringify(offOtherSeed.config)})`,
+    off1.config?.mode === "off" && off1.config?.seed === 99,
+    `Off + Apply commits seed 99 (got ${JSON.stringify(off1.config)})`,
   );
   check(
-    offOtherSeed.temp === offChecksum,
+    off1.phase === planarPhaseChecksum,
+    "Off leaves the initial phase field (planar Wax interface) unchanged",
+  );
+  const offChecksum = off1.temp;
+  check(
+    defaultChecksum !== offChecksum,
+    "the Seeded thermal default differs from the Off initial temperature field",
+  );
+
+  const off2 = await applyAndRead("off", "0", "7");
+  check(
+    off2.temp === offChecksum,
     "while Off, changing the seed leaves the initial temperature field unchanged",
   );
 
@@ -212,7 +226,7 @@ try {
     "Seeded thermal changes the initial temperature field",
   );
   check(
-    seeded1.phase === offPhaseChecksum,
+    seeded1.phase === planarPhaseChecksum,
     "Seeded thermal leaves the initial phase field (planar Wax interface) unchanged",
   );
   const seeded1Checksum = seeded1.temp;
@@ -290,7 +304,7 @@ try {
     "shared URL restores the same initial temperature field",
   );
   check(
-    restored.phase === offPhaseChecksum,
+    restored.phase === planarPhaseChecksum,
     "shared URL leaves the initial phase field (planar Wax interface) unchanged",
   );
 
@@ -324,35 +338,35 @@ try {
     timeout: 30_000,
   });
   await waitForReady();
+  const canonicalDefault = await page.evaluate(
+    () =>
+      document.querySelector("#regression-canonical-status")?.textContent ?? "",
+  );
+  check(
+    canonicalDefault.includes(
+      "initialPerturbationMode (expected off, got seeded-thermal)",
+    ),
+    `Validation canonical status mentions the seeded-thermal mode by default (got ${JSON.stringify(canonicalDefault)})`,
+  );
+  await page.evaluate(() => {
+    const mode = document.querySelector("#initial-perturbation-mode");
+    if (mode instanceof HTMLSelectElement) {
+      mode.value = "off";
+      mode.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    const amplitude = document.querySelector("#initial-perturbation-amplitude");
+    if (amplitude instanceof HTMLSelectElement) amplitude.value = "0";
+    document
+      .querySelector("#apply-seed-reset")
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
   const canonicalOff = await page.evaluate(
     () =>
       document.querySelector("#regression-canonical-status")?.textContent ?? "",
   );
   check(
     !canonicalOff.includes("initialPerturbationMode"),
-    `Validation canonical status does not mention the perturbation mode while Off (got ${JSON.stringify(canonicalOff)})`,
-  );
-  await page.evaluate(() => {
-    const mode = document.querySelector("#initial-perturbation-mode");
-    if (mode instanceof HTMLSelectElement) {
-      mode.value = "seeded-thermal";
-      mode.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-    const amplitude = document.querySelector("#initial-perturbation-amplitude");
-    if (amplitude instanceof HTMLSelectElement) amplitude.value = "0.002";
-    document
-      .querySelector("#apply-seed-reset")
-      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  });
-  const canonicalSeeded = await page.evaluate(
-    () =>
-      document.querySelector("#regression-canonical-status")?.textContent ?? "",
-  );
-  check(
-    canonicalSeeded.includes(
-      "initialPerturbationMode (expected off, got seeded-thermal)",
-    ),
-    `Validation canonical status re-evaluates after Apply (got ${JSON.stringify(canonicalSeeded)})`,
+    `Validation canonical status drops the perturbation mode after applying Off (got ${JSON.stringify(canonicalOff)})`,
   );
 
   check(

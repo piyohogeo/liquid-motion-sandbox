@@ -121,6 +121,7 @@ import {
 } from "./recipe/visual-settings";
 import { DEFAULT_SEED, strictUint32SeedFrom } from "./recipe/prng";
 import {
+  DEFAULT_PERTURBATION_AMPLITUDE,
   PERTURBATION_AMPLITUDE_CHOICES,
   validatePerturbationAmplitude,
   type InitialPerturbationMode,
@@ -535,13 +536,15 @@ let currentVeryLowPreset: VeryLowPreset | null = defaultVeryLowPreset;
 let currentVisualSettings: VisualSettings = { ...DEFAULT_VISUAL_SETTINGS };
 let currentSeed = DEFAULT_SEED;
 /**
- * Seeded thermal asymmetry: an Experimental deterministic initial-temperature
- * perturbation. Product no-URL default and Phase 3 canonical stay "off". The
+ * Seeded thermal asymmetry: a deterministic initial-temperature
+ * perturbation. The no-URL Product default is `seeded-thermal` at the default
+ * amplitude (provisional); the Phase 3 regression canonical stays `off`. The
  * seed is shared with the recipe seed; the amplitude/mode are physical setup
  * and are serialized in Share schema v2.
  */
-let initialPerturbationMode: InitialPerturbationMode = "off";
-let initialPerturbationAmplitude: PerturbationAmplitude = 0;
+let initialPerturbationMode: InitialPerturbationMode = "seeded-thermal";
+let initialPerturbationAmplitude: PerturbationAmplitude =
+  DEFAULT_PERTURBATION_AMPLITUDE;
 /**
  * Latched runtime device failure (device loss or failed solver recreation).
  * Cleared only by a successful device/solver recreation or a page reload.
@@ -3269,7 +3272,7 @@ const updateInitialAsymmetryStatus = (): void => {
   initialAsymmetryStatus.textContent =
     initialPerturbationModeSelect.value === "off"
       ? "Off: changing the seed does not affect the initial field."
-      : "Seeded thermal — Experimental: the seed determines a small initial temperature asymmetry. Wax geometry is unchanged.";
+      : "Seeded thermal: the seed determines a small initial temperature asymmetry. Wax geometry is unchanged.";
 };
 
 const SEED_RANGE_ERROR = "Seed must be an integer from 0 to 4294967295.";

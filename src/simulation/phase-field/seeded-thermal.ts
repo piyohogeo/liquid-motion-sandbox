@@ -35,7 +35,7 @@ export const PERTURBATION_AMPLITUDE_CHOICES = [
 ] as const;
 export type PerturbationAmplitude =
   (typeof PERTURBATION_AMPLITUDE_CHOICES)[number];
-export const DEFAULT_PERTURBATION_AMPLITUDE: PerturbationAmplitude = 0.002;
+export const DEFAULT_PERTURBATION_AMPLITUDE: PerturbationAmplitude = 0.00025;
 
 /** Fixed control lattice dimensions in normalized domain coordinates. */
 export const CONTROL_WIDTH = 8;
@@ -48,8 +48,8 @@ export interface SeededThermalConfig {
 }
 
 export const DEFAULT_SEEDED_THERMAL_CONFIG: SeededThermalConfig = {
-  mode: "off",
-  amplitude: 0,
+  mode: "seeded-thermal",
+  amplitude: DEFAULT_PERTURBATION_AMPLITUDE,
   seed: 1,
 };
 

@@ -185,7 +185,7 @@ a 6-cell interface and Normal uses a 12-cell interface while preserving the
 same normalized geometry. These values, including finite and bounded checks,
 are validated before the WebGPU adapter/device and field buffers are requested.
 
-#### 5.8.1 Seeded thermal asymmetry (Experimental)
+#### 5.8.1 Seeded thermal asymmetry
 
 The integer seed may optionally initialize a small, smooth temperature
 asymmetry. It must never perturb the Wax geometry: `phi` remains exactly
@@ -195,7 +195,7 @@ interface position and width, heater geometry, boundary values, and physical
 coefficients are unchanged. The canonical Phase 3 initial condition and all
 schema-version-1 recipes keep this feature `Off`.
 
-For cell-center normalized coordinates `x,y in (0,1)`, the Experimental
+For cell-center normalized coordinates `x,y in (0,1)`, the
 `Seeded thermal` mode uses
 
 ```text
@@ -218,13 +218,14 @@ map samples to `[-1,1)`, and evaluate it with bilinear interpolation. Do not use
 or a resolution-dependent random sequence. Low and Very Low therefore sample
 the same normalized pattern rather than unrelated grids.
 
-The initial candidate amplitude is `A = 0.002`. Validation probes compare
+The initial candidate amplitude is `A = 0.00025`. Validation probes compare
 `Off`, `0.00025`, `0.0005`, `0.001`, `0.002`, and `0.004`. Encoding and runtime
 validation require a finite non-negative amplitude and require both `T0 - A`
 and `T0 + A` to remain inside the supported temperature range. Seeded thermal
-initialization remains Experimental and is not the no-URL Product default until
-human multi-seed comparison shows useful symmetry breaking without materially
-increasing fragmentation, stopping modes, or numerical failures.
+initialization is the provisional no-URL Product default at amplitude
+`0.00025`, but it remains non-canonical until human multi-seed comparison
+shows useful symmetry breaking without materially increasing fragmentation,
+stopping modes, or numerical failures.
 
 For the provisional regression baseline, a `Seeded thermal` run is
 non-canonical: the canonical configuration requires this mode to be `Off`, so a
@@ -433,7 +434,7 @@ Initial tools:
 Later tools may add obstacles, wetting regions, multiple sources, and shake impulses. Arbitrary painted fields are not part of a compact shared recipe unless represented procedurally.
 
 The initial-condition controls expose `Initial asymmetry` as `Off` or `Seeded
-thermal - Experimental`, an unsigned 32-bit `Seed`, the perturbation
+thermal`, an unsigned 32-bit `Seed`, the perturbation
 `Amplitude`, `Apply seed and reset`, and `Reroll seed and reset`. Editing seed or
 amplitude changes pending UI state only; it must not mutate a running field.
 The Seed input accepts only a plain decimal integer in `0..4294967295`; any
@@ -1373,7 +1374,7 @@ Automatic media attachment requires platform authentication/integration and is o
 - Validation governor options (5/10/15/30/50 ms and Maximum throughput): each
   option changes execution pacing only, reports its active value, remains out
   of shared recipes, and retains the finite in-flight submission bound.
-- Experimental seeded initialization is reviewed across multiple fixed seeds
+- Seeded initialization is reviewed across multiple fixed seeds
   and amplitudes for symmetry breaking, fragmentation, stopping modes, mass
   drift, non-finite detection, and sustained default-recipe behavior. Reports
   record seed, perturbation mode, and amplitude; human perceptual comparison is
@@ -1622,7 +1623,9 @@ The Phase 4 no-URL entry experience is fixed as follows:
 - advanced numerical controls: collapsed initially but still available; and
 - diagnostics profile: Product, with the compact operational status defined in
   Section 7.4a; and
-- GPU responsiveness budget: 50 ms, with no Product-facing budget selector.
+- GPU responsiveness budget: 50 ms, with no Product-facing budget selector; and
+- initial asymmetry: Seeded thermal at amplitude `0.00025` (provisional),
+  switchable to `Off`; the Phase 3 regression canonical stays `Off`.
 
 This product-entry default does not replace Low as the canonical regression and
 formal acceptance tier. Time scale changes only how many unchanged fixed steps

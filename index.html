@@ -852,9 +852,9 @@
             <label>
               Initial asymmetry
               <select id="initial-perturbation-mode">
-                <option value="off" selected>Off</option>
-                <option value="seeded-thermal">
-                  Seeded thermal — Experimental
+                <option value="off">Off</option>
+                <option value="seeded-thermal" selected>
+                  Seeded thermal
                 </option>
               </select>
             </label>
@@ -872,10 +872,10 @@
               Amplitude
               <select id="initial-perturbation-amplitude">
                 <option value="0">0</option>
-                <option value="0.00025">0.00025</option>
+                <option value="0.00025" selected>0.00025</option>
                 <option value="0.0005">0.0005</option>
                 <option value="0.001">0.001</option>
-                <option value="0.002" selected>0.002</option>
+                <option value="0.002">0.002</option>
                 <option value="0.004">0.004</option>
               </select>
             </label>
@@ -888,7 +888,8 @@
               </button>
             </div>
             <p id="initial-asymmetry-status" class="control-status">
-              Off: changing the seed does not affect the initial field.
+              Seeded thermal: the seed determines a small initial temperature
+              asymmetry. Wax geometry is unchanged.
             </p>
             <p id="share-status" class="control-status">
               Replay this setup (not an exact trajectory).

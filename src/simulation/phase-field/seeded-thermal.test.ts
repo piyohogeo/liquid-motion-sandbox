@@ -76,7 +76,8 @@ describe("conservation and bounds", () => {
   });
 
   it("keeps the temperature finite and inside [T0 - A, T0 + A]", () => {
-    const field = createSeededThermalTemperature(128, 256, 0.55, config());
+    const seeded = config();
+    const field = createSeededThermalTemperature(128, 256, 0.55, seeded);
     let minimum = Infinity;
     let maximum = -Infinity;
     for (const value of field) {
@@ -84,8 +85,8 @@ describe("conservation and bounds", () => {
       minimum = Math.min(minimum, value);
       maximum = Math.max(maximum, value);
     }
-    expect(minimum).toBeGreaterThanOrEqual(0.55 - 0.002 - 1e-9);
-    expect(maximum).toBeLessThanOrEqual(0.55 + 0.002 + 1e-9);
+    expect(minimum).toBeGreaterThanOrEqual(0.55 - seeded.amplitude - 1e-9);
+    expect(maximum).toBeLessThanOrEqual(0.55 + seeded.amplitude + 1e-9);
   });
 
   it("is antisymmetric about x = 0.5", () => {
