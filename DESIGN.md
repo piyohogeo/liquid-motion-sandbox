@@ -691,39 +691,61 @@ this order:
    physical steps/s.
 
 The normal interactive path uses recent measured GPU step time and completion
-state to bound compute work per presentation frame and permits at most a small,
-explicit number of unresolved frame submissions (initial target: one or two).
-It never builds an unbounded GPU queue. When the adapter falls behind, the
+state to bound compute work per submitted frame batch and permits at most a
+small, explicit number of unresolved frame submissions (initial target: one or
+two). It never builds an unbounded GPU queue. When the adapter falls behind, the
 scheduler submits fewer physical steps and discards stale catch-up debt rather
-than delaying input behind accumulated work. Pause, reset, and parameter
-controls remain serviceable while the requested rate is unmet. The UI shows
-requested Time scale/target steps separately from achieved physical steps/s and
-marks sustained shortfall without silently changing the selected Time scale,
-quality tier, fixed timestep, retiming multiplier, or recipe parameters.
+than delaying input behind accumulated work. Pause, reset, Time scale, and
+parameter controls remain serviceable while the requested rate is unmet. The UI
+shows requested Time scale/target steps separately from achieved physical
+steps/s and marks sustained shortfall without silently changing the selected
+Time scale, quality tier, fixed timestep, retiming multiplier, or recipe
+parameters. The shortfall message must be actionable: it tells the user the
+requested rate is not being sustained, shows the achieved rate or approximate
+sustainable multiplier, and suggests lowering Time scale for smoother motion.
 
-An explicit **Maximum throughput** diagnostic/benchmark mode may relax the
-interactive per-frame budget, but it remains opt-in and visibly warns that UI
-and presentation responsiveness can fall. Moving command encoding to a Worker
-is not the first-line remedy for GPU saturation: worker orchestration is
-considered only when profiling shows material main-thread CPU blocking after
-the submission governor is active. A Worker must not be presented as a way to
-increase GPU capacity or bypass the in-flight submission bound.
+The Product governor's default **GPU responsiveness budget is 50 ms per
+submitted frame batch**. This is not a 60 FPS target or guarantee. It is a
+coarse upper bound intended to prevent the application from becoming
+effectively inoperable while still allowing a slow device to visibly run at low
+FPS so the user can lower Time scale. Recent timestamp-query measurements (or a
+conservative fallback estimate when timestamps are unavailable) determine how
+many indivisible fixed steps are predicted to fit. The governor stops adding
+steps when the next step would exceed 50 ms; one indivisible step may exceed the
+budget, and measurement error must not create catch-up debt or repeated queued
+batches. GPU queue depth remains independently bounded, because yielding the
+JavaScript event loop without bounding already-submitted GPU work does not
+protect browser composition or presentation responsiveness.
 
-The implemented governor keeps at most **two** unresolved frame submissions.
-On start, the first **two** presentation frames are render-only (the clock is
-reset each frame so the startup wait is not converted into catch-up debt), then
-automatic simulation begins with an **8-step** per-frame budget. The budget
-grows only when the queue is fully drained (`inFlight === 0`) **and** the most
-recently measured GPU time per fixed step shows headroom inside a
-**5 ms** interactive GPU budget, doubling stepwise (never exceeding the Phase 3
-`maxStepsPerFrame` cap of 256). When the measured per-step time no longer fits
-the current batch inside that budget, the budget shrinks to the measured fit
-(never below 8). While the in-flight bound is reached, the frame creates no
+The governor keeps at most **two** unresolved frame submissions. On start, the
+first **one or two** presentation frames are render-only (the clock is reset
+each frame so the startup wait is not converted into catch-up debt), then
+automatic simulation begins with a small fixed-step batch and ramps toward the
+measured 50 ms fit. While the in-flight bound is reached, the frame creates no
 command encoder and no submission at all — neither compute nor a
 presentation-only submission — and the fixed-step clock discards the stale
 accumulator debt; a requested single step is held and submitted exactly once
 after a slot frees. Requested Time scale is never changed, and achieved
 physical steps/s is derived only from steps that were actually submitted.
+
+During active pointer/keyboard interaction or scrolling, Product may
+temporarily reduce its budget into the **16-25 ms** range when measurements
+show that this materially improves control latency; it returns to 50 ms after
+interaction settles. Such a temporary pacing change never modifies simulation
+time, recipe state, or physics.
+
+Product does not expose the GPU budget as an ordinary user setting: users
+adjust Time scale in response to the requested-versus-achieved rate. Validation
+may expose ephemeral execution choices of **5, 10, 15, 30, and 50 ms**, plus
+**Maximum throughput**. These choices are diagnostic pacing state, are not
+serialized in shared recipes, and must report their active value in benchmark
+output. Maximum throughput relaxes the per-batch responsiveness budget but
+retains a finite in-flight submission bound and visibly warns that UI and
+presentation responsiveness can fall. Moving command encoding to a Worker is
+not the first-line remedy for GPU saturation: worker orchestration is considered
+only when profiling shows material main-thread CPU blocking after the
+submission governor is active. A Worker must not be presented as a way to
+increase GPU capacity or bypass the in-flight submission bound.
 
 Phase 3 also exposes **Experimental parameter retiming**, an approximate
 Numerical/Sandbox transform that is separate from Time scale. Time scale runs
@@ -1227,6 +1249,13 @@ Automatic media attachment requires platform authentication/integration and is o
   become visible before automatic ramp-up, controls remain responsive under a
   sustained Time-scale shortfall, achieved rate is reported separately, and
   GPU submissions do not accumulate without bound.
+- Product governor behavior at the 50 ms budget: batch size ramps from a small
+  start, predicted work stops at the budget, one indivisible over-budget step
+  does not create catch-up debt, and the user can lower Time scale while the
+  workload is performance-limited.
+- Validation governor options (5/10/15/30/50 ms and Maximum throughput): each
+  option changes execution pacing only, reports its active value, remains out
+  of shared recipes, and retains the finite in-flight submission bound.
 
 ### 13.3 Browser/GPU matrix
 
@@ -1249,7 +1278,8 @@ Every performance report records:
 - mean and percentile GPU step times where possible;
 - pass/substep count;
 - approximate GPU memory;
-- active overlays and capture state; and
+- active overlays and capture state;
+- active governor mode/budget, submitted batch size, and in-flight bound; and
 - recording codec, requested FPS, and observed FPS when recording.
 
 Initial Low-tier target:
@@ -1469,7 +1499,8 @@ The Phase 4 no-URL entry experience is fixed as follows:
 - presentation: the established Phase 3 colors and interface rendering; and
 - advanced numerical controls: collapsed initially but still available; and
 - diagnostics profile: Product, with the compact operational status defined in
-  Section 7.4a.
+  Section 7.4a; and
+- GPU responsiveness budget: 50 ms, with no Product-facing budget selector.
 
 This product-entry default does not replace Low as the canonical regression and
 formal acceptance tier. Time scale changes only how many unchanged fixed steps

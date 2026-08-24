@@ -20,6 +20,14 @@ export interface ProbeMetrics {
   timeScale?: number;
   targetPhysicalStepsPerSecond?: number;
   requestedSpeedSustained?: boolean | null;
+  /** Submission-governor snapshot; absent for workloads without a governor. */
+  governor?: {
+    mode: "budgeted" | "maximum-throughput";
+    budgetMilliseconds: number | null;
+    submittedBatchSize: number;
+    inFlightSubmissions: number;
+    maxInFlightSubmissions: number;
+  };
 }
 
 export interface ProbeInfo {

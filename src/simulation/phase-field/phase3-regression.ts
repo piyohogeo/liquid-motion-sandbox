@@ -339,8 +339,19 @@ export interface Phase3RegressionNumericSnapshot {
   gpuStepMilliseconds: number | null;
   gpuCapacityStepsPerSecond: number | null;
   physicalStepsPerSecond: number | null;
+  /** Requested physical steps/s (time scale / fixed timestep). */
+  targetStepsPerSecond?: number | null;
   displayFps: number | null;
   fieldMemoryBytes: number | null;
+  /**
+   * Active submission-governor pacing state. Optional for backward
+   * compatibility with reports that predate the Phase 4 governor.
+   */
+  governorMode?: "budgeted" | "maximum-throughput" | null;
+  governorBudgetMilliseconds?: number | null;
+  submittedBatchSize?: number | null;
+  inFlightSubmissions?: number | null;
+  maxInFlightSubmissions?: number | null;
   /**
    * Resident GPU field/diagnostic memory (same as `fieldMemoryBytes`, named
    * explicitly). Optional for backward compatibility with reports that predate

@@ -10,6 +10,7 @@
     "test:fatal": "node tools/playwright-fatal-instability.mjs",
     "test:cfl": "node tools/playwright-cfl-prepass.mjs",
     "test:device-loss": "node tools/playwright-device-loss.mjs",
+    "test:governor": "node tools/playwright-governor.mjs",
     "analyze:phase2": "node tools/analyze-phase2-stability.mjs",
     "analyze:phase3": "node tools/analyze-phase3-cycle.mjs",
     "build": "tsc -b && vite build",

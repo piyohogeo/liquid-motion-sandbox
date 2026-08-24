@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { FixedStepClock } from "../fixed-step-clock";
 import {
+  estimateStepMillisecondsFromCompletion,
   SubmissionGovernor,
   type SubmissionGovernorConfig,
 } from "./submission-governor";
@@ -107,6 +108,108 @@ describe("SubmissionGovernor", () => {
     expect(governor.stepBudget).toBe(256);
   });
 
+  it("shrinks to a single step when one step exceeds the budget", () => {
+    const governor = new SubmissionGovernor(config());
+    consumeStartup(governor);
+    for (let i = 0; i < 10; i += 1) {
+      governor.decide(256, 0.01);
+      governor.onSubmitted();
+      governor.onSubmissionFinished();
+    }
+    expect(governor.stepBudget).toBe(256);
+    // 60 ms/step does not fit the 5 ms budget even once; one indivisible step
+    // remains the minimum batch.
+    governor.decide(256, 60);
+    expect(governor.stepBudget).toBe(1);
+  });
+
+  it("ramps toward the hard ceiling in maximum-throughput mode", () => {
+    const governor = new SubmissionGovernor(config());
+    consumeStartup(governor);
+    governor.setInteractiveGpuBudgetMilliseconds(null);
+    for (let i = 0; i < 12; i += 1) {
+      governor.decide(256, 60);
+      governor.onSubmitted();
+      governor.onSubmissionFinished();
+    }
+    expect(governor.stepBudget).toBe(256);
+  });
+
+  it("applies a runtime budget change on the next decide", () => {
+    const governor = new SubmissionGovernor(config());
+    consumeStartup(governor);
+    for (let i = 0; i < 10; i += 1) {
+      governor.decide(256, 0.01);
+      governor.onSubmitted();
+      governor.onSubmissionFinished();
+    }
+    expect(governor.stepBudget).toBe(256);
+    // A 1 ms budget fits floor(1 / 0.01) = 100 steps at the measured speed.
+    governor.setInteractiveGpuBudgetMilliseconds(1);
+    governor.decide(256, 0.01);
+    expect(governor.stepBudget).toBe(100);
+  });
+
+  it("rejects an invalid runtime budget", () => {
+    const governor = new SubmissionGovernor(config());
+    expect(() => governor.setInteractiveGpuBudgetMilliseconds(0)).toThrow();
+    expect(() => governor.setInteractiveGpuBudgetMilliseconds(-1)).toThrow();
+    expect(() =>
+      governor.setInteractiveGpuBudgetMilliseconds(Number.NaN),
+    ).toThrow();
+  });
+
+  it("returns to the startup budget and re-arms render-only frames on reset", () => {
+    const governor = new SubmissionGovernor(config());
+    consumeStartup(governor);
+    for (let i = 0; i < 10; i += 1) {
+      governor.decide(256, 0.01);
+      governor.onSubmitted();
+      governor.onSubmissionFinished();
+    }
+    expect(governor.stepBudget).toBe(256);
+    governor.reset();
+    expect(governor.stepBudget).toBe(8);
+    expect(governor.isInRenderOnlyStartup).toBe(true);
+    expect(governor.consumeStartupFrame()).toBe(true);
+  });
+
+  it("grows using a queue-completion fallback when timestamps are unavailable", () => {
+    const governor = new SubmissionGovernor(
+      config({ interactiveGpuBudgetMilliseconds: 50 }),
+    );
+    consumeStartup(governor);
+    // No timestamp query: the solver supplies a conservative queue-completion
+    // estimate (10 ms completion for an 8-step batch -> 1.25 ms/step).
+    const fallback = estimateStepMillisecondsFromCompletion(10, 8);
+    expect(fallback).toBe(1.25);
+    for (let i = 0; i < 12; i += 1) {
+      governor.decide(256, fallback);
+      governor.onSubmitted();
+      governor.onSubmissionFinished();
+    }
+    // floor(50 / 1.25) = 40 steps fit; growth stops there rather than stalling
+    // at the startup budget.
+    expect(governor.stepBudget).toBe(40);
+  });
+
+  it("shrinks toward the fallback estimate when the GPU slows down", () => {
+    const governor = new SubmissionGovernor(
+      config({ interactiveGpuBudgetMilliseconds: 50 }),
+    );
+    consumeStartup(governor);
+    for (let i = 0; i < 10; i += 1) {
+      governor.decide(256, 0.1);
+      governor.onSubmitted();
+      governor.onSubmissionFinished();
+    }
+    expect(governor.stepBudget).toBe(256);
+    // A slow completion: 20 ms for a single step -> 20 ms/step -> fit 2 steps.
+    const slow = estimateStepMillisecondsFromCompletion(20, 1);
+    governor.decide(256, slow);
+    expect(governor.stepBudget).toBe(2);
+  });
+
   it("holds a requested single step while saturated and runs it once when space frees", () => {
     const governor = new SubmissionGovernor(config());
     consumeStartup(governor);
@@ -128,6 +231,20 @@ describe("SubmissionGovernor", () => {
     expect(governor.decide(0, null)).toEqual({ submit: false, steps: 0 });
     governor.onSubmissionFinished();
     expect(governor.decide(0, null)).toEqual({ submit: true, steps: 0 });
+  });
+});
+
+describe("estimateStepMillisecondsFromCompletion", () => {
+  it("divides completion latency by the step count", () => {
+    expect(estimateStepMillisecondsFromCompletion(10, 8)).toBe(1.25);
+    expect(estimateStepMillisecondsFromCompletion(20, 1)).toBe(20);
+  });
+
+  it("rejects invalid inputs", () => {
+    expect(estimateStepMillisecondsFromCompletion(Number.NaN, 8)).toBeNull();
+    expect(estimateStepMillisecondsFromCompletion(-1, 8)).toBeNull();
+    expect(estimateStepMillisecondsFromCompletion(10, 0)).toBeNull();
+    expect(estimateStepMillisecondsFromCompletion(10, 1.5)).toBeNull();
   });
 });
 

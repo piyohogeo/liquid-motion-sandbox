@@ -80,6 +80,7 @@ import {
   shouldDispatchThermalCflPrepass,
   type SimulationControlDecision,
 } from "./simulation/phase-field/simulation-controls";
+import { formatRequestedSpeedShortfall } from "./simulation/phase-field/performance-status";
 import {
   DEFAULT_PHASE3_HUMAN_VERIFICATION,
   PHASE3_REGRESSION_SCHEMA_VERSION,
@@ -321,6 +322,10 @@ const veryLowDerivedTable = requiredElement<HTMLTableSectionElement>(
   "very-low-derived-table",
 );
 const veryLowStatus = requiredElement<HTMLElement>("very-low-status");
+const governorBudget = requiredElement<HTMLSelectElement>("governor-budget");
+const governorBudgetWarning = requiredElement<HTMLElement>(
+  "governor-budget-warning",
+);
 const advancedControls = Array.from(
   document.querySelectorAll<HTMLElement>(".advanced-controls"),
 );
@@ -488,6 +493,13 @@ let phase2Solver: PhaseFieldSolver | null = null;
 let phase3Paused = false;
 let appliedRetimingMultiplier: RetimingMultiplier = 1;
 let tierChangeRunning = false;
+/**
+ * Ephemeral GPU responsiveness budget, in milliseconds, or null for maximum
+ * throughput. Product fixes this at 50 ms with no selector; Validation can
+ * change it at runtime. Never serialized into a shared recipe or setup
+ * parameters.
+ */
+let governorBudgetMilliseconds: number | null = 50;
 let latestMetrics: ProbeMetrics | null = null;
 const phase3RegressionRecorder = new Phase3RegressionRecorder();
 let loadedRegressionBaseline: Phase3RegressionBaseline | null = null;
@@ -1143,14 +1155,19 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
     const reportedTimeScale = metrics.timeScale ?? Number(timeScale.value);
     timeScaleMetric.textContent = `${reportedTimeScale}×`;
     targetSteps.textContent = `${(metrics.targetPhysicalStepsPerSecond ?? reportedTimeScale * 60).toFixed(1)} / s`;
-    requestedSpeedStatus.textContent =
-      metrics.requestedSpeedSustained === null
-        ? phase3Paused
-          ? "Paused"
-          : "Measuring"
-        : metrics.requestedSpeedSustained === false
-          ? "Requested simulation speed cannot be sustained. Physical timestep and parameters remain unchanged."
-          : "On target";
+    requestedSpeedStatus.textContent = (() => {
+      if (metrics.requestedSpeedSustained === null) {
+        return phase3Paused ? "Paused" : "Measuring";
+      }
+      if (metrics.requestedSpeedSustained) {
+        return "On target";
+      }
+      const requested = metrics.timeScale ?? Number(timeScale.value);
+      return formatRequestedSpeedShortfall(
+        requested,
+        metrics.submittedStepsPerSecond,
+      );
+    })();
     requestedSpeedStatus.dataset.state =
       metrics.requestedSpeedSustained === false ? "error" : "healthy";
   }
@@ -2780,6 +2797,7 @@ const performTierChange = async (): Promise<void> => {
         bottomFilmPinnedCoreCells: pinnedCoreCells,
         mobilityBase,
         diagnosticsProfile,
+        interactiveGpuBudgetMilliseconds: governorBudgetMilliseconds,
       },
     );
     // A fresh device was acquired successfully: clear any prior hard failure.
@@ -2825,6 +2843,41 @@ qualityTier.addEventListener("change", () => {
 });
 veryLowPreset.addEventListener("change", () => {
   if (currentQualityTier === "very-low") void applyTierChange();
+});
+
+const parseGovernorBudget = (
+  value: string,
+): { milliseconds: number | null; label: string } => {
+  if (value === "max") {
+    return { milliseconds: null, label: "Maximum throughput" };
+  }
+  const milliseconds = Number(value);
+  if (![5, 10, 15, 30, 50].includes(milliseconds)) {
+    throw new Error("Unsupported governor budget selection.");
+  }
+  return { milliseconds, label: `${milliseconds} ms` };
+};
+
+/**
+ * Applies the Validation-only execution-pacing budget. Pacing only; it never
+ * changes the fixed timestep, recipe physics, retiming, or quality tier.
+ */
+const applyGovernorBudget = (announce = true): void => {
+  const { milliseconds, label } = parseGovernorBudget(governorBudget.value);
+  governorBudgetMilliseconds = milliseconds;
+  phase2Solver?.setInteractiveGpuBudgetMilliseconds(milliseconds);
+  governorBudgetWarning.hidden = milliseconds !== null;
+  if (announce && debugMode) {
+    setStatus(
+      milliseconds === null
+        ? "Execution pacing set to Maximum throughput. UI and presentation responsiveness can fall."
+        : `GPU responsiveness budget set to ${label}. Physics, timestep, retiming, and recipe are unchanged.`,
+    );
+  }
+};
+
+governorBudget.addEventListener("change", () => {
+  applyGovernorBudget(true);
 });
 
 // ---------------------------------------------------------------------------
@@ -3099,6 +3152,7 @@ const start = async (): Promise<void> => {
           bottomFilmPinnedCoreCells: tierPinnedCoreCells(currentQualityTier),
           mobilityBase: tierMobilityBase(currentQualityTier),
           diagnosticsProfile,
+          interactiveGpuBudgetMilliseconds: governorBudgetMilliseconds,
         },
       );
       deviceFailureController.attemptRecovery(true);
@@ -3203,6 +3257,31 @@ if (import.meta.env.DEV) {
     },
     getDeviceFailure(): boolean {
       return deviceFailureController.isFailed;
+    },
+    /** Live submission-governor snapshot (budget, batch, in-flight). */
+    getGovernorInfo(): ReturnType<
+      PhaseFieldSolver["getSubmissionGovernorInfo"]
+    > | null {
+      return phase2Solver?.getSubmissionGovernorInfo() ?? null;
+    },
+    /**
+     * Synthesizes a sustained performance shortfall so the requested-vs-
+     * achieved message can be verified without a genuinely slow adapter.
+     */
+    injectPerformanceShortfall(): void {
+      if (!phase3Enabled) return;
+      renderMetrics({
+        displayFps: latestMetrics?.displayFps ?? 0,
+        submittedStepsPerSecond: 660,
+        submittedDispatchesPerSecond:
+          latestMetrics?.submittedDispatchesPerSecond ?? 0,
+        gpuStepMilliseconds: latestMetrics?.gpuStepMilliseconds ?? null,
+        gpuCapacityStepsPerSecond:
+          latestMetrics?.gpuCapacityStepsPerSecond ?? null,
+        timeScale: 64,
+        targetPhysicalStepsPerSecond: 3840,
+        requestedSpeedSustained: false,
+      });
     },
   };
   (

@@ -28,8 +28,12 @@ export interface SubmissionGovernorConfig {
   startupStepBudget: number;
   /** Hard ceiling on simulation steps per presentation frame. */
   maxStepsPerFrame: number;
-  /** Interactive GPU compute budget per presentation frame, in milliseconds. */
-  interactiveGpuBudgetMilliseconds: number;
+  /**
+   * Interactive GPU compute budget per presentation frame, in milliseconds.
+   * `null` selects maximum throughput: the per-batch budget is relaxed and the
+   * batch is capped only by `maxStepsPerFrame` and the in-flight bound.
+   */
+  interactiveGpuBudgetMilliseconds: number | null;
   /** Presentation frames rendered before the first automatic simulation batch. */
   initialRenderOnlyFrames: number;
   /** Growth applied to the budget when the queue is drained and within budget. */
@@ -56,8 +60,9 @@ export class SubmissionGovernor {
       config.startupStepBudget < 1 ||
       !Number.isInteger(config.maxStepsPerFrame) ||
       config.maxStepsPerFrame < config.startupStepBudget ||
-      !Number.isFinite(config.interactiveGpuBudgetMilliseconds) ||
-      config.interactiveGpuBudgetMilliseconds <= 0 ||
+      (config.interactiveGpuBudgetMilliseconds !== null &&
+        (!Number.isFinite(config.interactiveGpuBudgetMilliseconds) ||
+          config.interactiveGpuBudgetMilliseconds <= 0)) ||
       !Number.isInteger(config.initialRenderOnlyFrames) ||
       config.initialRenderOnlyFrames < 0 ||
       !Number.isFinite(config.growMultiplier) ||
@@ -77,8 +82,28 @@ export class SubmissionGovernor {
     return this.stepBudgetValue;
   }
 
+  get interactiveGpuBudgetMilliseconds(): number | null {
+    return this.config.interactiveGpuBudgetMilliseconds;
+  }
+
   get isInRenderOnlyStartup(): boolean {
     return this.renderOnlyFramesRemaining > 0;
+  }
+
+  /**
+   * Changes the per-frame responsiveness budget at runtime. `null` selects
+   * maximum throughput. Takes effect on the next `decide` call.
+   */
+  setInteractiveGpuBudgetMilliseconds(milliseconds: number | null): void {
+    if (
+      milliseconds !== null &&
+      (!Number.isFinite(milliseconds) || milliseconds <= 0)
+    ) {
+      throw new Error(
+        "Interactive GPU budget must be null (maximum throughput) or a positive finite number.",
+      );
+    }
+    this.config.interactiveGpuBudgetMilliseconds = milliseconds;
   }
 
   /** Re-arms the startup render-only phase and restores the minimum budget. */
@@ -134,21 +159,25 @@ export class SubmissionGovernor {
   }
 
   private updateBudget(gpuStepMilliseconds: number | null): void {
-    if (gpuStepMilliseconds === null || !(gpuStepMilliseconds > 0)) {
+    const budgetMilliseconds = this.config.interactiveGpuBudgetMilliseconds;
+    let target: number;
+    if (budgetMilliseconds === null) {
+      // Maximum throughput: no per-batch responsiveness budget. The batch is
+      // still capped by the hard ceiling and the in-flight submission bound.
+      target = this.config.maxStepsPerFrame;
+    } else if (gpuStepMilliseconds === null || !(gpuStepMilliseconds > 0)) {
       // No measurement yet: keep the conservative startup budget.
       return;
+    } else {
+      const fitSteps = Math.floor(budgetMilliseconds / gpuStepMilliseconds);
+      // One indivisible step may exceed the budget, so the measured fit never
+      // falls below a single step.
+      target = Math.max(1, Math.min(fitSteps, this.config.maxStepsPerFrame));
     }
-    const fitSteps = Math.floor(
-      this.config.interactiveGpuBudgetMilliseconds / gpuStepMilliseconds,
-    );
-    const target = Math.max(
-      this.config.startupStepBudget,
-      Math.min(fitSteps, this.config.maxStepsPerFrame),
-    );
     if (target < this.stepBudgetValue) {
       // The measured per-step time no longer fits the current batch: shrink to
-      // what the interactive budget can sustain (never below the minimum).
-      this.stepBudgetValue = Math.max(this.config.startupStepBudget, target);
+      // what the budget can sustain (never below a single step).
+      this.stepBudgetValue = target;
     } else if (this.inFlight === 0) {
       // Queue drained and within budget: grow stepwise, never past the
       // measured fit or the hard ceiling.
@@ -164,3 +193,26 @@ export class SubmissionGovernor {
     }
   }
 }
+
+/**
+ * Derives a conservative per-step GPU time estimate from a submission's queue
+ * completion latency. The latency is measured from after `queue.submit` (CPU
+ * encoding already finished) until the GPU signals completion, so it bounds
+ * the GPU work per step from above — it never treats CPU encoding time as GPU
+ * time. Returns null for invalid inputs or an empty step count.
+ */
+export const estimateStepMillisecondsFromCompletion = (
+  completionLatencyMilliseconds: number,
+  stepCount: number,
+): number | null => {
+  if (
+    !Number.isFinite(completionLatencyMilliseconds) ||
+    completionLatencyMilliseconds < 0 ||
+    !Number.isInteger(stepCount) ||
+    stepCount <= 0
+  ) {
+    return null;
+  }
+  const perStep = completionLatencyMilliseconds / stepCount;
+  return perStep > 0 && Number.isFinite(perStep) ? perStep : null;
+};

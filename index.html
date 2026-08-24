@@ -859,6 +859,23 @@
             hidden
           >
             <h3>Phase 3 regression baseline</h3>
+            <h3>Execution pacing (governor)</h3>
+            <label>
+              GPU responsiveness budget
+              <select id="governor-budget">
+                <option value="5">5 ms</option>
+                <option value="10">10 ms</option>
+                <option value="15">15 ms</option>
+                <option value="30">30 ms</option>
+                <option value="50" selected>50 ms</option>
+                <option value="max">Maximum throughput</option>
+              </select>
+            </label>
+            <p id="governor-budget-warning" class="control-status" hidden>
+              Maximum throughput relaxes the per-frame responsiveness budget. UI
+              and presentation responsiveness can fall; the finite in-flight
+              submission bound is retained.
+            </p>
             <p id="regression-canonical-status" class="control-status">
               Checking canonical configuration…
             </p>

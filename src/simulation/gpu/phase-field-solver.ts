@@ -1,6 +1,9 @@
 import type { ProbeCallbacks, ProbeMetrics } from "../../gpu/webgpu-probe";
 import { FixedStepClock } from "../fixed-step-clock";
-import { SubmissionGovernor } from "./submission-governor";
+import {
+  SubmissionGovernor,
+  estimateStepMillisecondsFromCompletion,
+} from "./submission-governor";
 import { RequestedRateMonitor } from "../requested-rate-monitor";
 import {
   DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
@@ -134,8 +137,12 @@ export const PHASE3_MAX_STEPS_PER_FRAME = 256;
 const MAX_IN_FLIGHT_SUBMISSIONS = 2;
 /** Initial per-frame step budget; the governor ramps this upward. */
 const STARTUP_STEP_BUDGET = 8;
-/** Interactive GPU compute budget per presentation frame, in milliseconds. */
-const INTERACTIVE_GPU_BUDGET_MILLISECONDS = 5;
+/**
+ * Product default GPU responsiveness budget per presentation frame, in
+ * milliseconds. A coarse upper bound to keep controls usable on a slow
+ * adapter, not a 60 FPS guarantee. Validation can override this at runtime.
+ */
+const INTERACTIVE_GPU_BUDGET_MILLISECONDS = 50;
 /** Presentation frames rendered before the first automatic simulation batch. */
 const INITIAL_RENDER_ONLY_FRAMES = 2;
 /** Budget growth factor when the queue is drained and within budget. */
@@ -294,6 +301,12 @@ export interface PhaseFieldSolverOptions {
   mobilityBase?: number;
   /** Diagnostics execution profile. Defaults to `validation`. */
   diagnosticsProfile?: DiagnosticsProfile;
+  /**
+   * Per-frame GPU responsiveness budget in milliseconds, or `null` for
+   * maximum throughput. Defaults to the Product 50 ms budget. Ephemeral
+   * execution state; never serialized in a recipe.
+   */
+  interactiveGpuBudgetMilliseconds?: number | null;
 }
 
 export class PhaseFieldSolver {
@@ -367,6 +380,12 @@ export class PhaseFieldSolver {
   private simulationStep = 0;
   private stateGeneration = 0;
   private gpuStepMilliseconds: number | null = null;
+  private lastSubmittedBatchSize = 0;
+  /**
+   * Conservative per-step estimate derived from queue-completion latency, used
+   * when timestamp queries are unavailable. Never fed by CPU encoding time.
+   */
+  private queueCompletionStepMilliseconds: number | null = null;
   private timestampReadPending = false;
   private diagnosticReadPending = false;
   private initialPhaseMass = 0;
@@ -448,7 +467,10 @@ export class PhaseFieldSolver {
       maxInFlightSubmissions: MAX_IN_FLIGHT_SUBMISSIONS,
       startupStepBudget: Math.min(STARTUP_STEP_BUDGET, maxStepsPerFrame),
       maxStepsPerFrame,
-      interactiveGpuBudgetMilliseconds: INTERACTIVE_GPU_BUDGET_MILLISECONDS,
+      interactiveGpuBudgetMilliseconds:
+        options.interactiveGpuBudgetMilliseconds !== undefined
+          ? options.interactiveGpuBudgetMilliseconds
+          : INTERACTIVE_GPU_BUDGET_MILLISECONDS,
       initialRenderOnlyFrames: INITIAL_RENDER_ONLY_FRAMES,
       growMultiplier: GOVERNOR_GROW_MULTIPLIER,
     });
@@ -1115,6 +1137,12 @@ export class PhaseFieldSolver {
     this.framesSinceMetrics = 0;
     this.stepsSinceMetrics = 0;
     this.gpuStepMilliseconds = null;
+    this.queueCompletionStepMilliseconds = null;
+    // Re-arm the startup render-only phase and the startup step budget so the
+    // new state never begins with a batch sized from the previous pass
+    // composition (e.g. a different retiming/substeps configuration).
+    this.governor.reset();
+    this.lastSubmittedBatchSize = 0;
     this.initialPhaseMass = 0;
     this.initialPhaseCenterX = 0;
     this.initialPhaseCenterY = 0;
@@ -1228,6 +1256,15 @@ export class PhaseFieldSolver {
   setTimeScale(timeScale: number): void {
     this.clock.setTimeScale(timeScale, performance.now());
     this.requestedRateMonitor.reset();
+  }
+
+  /**
+   * Changes the per-frame GPU responsiveness budget at runtime. `null`
+   * selects maximum throughput. Ephemeral execution pacing only; it never
+   * changes the fixed timestep, recipe physics, retiming, or quality tier.
+   */
+  setInteractiveGpuBudgetMilliseconds(milliseconds: number | null): void {
+    this.governor.setInteractiveGpuBudgetMilliseconds(milliseconds);
   }
 
   setTemperatureTransportSettings(
@@ -1697,6 +1734,14 @@ export class PhaseFieldSolver {
     return data;
   }
 
+  /**
+   * Per-step GPU time estimate: timestamp-query measurements when available,
+   * otherwise the conservative queue-completion fallback.
+   */
+  private get estimatedGpuStepMilliseconds(): number | null {
+    return this.gpuStepMilliseconds ?? this.queueCompletionStepMilliseconds;
+  }
+
   private readonly frame = (now: number): void => {
     this.resizeCanvas();
     // Set the clock cap to the governor's current budget before advancing, so
@@ -1715,7 +1760,10 @@ export class PhaseFieldSolver {
         : this.clock.advance(now);
     }
 
-    const decision = this.governor.decide(requested, this.gpuStepMilliseconds);
+    const decision = this.governor.decide(
+      requested,
+      this.estimatedGpuStepMilliseconds,
+    );
     if (decision.submit) {
       this.simulationStep += decision.steps;
       this.encodeFrame(decision.steps);
@@ -1976,14 +2024,32 @@ export class PhaseFieldSolver {
       this.diagnosticReadPending = true;
     }
     this.device.queue.submit([encoder.finish()]);
+    this.lastSubmittedBatchSize = stepCount;
     this.governor.onSubmitted();
+    const submittedAtMilliseconds = performance.now();
+    const stateGenerationAtSubmit = this.stateGeneration;
     // Both settle paths must release the slot so a device loss or a rejected
-    // promise can never strand the in-flight counter.
+    // promise can never strand the in-flight counter. The resolve path also
+    // records a conservative queue-completion per-step estimate for adapters
+    // without timestamp queries (never CPU encoding time); the estimate is
+    // discarded if the state was reset while the submission was in flight.
     void this.device.queue.onSubmittedWorkDone().then(
-      () => this.governor.onSubmissionFinished(),
+      () => {
+        this.recordQueueCompletionFallback(
+          stepCount,
+          submittedAtMilliseconds,
+          stateGenerationAtSubmit,
+        );
+        this.governor.onSubmissionFinished();
+      },
       () => this.governor.onSubmissionFinished(),
     );
-    if (timestampRead) void this.readTimestamp(timestampRead, stepCount);
+    if (timestampRead)
+      void this.readTimestamp(
+        timestampRead,
+        stepCount,
+        stateGenerationAtSubmit,
+      );
     if (diagnosticRead)
       void this.readDiagnostics(
         diagnosticRead,
@@ -1992,12 +2058,38 @@ export class PhaseFieldSolver {
       );
   }
 
+  /**
+   * Records the conservative per-step estimate from a submission's queue
+   * completion latency. The latency spans from after `queue.submit` (CPU
+   * encoding already finished) until the GPU signals completion, so it bounds
+   * the GPU work per step from above rather than measuring CPU encoding time.
+   * A stale completion (the state was reset while this submission was in
+   * flight) is discarded so an old pass composition never sizes a new batch.
+   */
+  private recordQueueCompletionFallback(
+    stepCount: number,
+    submittedAtMilliseconds: number,
+    stateGeneration: number,
+  ): void {
+    if (stateGeneration !== this.stateGeneration) return;
+    const estimate = estimateStepMillisecondsFromCompletion(
+      performance.now() - submittedAtMilliseconds,
+      stepCount,
+    );
+    if (estimate !== null) this.queueCompletionStepMilliseconds = estimate;
+  }
+
   private async readTimestamp(
     buffer: GPUBuffer,
     stepCount: number,
+    stateGeneration: number,
   ): Promise<void> {
     try {
       await buffer.mapAsync(GPUMapMode.READ);
+      if (stateGeneration !== this.stateGeneration) {
+        buffer.unmap();
+        return;
+      }
       const values = new BigUint64Array(buffer.getMappedRange());
       const start = values[0];
       const end = values[1];
@@ -2257,19 +2349,28 @@ export class PhaseFieldSolver {
       targetPhysicalStepsPerSecond,
       this.paused,
     );
+    const gpuStepMilliseconds = this.gpuStepMilliseconds;
     const metrics: ProbeMetrics = {
       displayFps: this.framesSinceMetrics * scale,
       submittedStepsPerSecond,
       submittedDispatchesPerSecond:
         submittedStepsPerSecond * this.getAveragePassesPerStep(),
-      gpuStepMilliseconds: this.gpuStepMilliseconds,
+      gpuStepMilliseconds,
       gpuCapacityStepsPerSecond:
-        this.gpuStepMilliseconds === null
-          ? null
-          : 1000 / this.gpuStepMilliseconds,
+        gpuStepMilliseconds === null ? null : 1000 / gpuStepMilliseconds,
       timeScale: this.clock.timeScale,
       targetPhysicalStepsPerSecond,
       requestedSpeedSustained,
+      governor: {
+        mode:
+          this.governor.interactiveGpuBudgetMilliseconds === null
+            ? "maximum-throughput"
+            : "budgeted",
+        budgetMilliseconds: this.governor.interactiveGpuBudgetMilliseconds,
+        submittedBatchSize: this.lastSubmittedBatchSize,
+        inFlightSubmissions: this.governor.inFlightCount,
+        maxInFlightSubmissions: MAX_IN_FLIGHT_SUBMISSIONS,
+      },
     };
     this.callbacks.onMetrics(metrics);
     this.metricsStartedAt = now;
@@ -2586,6 +2687,8 @@ export class PhaseFieldSolver {
     inFlightSubmissions: number;
     maxInFlightSubmissions: number;
     stepBudget: number;
+    interactiveGpuBudgetMilliseconds: number | null;
+    lastSubmittedBatchSize: number;
     simulationStep: number;
     paused: boolean;
     pendingSingleStep: boolean;
@@ -2596,6 +2699,9 @@ export class PhaseFieldSolver {
       inFlightSubmissions: this.governor.inFlightCount,
       maxInFlightSubmissions: MAX_IN_FLIGHT_SUBMISSIONS,
       stepBudget: this.governor.stepBudget,
+      interactiveGpuBudgetMilliseconds:
+        this.governor.interactiveGpuBudgetMilliseconds,
+      lastSubmittedBatchSize: this.lastSubmittedBatchSize,
       simulationStep: this.simulationStep,
       paused: this.paused,
       pendingSingleStep: this.pendingSingleStep,

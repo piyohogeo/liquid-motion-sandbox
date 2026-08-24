@@ -117,12 +117,18 @@ export class Phase3RegressionRecorder {
       gpuStepMilliseconds: metrics?.gpuStepMilliseconds ?? null,
       gpuCapacityStepsPerSecond: metrics?.gpuCapacityStepsPerSecond ?? null,
       physicalStepsPerSecond: metrics?.submittedStepsPerSecond ?? null,
+      targetStepsPerSecond: metrics?.targetPhysicalStepsPerSecond ?? null,
       displayFps: metrics?.displayFps ?? null,
       fieldMemoryBytes: input.fieldMemory?.fieldMemoryBytes ?? null,
       residentFieldMemoryBytes:
         input.fieldMemory?.residentFieldMemoryBytes ?? null,
       temporaryDiagnosticMemoryBytes:
         input.fieldMemory?.temporaryDiagnosticMemoryBytes ?? null,
+      governorMode: metrics?.governor?.mode ?? null,
+      governorBudgetMilliseconds: metrics?.governor?.budgetMilliseconds ?? null,
+      submittedBatchSize: metrics?.governor?.submittedBatchSize ?? null,
+      inFlightSubmissions: metrics?.governor?.inFlightSubmissions ?? null,
+      maxInFlightSubmissions: metrics?.governor?.maxInFlightSubmissions ?? null,
     });
 
     const firstAtOrAfter = (step: number): RetainedSample | undefined =>
@@ -211,8 +217,14 @@ const emptySnapshot = (): Phase3RegressionNumericSnapshot => ({
   gpuStepMilliseconds: null,
   gpuCapacityStepsPerSecond: null,
   physicalStepsPerSecond: null,
+  targetStepsPerSecond: null,
   displayFps: null,
   fieldMemoryBytes: null,
   residentFieldMemoryBytes: null,
   temporaryDiagnosticMemoryBytes: null,
+  governorMode: null,
+  governorBudgetMilliseconds: null,
+  submittedBatchSize: null,
+  inFlightSubmissions: null,
+  maxInFlightSubmissions: null,
 });
