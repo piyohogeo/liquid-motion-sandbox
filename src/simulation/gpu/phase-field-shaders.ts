@@ -1333,22 +1333,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `;
 
-export const phaseFieldDiagnosticsShader = (
-  precision: DistributionPrecision = "f32",
-): string => {
-  const d = distributionStorageWgsl(precision);
-  return /* wgsl */ `
-${d.enableDirective}
-struct PhaseUniforms {
-  grid: vec2<u32>,
-  timestep: f32,
-  mobility: f32,
-  interfaceWidth: f32,
-  normalEpsilon: f32,
-  boundaryMode: u32,
-  bottomWettingCoefficient: f32,
-}
-
+/**
+ * Shared WGSL layout for the compact phase-field diagnostic output. Both the
+ * Validation diagnostics shader and the Product operational (non-finite only)
+ * shader write into a buffer with this exact layout, so the CPU decoder uses
+ * the same offsets regardless of the active diagnostics profile.
+ */
+const diagnosticOutputStructWgsl = /* wgsl */ `
 struct DiagnosticOutput {
   nonFiniteCellCount: atomic<u32>,
   minimumPhaseOrdered: atomic<u32>,
@@ -1378,6 +1369,25 @@ struct DiagnosticOutput {
   finiteDistributionCellCount: atomic<u32>,
   finiteSpeedCellCount: atomic<u32>,
 }
+`;
+
+export const phaseFieldDiagnosticsShader = (
+  precision: DistributionPrecision = "f32",
+): string => {
+  const d = distributionStorageWgsl(precision);
+  return /* wgsl */ `
+${d.enableDirective}
+struct PhaseUniforms {
+  grid: vec2<u32>,
+  timestep: f32,
+  mobility: f32,
+  interfaceWidth: f32,
+  normalEpsilon: f32,
+  boundaryMode: u32,
+  bottomWettingCoefficient: f32,
+}
+
+${diagnosticOutputStructWgsl}
 
 struct RowDiagnostic {
   waxDominantCellCount: atomic<u32>,
@@ -1596,6 +1606,132 @@ fn main(
   }
   if (inside && id.x == params.grid.x / 2u && id.y == params.grid.y / 2u) {
     atomicStore(&output.midpointPhaseBits, bitcast<u32>(value));
+  }
+}
+`;
+};
+
+/**
+ * Product-profile operational diagnostics. This shader performs only the
+ * hard-failure detection (non-finite counts by field plus finite sample
+ * counts) needed for automatic pause. It writes into the same compact
+ * `DiagnosticOutput` buffer as the full Validation shader but has no
+ * diagnostic-only row/image binding, so Product never allocates, dispatches,
+ * or copies per-row Wax shape data.
+ */
+export const phaseFieldOperationalDiagnosticsShader = (
+  precision: DistributionPrecision = "f32",
+): string => {
+  const d = distributionStorageWgsl(precision);
+  return /* wgsl */ `
+${d.enableDirective}
+struct PhaseUniforms {
+  grid: vec2<u32>,
+  timestep: f32,
+  mobility: f32,
+  interfaceWidth: f32,
+  normalEpsilon: f32,
+  boundaryMode: u32,
+  bottomWettingCoefficient: f32,
+}
+
+${diagnosticOutputStructWgsl}
+
+@group(0) @binding(0) var<storage, read> phase: array<f32>;
+@group(0) @binding(1) var<storage, read_write> output: DiagnosticOutput;
+@group(0) @binding(2) var<uniform> params: PhaseUniforms;
+@group(0) @binding(3) var<storage, read> distributions: ${d.arrayType};
+@group(0) @binding(4) var<storage, read> temperature: array<f32>;
+
+fn isNonFinite(value: f32) -> bool {
+  return !(value >= -3.0e38 && value <= 3.0e38);
+}
+
+var<workgroup> invalidCount: array<u32, 64>;
+var<workgroup> phaseInvalidCount: array<u32, 64>;
+var<workgroup> temperatureInvalidCount: array<u32, 64>;
+var<workgroup> distributionInvalidCount: array<u32, 64>;
+var<workgroup> speedInvalidCount: array<u32, 64>;
+var<workgroup> fullyFiniteCount: array<u32, 64>;
+var<workgroup> phaseFiniteCount: array<u32, 64>;
+var<workgroup> temperatureFiniteCount: array<u32, 64>;
+var<workgroup> distributionFiniteCount: array<u32, 64>;
+var<workgroup> speedFiniteCount: array<u32, 64>;
+
+@compute @workgroup_size(8, 8)
+fn main(
+  @builtin(global_invocation_id) id: vec3<u32>,
+  @builtin(local_invocation_index) localIndex: u32,
+) {
+  let inside = id.x < params.grid.x && id.y < params.grid.y;
+  let cell = min(id.y, params.grid.y - 1u) * params.grid.x + min(id.x, params.grid.x - 1u);
+  let value = phase[cell];
+  let temperatureValue = temperature[cell];
+  let offset = cell * 9u;
+  let directions = array<vec2<f32>, 9>(
+    vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+    vec2<f32>(-1.0, 0.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, 1.0),
+    vec2<f32>(-1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
+  );
+  var density = 0.0;
+  var momentum = vec2<f32>(0.0);
+  let phaseInvalid = inside && isNonFinite(value);
+  let temperatureInvalid = inside && isNonFinite(temperatureValue);
+  var distributionInvalid = false;
+  for (var direction = 0u; direction < 9u; direction++) {
+    let distribution = ${d.load("distributions", "offset + direction")};
+    distributionInvalid = distributionInvalid || (inside && isNonFinite(distribution));
+    density += distribution;
+    momentum += distribution * directions[direction];
+  }
+  let speed = length(momentum / max(density, 1e-6));
+  let speedInvalid = inside && isNonFinite(speed);
+  let invalid = phaseInvalid || temperatureInvalid || distributionInvalid || speedInvalid;
+  let phaseFinite = inside && !phaseInvalid;
+  let temperatureFinite = inside && !temperatureInvalid;
+  let distributionFinite = inside && !distributionInvalid;
+  let speedFinite = inside && !speedInvalid;
+  let fullyFinite = inside && !invalid;
+  invalidCount[localIndex] = select(0u, 1u, invalid);
+  phaseInvalidCount[localIndex] = select(0u, 1u, phaseInvalid);
+  temperatureInvalidCount[localIndex] = select(0u, 1u, temperatureInvalid);
+  distributionInvalidCount[localIndex] = select(0u, 1u, distributionInvalid);
+  speedInvalidCount[localIndex] = select(0u, 1u, speedInvalid);
+  fullyFiniteCount[localIndex] = select(0u, 1u, fullyFinite);
+  phaseFiniteCount[localIndex] = select(0u, 1u, phaseFinite);
+  temperatureFiniteCount[localIndex] = select(0u, 1u, temperatureFinite);
+  distributionFiniteCount[localIndex] = select(0u, 1u, distributionFinite);
+  speedFiniteCount[localIndex] = select(0u, 1u, speedFinite);
+  workgroupBarrier();
+
+  for (var stride = 32u; stride > 0u; stride >>= 1u) {
+    if (localIndex < stride) {
+      let other = localIndex + stride;
+      invalidCount[localIndex] += invalidCount[other];
+      phaseInvalidCount[localIndex] += phaseInvalidCount[other];
+      temperatureInvalidCount[localIndex] += temperatureInvalidCount[other];
+      distributionInvalidCount[localIndex] += distributionInvalidCount[other];
+      speedInvalidCount[localIndex] += speedInvalidCount[other];
+      fullyFiniteCount[localIndex] += fullyFiniteCount[other];
+      phaseFiniteCount[localIndex] += phaseFiniteCount[other];
+      temperatureFiniteCount[localIndex] += temperatureFiniteCount[other];
+      distributionFiniteCount[localIndex] += distributionFiniteCount[other];
+      speedFiniteCount[localIndex] += speedFiniteCount[other];
+    }
+    workgroupBarrier();
+  }
+
+  if (localIndex == 0u) {
+    atomicAdd(&output.nonFiniteCellCount, invalidCount[0]);
+    atomicAdd(&output.phaseNonFiniteCellCount, phaseInvalidCount[0]);
+    atomicAdd(&output.temperatureNonFiniteCellCount, temperatureInvalidCount[0]);
+    atomicAdd(&output.distributionNonFiniteCellCount, distributionInvalidCount[0]);
+    atomicAdd(&output.speedNonFiniteCellCount, speedInvalidCount[0]);
+    atomicAdd(&output.fullyFiniteCellCount, fullyFiniteCount[0]);
+    atomicAdd(&output.finitePhaseCellCount, phaseFiniteCount[0]);
+    atomicAdd(&output.finiteTemperatureCellCount, temperatureFiniteCount[0]);
+    atomicAdd(&output.finiteDistributionCellCount, distributionFiniteCount[0]);
+    atomicAdd(&output.finiteSpeedCellCount, speedFiniteCount[0]);
   }
 }
 `;

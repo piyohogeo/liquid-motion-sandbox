@@ -17,6 +17,17 @@
   box-sizing: border-box;
 }
 
+/*
+ * The HTML `hidden` attribute must always hide an element, even when an
+ * author rule below sets a competing display value (for example
+ * `.metrics > div` and `.details dl > div` use `display: flex`). `!important`
+ * keeps this above those grid/flex/block rules without per-selector
+ * exceptions.
+ */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;
@@ -417,6 +428,28 @@ dd {
 .simulation-buttons button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
+}
+
+.reset-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.reset-controls button {
+  width: 100%;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 0.5rem;
+  color: rgb(246 244 255 / 82%);
+  background: rgb(255 255 255 / 6%);
+  font: inherit;
+  cursor: pointer;
+}
+
+.reset-controls button:hover {
+  background: rgb(255 255 255 / 11%);
 }
 
 .note {

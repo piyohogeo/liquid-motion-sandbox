@@ -414,6 +414,80 @@ Runtime metrics:
 
 Warnings must appear before the simulation silently leaves the documented numerical regime.
 
+### 7.4a Phase 4 operational diagnostics
+
+Phase 4 separates diagnostics by execution purpose rather than merely hiding
+diagnostic DOM rows. Solver construction receives one explicit diagnostics
+profile:
+
+- **Product** is the normal no-URL and shared-recipe experience. It keeps only
+  operational status, performance pacing, and hard-failure protection.
+- **Validation** is an explicit debug/validation experience. It retains the
+  Phase 3 regression measurements, shape/event analysis, and downloadable
+  diagnostic reports.
+
+The diagnostics profile is ephemeral execution/UI state. It is not serialized
+in a recipe, and loading the same recipe under Product or Validation must not
+change the fixed timestep, resolved parameters, physical passes, initial
+fields, or resulting simulation state. A shared recipe never enables
+Validation implicitly.
+
+The Product profile keeps GPU/device-loss and WebGPU-error reporting,
+periodic GPU non-finite detection with automatic pause, display FPS, submitted
+physical steps/s, requested-rate shortfall, and the recording state. The
+public status surface is reduced to the following user-facing states, in
+priority order:
+
+1. numerical or GPU error;
+2. paused;
+3. recording;
+4. performance limited; and
+5. running.
+
+When non-finite detection auto-pauses the simulation in Product, the session
+enters a latched **fatal instability** state. Resume and single-step are
+refused: the Pause button is disabled and reads "Reset required", single-step
+is disabled, and the same guards reject direct handler invocations. The latch
+is cleared only by a successful `Reset state only` or `Reset parameters &
+state`, or by another path that actually reinitializes the simulation
+(quality-tier change, solver recreation, seed reroll); a failed
+initialization does not clear it. Validation deliberately keeps the
+investigation flow: resume remains allowed and non-finite detection is
+re-armed on resume so the next non-finite sample auto-pauses and reports
+again. This Product/Validation difference is enforced by the pure
+`evaluateSimulationControls` / `nextInstabilityLatch` decisions in
+`src/simulation/phase-field/simulation-controls.ts`, not by incidental DOM
+state.
+
+`Pass`, `Provisional`, regression-envelope details, phase/temperature ranges,
+mass-projection statistics, and other qualification language belong to the
+Validation surface rather than the ordinary product status. Product may keep
+low-frequency internal scalar samples needed for hard-failure detection, but
+must not present them as physical validation.
+
+The Product profile does not allocate, dispatch, copy, map, or CPU-analyze
+diagnostic-only row/image data for neck width, maximum interface height,
+separation rows, detached/coherent Wax mass, apex/descent/reconnection/cycle
+events, or the Phase 3 regression recorder. Observation-only Thermal CFL
+diagnostics are also disabled in Product; configured temperature substeps and
+the selected transport scheme remain unchanged. Hiding controls or DOM rows
+alone is not an implementation of this requirement.
+
+Simulation-required reductions remain independent of the diagnostics profile.
+In particular, Wax mass projection, Assisted bottom-film refill/correction,
+temperature substeps, and all physical field updates continue to run in
+Product. Their optional reporting/readback may be disabled, but their GPU work
+must never be removed merely because the Validation profile is inactive.
+
+Detailed Phase 3 diagnostics remain available through the explicit Validation
+profile and may be isolated in validation-only modules or loaded on demand.
+Before deleting a detailed diagnostic permanently, first remove it from the
+Product allocation/dispatch/readback path and confirm that the retained
+validation path still protects the canonical Phase 3 baseline. Product-profile
+tests verify that diagnostic-only row buffers, readbacks, CPU shape analysis,
+and regression-recorder callbacks do not run; paired same-seed/same-step tests
+verify that selecting a diagnostics profile does not alter simulation fields.
+
 ### 7.5 Provisional regression baseline
 
 Phase 3 also exposes a **provisional regression baseline** flow. A canonical
@@ -1393,7 +1467,9 @@ The Phase 4 no-URL entry experience is fixed as follows:
 - D2Q9 storage precision: f32;
 - bottom boundary: Assisted bottom Wax with the established Phase 3 defaults;
 - presentation: the established Phase 3 colors and interface rendering; and
-- advanced numerical controls: collapsed initially but still available.
+- advanced numerical controls: collapsed initially but still available; and
+- diagnostics profile: Product, with the compact operational status defined in
+  Section 7.4a.
 
 This product-entry default does not replace Low as the canonical regression and
 formal acceptance tier. Time scale changes only how many unchanged fixed steps

@@ -48,13 +48,29 @@ export const computeFieldMemoryBytes = (input: {
   projectionTotalEntries: number;
   /** Number of projection reduction uniforms (level count minus one). */
   projectionReduceLevelCount: number;
+  /**
+   * Whether diagnostic-only row data and Thermal CFL observation buffers are
+   * resident and staged. True for the Validation diagnostics profile; false
+   * for Product, which neither allocates nor reads them back.
+   */
+  includeDiagnosticRowAndCfl?: boolean;
 }): FieldMemoryAccounting => {
+  const includeDiagnostics = input.includeDiagnosticRowAndCfl ?? true;
   const fieldBytes = input.width * input.height * PHASE_FIELD_BYTES_PER_CELL;
   const distributionBytes =
     input.width *
     input.height *
     PHASE_FIELD_D2Q9_DIRECTIONS *
     input.distributionBytesPerValue;
+  const residentRowAndCfl = includeDiagnostics
+    ? input.height * PHASE_FIELD_ROW_DIAGNOSTIC_BYTES +
+      PHASE_FIELD_CFL_STATISTICS_BYTES
+    : 0;
+  const temporaryRowAndCfl = includeDiagnostics
+    ? input.height * PHASE_FIELD_ROW_DIAGNOSTIC_BYTES +
+      PHASE_FIELD_CFL_STATISTICS_BYTES +
+      PHASE_FIELD_PROJECTION_DIAGNOSTIC_BYTES
+    : 0;
 
   const resident =
     2 * fieldBytes + // phase ping-pong
@@ -71,16 +87,11 @@ export const computeFieldMemoryBytes = (input: {
     PHASE_FIELD_MATERIAL_UNIFORM_BYTES +
     PHASE_FIELD_RENDER_UNIFORM_BYTES +
     PHASE_FIELD_DIAGNOSTIC_BYTES +
-    input.height * PHASE_FIELD_ROW_DIAGNOSTIC_BYTES +
+    residentRowAndCfl +
     PHASE_FIELD_TEMPERATURE_INTERACTION_UNIFORM_BYTES +
-    PHASE_FIELD_TEMPERATURE_CFL_UNIFORM_BYTES +
-    PHASE_FIELD_CFL_STATISTICS_BYTES;
+    PHASE_FIELD_TEMPERATURE_CFL_UNIFORM_BYTES;
 
-  const temporary =
-    PHASE_FIELD_DIAGNOSTIC_BYTES +
-    input.height * PHASE_FIELD_ROW_DIAGNOSTIC_BYTES +
-    PHASE_FIELD_CFL_STATISTICS_BYTES +
-    PHASE_FIELD_PROJECTION_DIAGNOSTIC_BYTES;
+  const temporary = PHASE_FIELD_DIAGNOSTIC_BYTES + temporaryRowAndCfl;
 
   return {
     fieldMemoryBytes: resident,

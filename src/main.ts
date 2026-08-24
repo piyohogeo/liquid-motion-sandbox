@@ -6,6 +6,7 @@ import {
   DEFAULT_PHASE_FIELD_MOBILITY,
   PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
   PhaseFieldSolver,
+  type DiagnosticsProfile,
   type PhaseFieldDiagnostics,
   type PhaseFieldInstabilityReport,
   type PhaseFieldScenario,
@@ -67,6 +68,18 @@ import {
   validationDisplayForResult,
   type ValidationDisplay,
 } from "./simulation/phase-field/live-validation";
+import {
+  DeviceFailureController,
+  evaluateProductStatus,
+  failurePresentation,
+} from "./simulation/phase-field/operational-status";
+import {
+  computeBasePassesPerStep,
+  evaluateSimulationControls,
+  FatalInstabilityController,
+  shouldDispatchThermalCflPrepass,
+  type SimulationControlDecision,
+} from "./simulation/phase-field/simulation-controls";
 import {
   DEFAULT_PHASE3_HUMAN_VERIFICATION,
   PHASE3_REGRESSION_SCHEMA_VERSION,
@@ -350,6 +363,16 @@ const debugMode =
   explicitSolver !== null || searchParameters.get("debug") === "1";
 
 /**
+ * Diagnostics execution profile. Product (no `?solver=` and no `?debug=1`)
+ * keeps only hard-failure protection and performance pacing; Validation
+ * (`?solver=` or `?debug=1`) keeps the full Phase 3 diagnostics surface.
+ * The profile is ephemeral UI/execution state and is never serialized.
+ */
+const diagnosticsProfile: DiagnosticsProfile = debugMode
+  ? "validation"
+  : "product";
+
+/**
  * A `?p=<payload>` recipe, decoded atomically before any GPU allocation. A
  * malformed payload is retained as an Error and reported instead of being
  * silently ignored.
@@ -464,6 +487,7 @@ let phase1Solver: SinglePhaseThermalSolver | null = null;
 let phase2Solver: PhaseFieldSolver | null = null;
 let phase3Paused = false;
 let appliedRetimingMultiplier: RetimingMultiplier = 1;
+let tierChangeRunning = false;
 let latestMetrics: ProbeMetrics | null = null;
 const phase3RegressionRecorder = new Phase3RegressionRecorder();
 let loadedRegressionBaseline: Phase3RegressionBaseline | null = null;
@@ -473,8 +497,18 @@ let currentQualityTier: Phase3QualityTier = DEFAULT_PHASE3_QUALITY_TIER;
 let currentVeryLowPreset: VeryLowPreset | null = defaultVeryLowPreset;
 let currentVisualSettings: VisualSettings = { ...DEFAULT_VISUAL_SETTINGS };
 let currentSeed = DEFAULT_SEED;
-/** A GPU validation error or device loss has been detected at runtime. */
-let deviceFailureDetected = false;
+/**
+ * Latched runtime device failure (device loss or failed solver recreation).
+ * Cleared only by a successful device/solver recreation or a page reload.
+ * Distinct from the non-finite fatal instability, which a state reset recovers.
+ */
+const deviceFailureController = new DeviceFailureController();
+/**
+ * Latched fatal instability: a non-finite auto-pause in the Product profile.
+ * Resume and single-step are refused until a successful reset (or a full
+ * solver recreation) clears it. Validation never latches this.
+ */
+const fatalController = new FatalInstabilityController();
 /** Last phase-field diagnostics step, retained for hard-failure display. */
 let lastValidationSimulationStep: number | null = null;
 
@@ -790,6 +824,8 @@ const renderRetimingPreview = (): RetimedParameters => {
   );
   retimingGeneralWarning.hidden = warningLabels.length === 0;
   applyParameterRetiming.disabled =
+    deviceFailureController.isFailed ||
+    tierChangeRunning ||
     derived.multiplier === appliedRetimingMultiplier;
   return derived;
 };
@@ -871,26 +907,31 @@ if (phase2Enabled) {
     bottomWettingModel.value = "wall-free-energy";
     bottomWettingModel.disabled = true;
   }
-  requiredElement("maximum-speed-row").hidden = false;
+  // The Product diagnostics profile surfaces only the hard-failure
+  // indicator (non-finite cells) and performance pacing. Phase range, mass
+  // drift, vertical shift, shape/event metrics, and the validation verdict
+  // are Validation-only.
+  const showValidationRows = debugMode;
+  requiredElement("maximum-speed-row").hidden = !showValidationRows;
   requiredElement("non-finite-row").hidden = false;
-  requiredElement("temperature-range-row").hidden = false;
+  requiredElement("temperature-range-row").hidden = !showValidationRows;
   requiredElement("temperature-range-row").querySelector("dt")!.textContent =
     "Phase range";
-  requiredElement("average-density-row").hidden = false;
+  requiredElement("average-density-row").hidden = !showValidationRows;
   requiredElement("average-density-row").querySelector("dt")!.textContent =
     "Phase mass drift";
-  requiredElement("total-momentum-row").hidden = false;
-  requiredElement("phase-temperature-row").hidden = !phase3Enabled;
+  requiredElement("total-momentum-row").hidden = !showValidationRows;
+  requiredElement("phase-temperature-row").hidden = !showValidationRows;
   requiredElement("time-scale-metric-row").hidden = !phase3Enabled;
   requiredElement("target-steps-row").hidden = !phase3Enabled;
   requiredElement("requested-speed-row").hidden = !phase3Enabled;
-  requiredElement("interface-height-row").hidden = !phase3Enabled;
-  requiredElement("neck-width-row").hidden = !phase3Enabled;
-  requiredElement("separation-row").hidden = !phase3Enabled;
-  requiredElement("detached-mass-row").hidden = !phase3Enabled;
-  requiredElement("bottom-contact-angle-row").hidden = !phase3Enabled;
-  requiredElement("bottom-wetting-model-row").hidden = !phase3Enabled;
-  requiredElement("bottom-wax-mass-row").hidden = !phase3Enabled;
+  requiredElement("interface-height-row").hidden = !showValidationRows;
+  requiredElement("neck-width-row").hidden = !showValidationRows;
+  requiredElement("separation-row").hidden = !showValidationRows;
+  requiredElement("detached-mass-row").hidden = !showValidationRows;
+  requiredElement("bottom-contact-angle-row").hidden = !showValidationRows;
+  requiredElement("bottom-wetting-model-row").hidden = !showValidationRows;
+  requiredElement("bottom-wax-mass-row").hidden = !showValidationRows;
   requiredElement("total-momentum-row").querySelector("dt")!.textContent =
     phaseFieldScenario === "liquid-motion"
       ? "Vertical shift"
@@ -902,7 +943,7 @@ if (phase2Enabled) {
               phaseFieldScenario === "controlled-fall"
             ? "Vertical shift"
             : "Centroid error";
-  requiredElement("validation-result-row").hidden = false;
+  requiredElement("validation-result-row").hidden = !showValidationRows;
   reportStatus.textContent =
     "Benchmark export is currently limited to Phase 0.";
   requiredElement("runtime-note").textContent =
@@ -986,11 +1027,52 @@ if (phase1Enabled) {
 const formatBytes = (bytes: number): string =>
   `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
 
-const showUnsupported = (message: string): void => {
-  status.textContent = "Unable to start the WebGPU workload.";
+/**
+ * Writes a transient status message. While a latched error owns the status
+ * line — a device failure or a Product fatal instability — transient messages
+ * must not overwrite the failure presentation (the render loop is typically
+ * stopped, so nothing would re-assert the correct state). The write is
+ * skipped and the failure wording is preserved.
+ */
+const setStatus = (text: string, state: "" | "error" = ""): void => {
+  if (deviceFailureController.isFailed || fatalController.isFatal) return;
+  status.textContent = text;
+  status.dataset.state = state;
+};
+
+/** Shows only the failure detail overlay; does not touch the status line. */
+const showFailureDetails = (message: string): void => {
   unsupported.hidden = false;
   const explanation = unsupported.querySelector("p");
   if (explanation) explanation.textContent = message;
+};
+
+/** Startup failure: the solver never started. */
+const reportStartupFailure = (message: string): void => {
+  const presentation = failurePresentation("startup-failure");
+  status.textContent = presentation.text;
+  status.dataset.state = presentation.state;
+  showFailureDetails(message);
+};
+
+/** Solver recreation failed after a running session. */
+const reportRecreationFailure = (message: string): void => {
+  const presentation = failurePresentation("recreation-failure");
+  status.textContent = presentation.text;
+  status.dataset.state = presentation.state;
+  showFailureDetails(message);
+  syncSimulationControls();
+  syncReinitControlsDisabled();
+};
+
+/** The running device was lost. */
+const reportRuntimeDeviceLoss = (message: string): void => {
+  const presentation = failurePresentation("runtime-device-loss");
+  status.textContent = presentation.text;
+  status.dataset.state = presentation.state;
+  showFailureDetails(message);
+  syncSimulationControls();
+  syncReinitControlsDisabled();
 };
 
 const renderInfo = (info: ProbeInfo): void => {
@@ -1044,7 +1126,8 @@ const renderInfo = (info: ProbeInfo): void => {
 const renderMetrics = (metrics: ProbeMetrics): void => {
   latestMetrics = metrics;
   if (!phase1Enabled && !phase2Enabled) benchmarkRecorder.record(metrics);
-  if (phase3Enabled) phase3RegressionRecorder.recordMetrics(metrics);
+  if (debugMode && phase3Enabled)
+    phase3RegressionRecorder.recordMetrics(metrics);
   displayFps.textContent = `${metrics.displayFps.toFixed(1)} FPS`;
   stepsPerSecond.textContent = `${metrics.submittedStepsPerSecond.toFixed(1)} / s`;
   dispatchesPerSecond.textContent = `${metrics.submittedDispatchesPerSecond.toFixed(0)} / s`;
@@ -1075,6 +1158,45 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
     downloadReport.disabled = false;
     reportStatus.textContent = `${benchmarkRecorder.sampleCount} measurement samples retained.`;
   }
+  if (!debugMode && phase3Enabled) applyProductStatus();
+};
+
+/**
+ * Applies the pure simulation-control decision to the Pause and Single-step
+ * buttons, keeping DOM state and the pure decision in lockstep.
+ */
+const syncSimulationControls = (): SimulationControlDecision => {
+  const decision = evaluateSimulationControls({
+    paused: phase3Paused,
+    fatalInstability: fatalController.isFatal,
+    deviceFailure: deviceFailureController.isFailed,
+    profile: diagnosticsProfile,
+  });
+  pauseSimulation.textContent = decision.pauseButtonLabel;
+  pauseSimulation.disabled = decision.pauseButtonDisabled;
+  pauseSimulation.setAttribute(
+    "aria-pressed",
+    String(decision.canTogglePause && phase3Paused),
+  );
+  stepSimulation.disabled = decision.stepButtonDisabled;
+  return decision;
+};
+
+/**
+ * Applies the simplified five-state Product status surface from pure inputs.
+ * Validation-only status language never appears here. Called periodically from
+ * `renderMetrics` so transient status messages settle back to the true state.
+ */
+const applyProductStatus = (): void => {
+  const product = evaluateProductStatus({
+    deviceFailureMode: deviceFailureController.kind,
+    fatalInstability: fatalController.isFatal,
+    paused: phase3Paused,
+    recording: videoRecorder.isRecording,
+    performanceLimited: latestMetrics?.requestedSpeedSustained === false,
+  });
+  status.textContent = product.text;
+  status.dataset.state = product.state === "error" ? "error" : "";
 };
 
 /**
@@ -1104,6 +1226,18 @@ const reportValidationHardFailure = (reason: string): void => {
 };
 
 const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
+  if (!debugMode) {
+    // Product surfaces only the hard-failure indicator. Regression recording,
+    // shape/event analysis, Thermal CFL observation, and validation verdicts
+    // are Validation-only and never run here.
+    nonFiniteCount.textContent =
+      diagnostics.nonFiniteCellCount === null
+        ? "Unavailable"
+        : `${diagnostics.nonFiniteCellCount.toLocaleString()} cells`;
+    nonFiniteCount.dataset.state =
+      diagnostics.nonFiniteCellCount === 0 ? "healthy" : "error";
+    return;
+  }
   if (phase3Enabled) {
     phase3RegressionRecorder.recordDiagnostics(diagnostics);
     const cfl = diagnostics.thermalCfl;
@@ -1322,7 +1456,7 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
     pressureJump: diagnostics.pressureJump,
     measuredContactAngleDegrees: diagnostics.measuredBottomContactAngleDegrees,
     targetContactAngleDegrees: Number(bottomContactAngle.value),
-    webGpuOrDeviceError: deviceFailureDetected,
+    webGpuOrDeviceError: deviceFailureController.isFailed,
   });
   lastValidationSimulationStep = diagnostics.simulationStep;
   applyValidationDisplay(
@@ -1533,12 +1667,26 @@ distributionPrecision.addEventListener("change", () => {
 });
 resetSimulation.addEventListener("click", () => location.reload());
 resetState.addEventListener("click", () => {
+  if (deviceFailureController.isFailed) {
+    // A device failure cannot be recovered by resetting solver state; keep the
+    // device-loss / recreation-failure presentation intact.
+    if (!debugMode) applyProductStatus();
+    return;
+  }
   phase0Probe?.resetState();
   phase1Solver?.resetState();
-  phase2Solver?.resetState();
+  const solver = phase2Solver;
+  solver?.resetState();
   phase3RegressionRecorder.reset();
   if (phase1Enabled || phase2Enabled) resetValidationDisplay();
+  // Clear the fatal latch only when a live Phase-3 solver actually
+  // reinitialized. During a quality-tier change phase2Solver is null, so the
+  // latch is preserved. The simulation stays paused (reset preserves pause
+  // state), and Resume is allowed once the latch clears.
+  fatalController.attemptReset(solver !== null);
+  syncSimulationControls();
   status.textContent = "Simulation state reset. Current parameters preserved.";
+  status.dataset.state = "";
   retimingFailure.hidden = true;
   retimingFailure.textContent = "";
 });
@@ -1553,12 +1701,14 @@ const applyTimeScale = (): void => {
 };
 
 timeScale.addEventListener("change", () => {
+  if (deviceFailureController.isFailed) return;
   applyTimeScale();
   renderRetimingPreview();
   updateRegressionCanonicalStatus();
 });
 
 const updateTemperatureCflGuard = (): void => {
+  if (deviceFailureController.isFailed) return;
   const enabled = temperatureCflGuard.value === "on";
   const target = Number(temperatureCflTarget.value);
   if (!Number.isFinite(target) || target <= 0 || target > 1) {
@@ -1592,7 +1742,13 @@ const updateTemperatureCflGuard = (): void => {
       : "Upwind canonical transport.";
   requiredElement("pass-count").textContent = String(
     phase2Solver?.getPassesPerStep() ??
-      effectiveSubsteps + 3 + (enabled ? 1 : 0),
+      computeBasePassesPerStep({
+        temperatureSubsteps: effectiveSubsteps,
+        dispatchThermalCflPrepass: shouldDispatchThermalCflPrepass({
+          diagnosticsProfile,
+          diagnosticsEnabled: enabled,
+        }),
+      }),
   );
   requiredElement("temperature-substeps-effective").textContent =
     `${effectiveSubsteps} (dt ${(1 / effectiveSubsteps).toFixed(3)})`;
@@ -1608,12 +1764,14 @@ temperatureCflGuard.addEventListener("change", updateTemperatureCflGuard);
 temperatureCflTarget.addEventListener("input", updateTemperatureCflGuard);
 temperatureSubsteps.addEventListener("change", updateTemperatureCflGuard);
 temperatureTransportScheme.addEventListener("change", () => {
+  if (deviceFailureController.isFailed) return;
   updateTemperatureCflGuard();
   phase2Solver?.resetState();
   phase3RegressionRecorder.reset();
   resetValidationDisplay();
-  status.textContent =
-    "Temperature transport scheme changed; state reset to the current recipe.";
+  setStatus(
+    "Temperature transport scheme changed; state reset to the current recipe.",
+  );
   retimingFailure.hidden = true;
   retimingFailure.textContent = "";
   updateRegressionCanonicalStatus();
@@ -1639,6 +1797,7 @@ const renderProjectionStaticSummary = (): void => {
 };
 
 const updateBottomWettingModel = (announce = true): void => {
+  if (deviceFailureController.isFailed) return;
   const model = bottomWettingModel.value as BottomWettingModel;
   if (
     model !== "legacy" &&
@@ -1678,39 +1837,43 @@ const updateBottomWettingModel = (announce = true): void => {
   );
   renderProjectionStaticSummary();
   if (announce) {
-    status.textContent =
+    setStatus(
       model === "legacy"
         ? "Selected legacy playable wetting boundary. Simulation state was preserved."
         : model === "legacy-projection"
           ? "Selected legacy wetting with periodic mass projection. Simulation state was preserved."
           : model === "legacy-projection-bottom-film"
             ? "Selected Assisted bottom Wax film with periodic mass projection. Simulation state was preserved."
-            : "Selected experimental wall-free-energy boundary with periodic mass projection. Simulation state was preserved.";
+            : "Selected experimental wall-free-energy boundary with periodic mass projection. Simulation state was preserved.",
+    );
   }
 };
 
 bottomWettingModel.addEventListener("change", () => {
+  if (deviceFailureController.isFailed) return;
   updateBottomWettingModel(true);
   updateRegressionCanonicalStatus();
 });
 
 const updateWaxMassProjectionInterval = (): void => {
+  if (deviceFailureController.isFailed) return;
   const raw = waxMassProjectionInterval.value;
   const interval: WaxMassProjectionInterval =
     raw === "off" ? "off" : raw === "16" ? 16 : 8;
   phase2Solver?.setWaxMassProjectionInterval(interval);
   renderProjectionStaticSummary();
-  status.textContent =
+  setStatus(
     interval === "off"
       ? "Wax mass projection disabled. Total mass is no longer re-projected."
-      : `Wax mass projection set to every ${interval} fixed steps.`;
+      : `Wax mass projection set to every ${interval} fixed steps.`,
+  );
   updateRegressionCanonicalStatus();
 };
 
-waxMassProjectionInterval.addEventListener(
-  "change",
-  updateWaxMassProjectionInterval,
-);
+waxMassProjectionInterval.addEventListener("change", () => {
+  if (deviceFailureController.isFailed) return;
+  updateWaxMassProjectionInterval();
+});
 
 const regressionRuntimeConfig = () => {
   const rawInterval = waxMassProjectionInterval.value;
@@ -2006,6 +2169,7 @@ Object.assign(window, {
 });
 
 const updatePhase3ThermalBoundary = (): void => {
+  if (deviceFailureController.isFailed) return;
   const heaterCenterX = Number(heaterPosition.value);
   const heaterWidthValue = Number(heaterWidth.value);
   const heaterTemperatureValue = Number(heaterTemperature.value);
@@ -2090,6 +2254,7 @@ for (const control of [
 }
 
 parameterRetiming.addEventListener("change", () => {
+  if (deviceFailureController.isFailed) return;
   const multiplier = selectedRetimingMultiplier();
   retimingAppliedStatus.textContent =
     multiplier === appliedRetimingMultiplier
@@ -2099,10 +2264,13 @@ parameterRetiming.addEventListener("change", () => {
 });
 
 applyParameterRetiming.addEventListener("click", () => {
-  if (!phase2Solver) return;
+  if (!phase2Solver || deviceFailureController.isFailed) return;
   const multiplier = selectedRetimingMultiplier();
   phase2Solver.applyParameterRetimingAndReset(multiplier);
   phase3RegressionRecorder.reset();
+  // Successful reinitialization clears any fatal-instability latch.
+  fatalController.attemptReset(true);
+  syncSimulationControls();
   appliedRetimingMultiplier = multiplier;
   updateTemperatureCflGuard();
   retimingAppliedStatus.textContent = `Applied: ${multiplier}×${multiplier === 1 ? " baseline" : " experimental"}`;
@@ -2115,22 +2283,49 @@ applyParameterRetiming.addEventListener("click", () => {
 });
 
 pauseSimulation.addEventListener("click", () => {
+  const decision = evaluateSimulationControls({
+    paused: phase3Paused,
+    fatalInstability: fatalController.isFatal,
+    deviceFailure: deviceFailureController.isFailed,
+    profile: diagnosticsProfile,
+  });
+  if (!decision.canTogglePause) {
+    // Fatal instability or device failure: refuse resume at the handler level
+    // too, so the DOM disabled state is never the only guard.
+    if (!debugMode) applyProductStatus();
+    return;
+  }
   phase3Paused = !phase3Paused;
   phase2Solver?.setPaused(phase3Paused);
-  pauseSimulation.textContent = phase3Paused ? "Resume" : "Pause";
-  pauseSimulation.setAttribute("aria-pressed", String(phase3Paused));
-  stepSimulation.disabled = !phase3Paused;
+  syncSimulationControls();
+  if (!debugMode) {
+    applyProductStatus();
+    return;
+  }
   status.textContent = phase3Paused
     ? "Simulation paused. Rendering and diagnostics remain active."
     : "Running a fixed-timestep conservative Allen–Cahn phase pass.";
 });
 
 stepSimulation.addEventListener("click", () => {
-  if (phase3Paused) phase2Solver?.stepOnce();
+  const decision = evaluateSimulationControls({
+    paused: phase3Paused,
+    fatalInstability: fatalController.isFatal,
+    deviceFailure: deviceFailureController.isFailed,
+    profile: diagnosticsProfile,
+  });
+  if (!decision.canSingleStep) return;
+  phase2Solver?.stepOnce();
 });
 
 const applyPointerTemperatureTool = (event: PointerEvent): void => {
-  if (!phase3Enabled || pointerTool.value === "none" || !phase2Solver) return;
+  if (
+    !phase3Enabled ||
+    pointerTool.value === "none" ||
+    !phase2Solver ||
+    deviceFailureController.isFailed
+  )
+    return;
   const bounds = canvas.getBoundingClientRect();
   const normalizedX = (event.clientX - bounds.left) / bounds.width;
   const normalizedY = (event.clientY - bounds.top) / bounds.height;
@@ -2150,9 +2345,20 @@ const renderPhaseInstability = (report: PhaseFieldInstabilityReport): void => {
   const lastHealthy = report.lastHealthyDiagnostics;
   const derivedParameters = report.gpuParameters;
   phase3Paused = true;
-  pauseSimulation.textContent = "Resume";
-  pauseSimulation.setAttribute("aria-pressed", "true");
-  stepSimulation.disabled = false;
+  if (!debugMode) {
+    // Product: a non-finite auto-pause latches a fatal instability. Resume and
+    // single-step are refused until a successful reset. The detailed
+    // instability report is Validation-only.
+    fatalController.reportNonFinite();
+    syncSimulationControls();
+    status.textContent =
+      "Numerical instability detected. Reset required to resume.";
+    status.dataset.state = "error";
+    return;
+  }
+  // Validation keeps the investigation flow: resume is allowed, and the solver
+  // re-arms non-finite detection on resume.
+  syncSimulationControls();
   const phaseMassDrift =
     diagnostics.phaseMass === null || diagnostics.initialPhaseMass === 0
       ? null
@@ -2415,13 +2621,15 @@ const callbacks = {
   onPhaseDiagnostics: renderPhaseDiagnostics,
   onPhaseInstability: renderPhaseInstability,
   onDeviceLost: (message: string) => {
-    deviceFailureDetected = true;
-    reportValidationHardFailure(
-      "A GPU validation error or device loss was detected.",
-    );
-    showUnsupported(
+    deviceFailureController.report("runtime-device-loss");
+    reportRuntimeDeviceLoss(
       `The GPU device was lost. Reload to restart the simulation. ${message}`,
     );
+    if (debugMode) {
+      reportValidationHardFailure(
+        "A GPU validation error or device loss was detected.",
+      );
+    }
   },
 };
 
@@ -2442,14 +2650,71 @@ const tierMobilityBase = (tier: Phase3QualityTier): number =>
  * grid or preset change never interpolates or carries the previous state to a
  * new resolution: the new solver starts from the flat Wax-layer reset.
  */
-let tierChangeRunning = false;
 let tierChangeQueued = false;
+/**
+ * Disables every solver-mutating control while a quality-tier change is in
+ * flight (when `phase2Solver` is temporarily null) or after a device failure
+ * (when the solver's device is unusable). Visual, sharing, and read-only
+ * controls stay available. "Reset parameters & state" reloads the page, so it
+ * remains available as the recovery path during a device failure and is only
+ * disabled during a tier change.
+ */
+const syncReinitControlsDisabled = (): void => {
+  const stale = tierChangeRunning || deviceFailureController.isFailed;
+  timeScale.disabled = stale;
+  parameterRetiming.disabled = stale;
+  temperatureCflGuard.disabled = stale;
+  temperatureCflTarget.disabled = stale;
+  temperatureSubsteps.disabled = stale;
+  temperatureTransportScheme.disabled = stale;
+  bottomWettingModel.disabled = stale;
+  waxMassProjectionInterval.disabled = stale;
+  seedInput.disabled = stale;
+  rerollSeedButton.disabled = stale;
+  applyParameterRetiming.disabled = stale;
+  resetState.disabled = stale;
+  pointerTool.disabled = stale;
+  qualityTier.disabled = stale;
+  veryLowPreset.disabled = stale;
+  for (const control of [
+    heaterPosition,
+    heaterWidth,
+    heaterTemperature,
+    heaterResponseTime,
+    sideTemperature,
+    coolingResponseTime,
+    thermalDiffusivity,
+    waxThermalDiffusivity,
+    buoyancyStrength,
+    surfaceTension,
+    bottomContactAngle,
+    carrierRelaxationTime,
+    waxRelaxationTime,
+  ]) {
+    control.disabled = stale;
+  }
+  // Recovery path: a full reload remains available unless a tier change is
+  // mid-flight (reloading would race the in-progress recreation).
+  resetSimulation.disabled = tierChangeRunning;
+};
 const applyTierChange = async (): Promise<void> => {
+  if (deviceFailureController.isFailed) {
+    // Recovery from a device failure is only via the "Reset parameters &
+    // state" reload. Refuse the tier change and roll the selects back to the
+    // running tier/preset so the UI does not show a rejected selection.
+    qualityTier.value = currentQualityTier;
+    if (currentVeryLowPreset !== null) {
+      veryLowPreset.value = currentVeryLowPreset;
+    }
+    if (!debugMode) applyProductStatus();
+    return;
+  }
   if (tierChangeRunning) {
     tierChangeQueued = true;
     return;
   }
   tierChangeRunning = true;
+  syncReinitControlsDisabled();
   try {
     do {
       tierChangeQueued = false;
@@ -2461,6 +2726,7 @@ const applyTierChange = async (): Promise<void> => {
     phase2Solver?.start();
   } finally {
     tierChangeRunning = false;
+    syncReinitControlsDisabled();
   }
 };
 
@@ -2510,17 +2776,26 @@ const performTierChange = async (): Promise<void> => {
       phaseFieldGrid,
       liquidMotionInitialization,
       requestedDistributionPrecision,
-      { bottomFilmPinnedCoreCells: pinnedCoreCells, mobilityBase },
+      {
+        bottomFilmPinnedCoreCells: pinnedCoreCells,
+        mobilityBase,
+        diagnosticsProfile,
+      },
     );
     // A fresh device was acquired successfully: clear any prior hard failure.
-    deviceFailureDetected = false;
+    deviceFailureController.attemptRecovery(true);
+    fatalController.attemptRecreate(true);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    deviceFailureDetected = true;
-    reportValidationHardFailure(
-      "A GPU validation error or device loss was detected.",
+    deviceFailureController.report("recreation-failure");
+    reportRecreationFailure(
+      `The WebGPU workload could not restart: ${message}`,
     );
-    showUnsupported(`The WebGPU workload could not restart: ${message}`);
+    if (debugMode) {
+      reportValidationHardFailure(
+        "A GPU validation error or device loss was detected.",
+      );
+    }
     return;
   }
 
@@ -2531,9 +2806,7 @@ const performTierChange = async (): Promise<void> => {
   applyTimeScale();
   phase2Solver.setPaused(wasPaused);
   phase3Paused = wasPaused;
-  pauseSimulation.textContent = wasPaused ? "Resume" : "Pause";
-  pauseSimulation.setAttribute("aria-pressed", String(wasPaused));
-  stepSimulation.disabled = !wasPaused;
+  syncSimulationControls();
 
   renderInitializationSummary();
   renderVeryLowDerived();
@@ -2752,12 +3025,19 @@ saveScreenshot.addEventListener("click", () => {
 });
 
 rerollSeedButton.addEventListener("click", () => {
+  if (deviceFailureController.isFailed) return;
   currentSeed =
     (new SplitMix32(Date.now() & 0xffffffff).nextUint32() % 0x7fffffff) + 1;
   seedInput.value = String(currentSeed);
-  phase2Solver?.resetState();
-  phase3RegressionRecorder.reset();
-  resetValidationDisplay();
+  const solver = phase2Solver;
+  if (solver) {
+    solver.resetState();
+    phase3RegressionRecorder.reset();
+    // Successful reinitialization clears any fatal-instability latch.
+    fatalController.attemptReset(true);
+    syncSimulationControls();
+    resetValidationDisplay();
+  }
   reportShareStatus(
     `New seed ${currentSeed}. The flat Wax layer is unchanged.`,
     "healthy",
@@ -2794,7 +3074,7 @@ for (const input of [carrierColor, waxColor, interfaceColor]) {
 
 const start = async (): Promise<void> => {
   if (!("gpu" in navigator)) {
-    showUnsupported(
+    reportStartupFailure(
       "WebGPU is not exposed by this browser. Try a current desktop version of Chrome or Edge with compatible graphics hardware.",
     );
     return;
@@ -2818,9 +3098,11 @@ const start = async (): Promise<void> => {
         {
           bottomFilmPinnedCoreCells: tierPinnedCoreCells(currentQualityTier),
           mobilityBase: tierMobilityBase(currentQualityTier),
+          diagnosticsProfile,
         },
       );
-      deviceFailureDetected = false;
+      deviceFailureController.attemptRecovery(true);
+      fatalController.attemptRecreate(true);
       if (phase3Enabled) {
         updateBottomWettingModel(false);
         updatePhase3ThermalBoundary();
@@ -2833,9 +3115,7 @@ const start = async (): Promise<void> => {
       if (phase3Enabled && searchParameters.get("paused") === "1") {
         phase3Paused = true;
         phase2Solver.setPaused(true);
-        pauseSimulation.textContent = "Resume";
-        pauseSimulation.setAttribute("aria-pressed", "true");
-        stepSimulation.disabled = false;
+        syncSimulationControls();
         status.textContent =
           "Simulation paused at the initial state. Rendering and diagnostics remain active.";
       }
@@ -2861,12 +3141,73 @@ const start = async (): Promise<void> => {
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    deviceFailureDetected = true;
-    reportValidationHardFailure(
-      "A GPU validation error or device loss was detected.",
-    );
-    showUnsupported(`The WebGPU workload could not start: ${message}`);
+    if (debugMode) {
+      reportValidationHardFailure(
+        "A GPU validation error or device loss was detected.",
+      );
+    }
+    reportStartupFailure(`The WebGPU workload could not start: ${message}`);
   }
 };
 
 void start();
+
+// ---------------------------------------------------------------------------
+// Development-only test hooks for the Playwright browser tests
+// (tools/playwright-fatal-instability.mjs). They let a test inject the
+// fatal-instability state without triggering real non-finite GPU output, and
+// read the current control/solver state. The block is compiled out of
+// production builds (`import.meta.env.DEV` is statically false).
+// ---------------------------------------------------------------------------
+if (import.meta.env.DEV) {
+  const testHooks = {
+    injectFatalInstability(): void {
+      fatalController.reportNonFinite();
+      phase3Paused = true;
+      phase2Solver?.setPaused(true);
+      syncSimulationControls();
+      status.textContent =
+        "Numerical instability detected. Reset required to resume.";
+      status.dataset.state = "error";
+    },
+    getState(): {
+      fatalInstability: boolean;
+      paused: boolean;
+      simulationStep: number;
+    } {
+      return {
+        fatalInstability: fatalController.isFatal,
+        paused: phase3Paused,
+        simulationStep:
+          phase2Solver?.getSubmissionGovernorInfo().simulationStep ?? -1,
+      };
+    },
+    /** Re-encodes the current state as a full Share payload (test only). */
+    getSharePayload(): string {
+      return encodeShareRecipe(readCurrentShareRecipe());
+    },
+    /** The CFL setting as it would be re-encoded into a Share payload. */
+    getEncodedCflDiagnosticsEnabled(): boolean {
+      return readCurrentShareRecipe().setup.numerical
+        .thermalCflDiagnosticsEnabled;
+    },
+    /** Injects a runtime device loss without losing the real device. */
+    injectRuntimeDeviceLoss(message: string): void {
+      deviceFailureController.report("runtime-device-loss");
+      reportRuntimeDeviceLoss(message);
+    },
+    /** Injects a failed solver recreation without destroying the device. */
+    injectRecreationFailure(message: string): void {
+      deviceFailureController.report("recreation-failure");
+      reportRecreationFailure(message);
+    },
+    getDeviceFailure(): boolean {
+      return deviceFailureController.isFailed;
+    },
+  };
+  (
+    window as unknown as {
+      __liquidMotionTest?: typeof testHooks;
+    }
+  ).__liquidMotionTest = testHooks;
+}

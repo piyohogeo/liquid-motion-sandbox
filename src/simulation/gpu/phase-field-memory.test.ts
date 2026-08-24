@@ -108,4 +108,32 @@ describe("Phase 3 field memory accounting", () => {
         PHASE_FIELD_PROJECTION_DIAGNOSTIC_BYTES,
     );
   });
+
+  it("omits diagnostic row data and Thermal CFL statistics in the Product profile", () => {
+    const validation = computeFieldMemoryBytes({
+      ...low,
+      distributionBytesPerValue: 4,
+    });
+    const product = computeFieldMemoryBytes({
+      ...low,
+      distributionBytesPerValue: 4,
+      includeDiagnosticRowAndCfl: false,
+    });
+    const expectedDelta =
+      512 * PHASE_FIELD_ROW_DIAGNOSTIC_BYTES + PHASE_FIELD_CFL_STATISTICS_BYTES;
+    expect(validation.fieldMemoryBytes - product.fieldMemoryBytes).toBe(
+      expectedDelta,
+    );
+  });
+
+  it("stages only the compact hard-failure scalars in the Product profile", () => {
+    const product = computeFieldMemoryBytes({
+      ...low,
+      distributionBytesPerValue: 4,
+      includeDiagnosticRowAndCfl: false,
+    });
+    expect(product.temporaryDiagnosticMemoryBytes).toBe(
+      PHASE_FIELD_DIAGNOSTIC_BYTES,
+    );
+  });
 });
