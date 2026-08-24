@@ -444,6 +444,23 @@ priority order:
 4. performance limited; and
 5. running.
 
+The Product simulation viewport is visually quiet during ordinary operation.
+It does not continuously overlay the application title/stage label (for
+example, `Emergent thermal liquid motion`) or a normal running-status sentence
+on top of the liquid. Paused and recording states are communicated by their
+corresponding controls and indicators in the parameter panel rather than by
+viewport copy. A sustained requested-rate shortfall may appear as a compact,
+non-blocking viewport notice for a few seconds, after which the durable warning
+remains only in the Product performance/status panel so the user can lower Time
+scale. Numerical instability, runtime device loss, WebGPU failure, unsupported
+startup, and any other condition that requires user action remain clearly and
+persistently visible over the viewport until recovery or reload. The
+Validation profile retains the stage label and continuous diagnostic/status
+copy. Hiding ordinary Product viewport copy must not remove accessible live
+status announcements, suppress the panel status, or alter the simulation,
+capture, recipe, or diagnostics profile. Screenshots and recordings continue
+to capture the simulation canvas rather than DOM status overlays.
+
 When non-finite detection auto-pauses the simulation in Product, the session
 enters a latched **fatal instability** state. Resume and single-step are
 refused: the Pause button is disabled and reads "Reset required", single-step

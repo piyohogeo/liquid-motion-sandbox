@@ -82,6 +82,11 @@ import {
 } from "./simulation/phase-field/simulation-controls";
 import { formatRequestedSpeedShortfall } from "./simulation/phase-field/performance-status";
 import {
+  evaluateViewportStatus,
+  type ViewportFailureKind,
+  type ViewportOperationalState,
+} from "./simulation/phase-field/viewport-status";
+import {
   DEFAULT_PHASE3_HUMAN_VERIFICATION,
   PHASE3_REGRESSION_SCHEMA_VERSION,
   comparePhase3Regression,
@@ -131,6 +136,8 @@ const panelToggle = requiredElement<HTMLButtonElement>("panel-toggle");
 const canvas = requiredElement<HTMLCanvasElement>("simulation-canvas");
 const status = requiredElement<HTMLElement>("status");
 const unsupported = requiredElement<HTMLElement>("unsupported");
+const stageLabel = requiredElement<HTMLElement>("stage-label");
+const viewportNotice = requiredElement<HTMLElement>("viewport-notice");
 const displayFps = requiredElement<HTMLElement>("display-fps");
 const stepsPerSecond = requiredElement<HTMLElement>("steps-per-second");
 const dispatchesPerSecond = requiredElement<HTMLElement>(
@@ -1036,6 +1043,15 @@ if (phase1Enabled) {
   }
 }
 
+// Synchronize the Product viewport before the async start so a slow adapter
+// never shows the title or a normal status sentence during startup. The stage
+// label is hidden and the status line is visually hidden (but stays a live
+// region). Validation keeps both visible.
+if (diagnosticsProfile === "product") {
+  stageLabel.hidden = true;
+  status.classList.add("visually-hidden");
+}
+
 const formatBytes = (bytes: number): string =>
   `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
 
@@ -1052,6 +1068,78 @@ const setStatus = (text: string, state: "" | "error" = ""): void => {
   status.dataset.state = state;
 };
 
+/** Milliseconds the shortfall viewport notice stays visible. */
+const VIEWPORT_NOTICE_MILLISECONDS = 4000;
+/** Compact viewport copy for a sustained shortfall (details stay in the panel). */
+const VIEWPORT_SHORTFALL_NOTICE_TEXT =
+  "Requested speed cannot be sustained. Reduce Time Scale.";
+
+let viewportNoticeTimer: number | null = null;
+let viewportShortfallEpisodeActive = false;
+/** One-shot startup failures: tracked because no controller owns them. */
+let startupFailed = false;
+let unsupportedActive = false;
+
+const clearViewportNoticeTimer = (): void => {
+  if (viewportNoticeTimer !== null) {
+    window.clearTimeout(viewportNoticeTimer);
+    viewportNoticeTimer = null;
+  }
+};
+
+const hideViewportNotice = (): void => {
+  clearViewportNoticeTimer();
+  viewportNotice.hidden = true;
+};
+
+/**
+ * Drives the transient shortfall notice. Edge-triggered: it appears once per
+ * shortfall episode and never re-triggers or flashes while the shortfall
+ * persists; it re-appears only after the shortfall clears and recurs. Hiding
+ * it never touches the persistent failure status line.
+ */
+const syncViewportShortfallNotice = (eligible: boolean): void => {
+  if (!eligible) {
+    viewportShortfallEpisodeActive = false;
+    hideViewportNotice();
+    return;
+  }
+  if (viewportShortfallEpisodeActive) return;
+  viewportShortfallEpisodeActive = true;
+  viewportNotice.textContent = VIEWPORT_SHORTFALL_NOTICE_TEXT;
+  viewportNotice.hidden = false;
+  clearViewportNoticeTimer();
+  viewportNoticeTimer = window.setTimeout(
+    hideViewportNotice,
+    VIEWPORT_NOTICE_MILLISECONDS,
+  );
+};
+
+/** Maps current latched conditions to the viewport failure kind. */
+const currentViewportFailureKind = (): ViewportFailureKind => {
+  if (unsupportedActive) return "unsupported";
+  if (startupFailed) return "startup-failure";
+  if (deviceFailureController.isFailed) return "device-failure";
+  if (fatalController.isFatal) return "fatal-instability";
+  return "none";
+};
+
+/**
+ * Applies the pure viewport display decision to the stage label, the status
+ * line, and the transient shortfall notice. Called on every Product status
+ * re-assertion and whenever a failure appears or is recovered.
+ */
+const syncViewportDisplay = (state: ViewportOperationalState): void => {
+  const decision = evaluateViewportStatus({
+    profile: diagnosticsProfile,
+    failure: currentViewportFailureKind(),
+    state,
+  });
+  stageLabel.hidden = !decision.stageLabelVisible;
+  status.classList.toggle("visually-hidden", !decision.statusVisible);
+  syncViewportShortfallNotice(decision.shortfallNoticeEligible);
+};
+
 /** Shows only the failure detail overlay; does not touch the status line. */
 const showFailureDetails = (message: string): void => {
   unsupported.hidden = false;
@@ -1060,11 +1148,20 @@ const showFailureDetails = (message: string): void => {
 };
 
 /** Startup failure: the solver never started. */
-const reportStartupFailure = (message: string): void => {
+const reportStartupFailure = (
+  message: string,
+  failureKind: "startup-failure" | "unsupported" = "startup-failure",
+): void => {
+  if (failureKind === "unsupported") {
+    unsupportedActive = true;
+  } else {
+    startupFailed = true;
+  }
   const presentation = failurePresentation("startup-failure");
   status.textContent = presentation.text;
   status.dataset.state = presentation.state;
   showFailureDetails(message);
+  syncViewportDisplay("running");
 };
 
 /** Solver recreation failed after a running session. */
@@ -1075,6 +1172,7 @@ const reportRecreationFailure = (message: string): void => {
   showFailureDetails(message);
   syncSimulationControls();
   syncReinitControlsDisabled();
+  syncViewportDisplay("running");
 };
 
 /** The running device was lost. */
@@ -1085,6 +1183,7 @@ const reportRuntimeDeviceLoss = (message: string): void => {
   showFailureDetails(message);
   syncSimulationControls();
   syncReinitControlsDisabled();
+  syncViewportDisplay("running");
 };
 
 const renderInfo = (info: ProbeInfo): void => {
@@ -1133,6 +1232,7 @@ const renderInfo = (info: ProbeInfo): void => {
             : singlePhaseScenario === "uniform-rest"
               ? "Running the uniform-rest collision, streaming, and wall test."
               : "Running fixed-timestep thermal advection, buoyancy, collision, and streaming.";
+  syncViewportDisplay("running");
 };
 
 const renderMetrics = (metrics: ProbeMetrics): void => {
@@ -1214,6 +1314,7 @@ const applyProductStatus = (): void => {
   });
   status.textContent = product.text;
   status.dataset.state = product.state === "error" ? "error" : "";
+  syncViewportDisplay(product.state === "error" ? "running" : product.state);
 };
 
 /**
@@ -1704,6 +1805,7 @@ resetState.addEventListener("click", () => {
   syncSimulationControls();
   status.textContent = "Simulation state reset. Current parameters preserved.";
   status.dataset.state = "";
+  syncViewportDisplay(phase3Paused ? "paused" : "running");
   retimingFailure.hidden = true;
   retimingFailure.textContent = "";
 });
@@ -2371,6 +2473,7 @@ const renderPhaseInstability = (report: PhaseFieldInstabilityReport): void => {
     status.textContent =
       "Numerical instability detected. Reset required to resume.";
     status.dataset.state = "error";
+    syncViewportDisplay("running");
     return;
   }
   // Validation keeps the investigation flow: resume is allowed, and the solver
@@ -2616,6 +2719,7 @@ recordToggle.addEventListener("click", toggleRecording);
 recordDiscard.addEventListener("click", discardRecording);
 recordAgain.addEventListener("click", recordAgainHandler);
 window.addEventListener("beforeunload", cleanupRecordingState);
+window.addEventListener("beforeunload", clearViewportNoticeTimer);
 
 recordFps.addEventListener("change", () => {
   if (videoRecorder.isRecording) return;
@@ -3126,9 +3230,21 @@ for (const input of [carrierColor, waxColor, interfaceColor]) {
 }
 
 const start = async (): Promise<void> => {
+  // Dev-only startup delay: lets a browser test observe the synchronous
+  // Product viewport state (stage label and status hidden) before the solver
+  // is created and `renderInfo` runs. Compiled out of production builds.
+  if (import.meta.env.DEV) {
+    const delayMilliseconds = Number(
+      searchParameters.get("startupDelayMs") ?? "0",
+    );
+    if (Number.isFinite(delayMilliseconds) && delayMilliseconds > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMilliseconds));
+    }
+  }
   if (!("gpu" in navigator)) {
     reportStartupFailure(
       "WebGPU is not exposed by this browser. Try a current desktop version of Chrome or Edge with compatible graphics hardware.",
+      "unsupported",
     );
     return;
   }
@@ -3223,6 +3339,7 @@ if (import.meta.env.DEV) {
       status.textContent =
         "Numerical instability detected. Reset required to resume.";
       status.dataset.state = "error";
+      syncViewportDisplay("running");
     },
     getState(): {
       fatalInstability: boolean;

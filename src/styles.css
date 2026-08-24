@@ -183,6 +183,44 @@ h1 {
   font-size: 0.92rem;
 }
 
+/*
+ * Visually hides an element while keeping it in the accessibility tree, so a
+ * `role="status"` live region keeps announcing changes even when the Product
+ * viewport copy is hidden.
+ */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Compact, non-blocking shortfall notice at the bottom edge of the viewport. */
+.viewport-notice {
+  position: absolute;
+  z-index: 2;
+  bottom: 1.25rem;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(26rem, calc(100% - 2.5rem));
+  padding: 0.55rem 0.95rem;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 0.5rem;
+  background: rgb(14 11 24 / 82%);
+  color: rgb(246 244 255 / 88%);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  backdrop-filter: blur(0.4rem);
+}
+
 .panel {
   position: relative;
   z-index: 2;
