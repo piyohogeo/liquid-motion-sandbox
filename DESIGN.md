@@ -1185,9 +1185,9 @@ Video recording is an initial sharing feature:
 - `HTMLCanvasElement.captureStream()` obtains a stream from the presentation canvas.
 - `MediaRecorder` performs local real-time encoding.
 - Offer 30 and 60 FPS.
-- Offer 10, 20, and 30 seconds plus manual stop. Manual stop always enforces a
-  60-second absolute safety limit, so recording can never run unbounded; the UI
-  labels it "Manual stop (max 60 s)".
+- Offer 10, 20, 30, 60, and 139 seconds plus manual stop. Manual stop always
+  enforces a 300-second absolute safety limit, so recording can never run
+  unbounded; the UI labels it "Manual stop (max 300 s)".
 - Show a recording indicator and elapsed time.
 - After stop, show preview, download, discard, and record-again actions.
 - Prefer MP4/H.264 when `MediaRecorder.isTypeSupported()` reports support.

@@ -11,7 +11,7 @@ export interface VideoRecording {
 }
 
 /** Absolute safety cap for manual stop, in seconds. */
-export const MANUAL_STOP_MAX_SECONDS = 60;
+export const MANUAL_STOP_MAX_SECONDS = 300;
 
 export interface RecordingStopSchedule {
   readonly seconds: number;
@@ -20,8 +20,8 @@ export interface RecordingStopSchedule {
 
 /**
  * Computes the single effective auto-stop time for a recording. A selected
- * duration (10/20/30 s) stops at that time; manual stop always schedules the
- * absolute safety cap so it can never run unbounded.
+ * duration (10/20/30/60/139 s) stops at that time; manual stop always
+ * schedules the absolute safety cap so it can never run unbounded.
  */
 export const recordingStopSchedule = (
   selectedSeconds: number,

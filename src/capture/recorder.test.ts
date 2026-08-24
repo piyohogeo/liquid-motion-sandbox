@@ -55,14 +55,14 @@ describe("candidate format list", () => {
 });
 
 describe("recordingStopSchedule", () => {
-  it("schedules the 60 s safety cap for manual stop", () => {
+  it("schedules the 300 s safety cap for manual stop", () => {
     expect(recordingStopSchedule(0)).toEqual({
       seconds: MANUAL_STOP_MAX_SECONDS,
       reason: "cap",
     });
   });
 
-  it.each([10, 20, 30])("schedules a %d s auto-stop", (seconds) => {
+  it.each([10, 20, 30, 60, 139])("schedules a %d s auto-stop", (seconds) => {
     expect(recordingStopSchedule(seconds)).toEqual({
       seconds,
       reason: "timer",
@@ -70,7 +70,7 @@ describe("recordingStopSchedule", () => {
   });
 
   it("caps any selected duration at the safety limit", () => {
-    expect(recordingStopSchedule(90).seconds).toBe(MANUAL_STOP_MAX_SECONDS);
+    expect(recordingStopSchedule(360).seconds).toBe(MANUAL_STOP_MAX_SECONDS);
   });
 });
 
