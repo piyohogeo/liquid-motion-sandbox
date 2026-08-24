@@ -3,11 +3,16 @@
 Liquid Motion Sandbox is a browser-side WebGPU experiment for a playable 2D
 thermal multiphase-fluid simulation.
 
-The current Phase 0 application is a visible feasibility probe. It runs eight
-compute stencil passes per fixed-timestep probe step across two 512 × 1024
-RGBA32F GPU buffers, then renders the active field directly without a full CPU
-readback. It is representative infrastructure and workload, not yet a fluid
-solver.
+**[Open the live demo](https://piyohogeo.github.io/liquid-motion-sandbox/)**
+
+The current application is a playable real-time two-phase solver built with
+TypeScript, WGSL, and raw WebGPU. Motion emerges from coupled thermal transport,
+buoyancy, hydrodynamics, surface tension, and a conservative phase field. The
+simulation, recipe sharing, screenshots, and video capture all run locally in
+the browser.
+
+A current desktop browser with WebGPU support is required. Unsupported browsers
+show an explicit compatibility message.
 
 ## Run locally
 
