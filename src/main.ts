@@ -62,6 +62,12 @@ import type { WaxMassProjectionInterval } from "./simulation/phase-field/wax-mas
 import type { DistributionPrecision } from "./simulation/gpu/distribution-precision";
 import type { TemperatureTransportScheme } from "./simulation/thermal/temperature-substeps";
 import {
+  evaluateLiveValidation,
+  validationDisplayForReset,
+  validationDisplayForResult,
+  type ValidationDisplay,
+} from "./simulation/phase-field/live-validation";
+import {
   DEFAULT_PHASE3_HUMAN_VERIFICATION,
   PHASE3_REGRESSION_SCHEMA_VERSION,
   comparePhase3Regression,
@@ -75,7 +81,26 @@ import {
   type SeparationMotionPhase,
 } from "./simulation/phase-field/phase3-regression";
 import { Phase3RegressionRecorder } from "./simulation/phase-field/phase3-regression-recorder";
-import { isVideoCaptureSupported, VideoRecorder } from "./capture/recorder";
+import {
+  isVideoCaptureSupported,
+  MANUAL_STOP_MAX_SECONDS,
+  recordingStopSchedule,
+  VideoRecorder,
+} from "./capture/recorder";
+import {
+  decodeShareRecipe,
+  encodeSetupParameters,
+  encodeShareRecipe,
+  type ShareRecipe,
+} from "./recipe/recipe-codec";
+import {
+  DEFAULT_VISUAL_SETTINGS,
+  normalizeVisualSettings,
+  palettePreset,
+  type RgbColor,
+  type VisualSettings,
+} from "./recipe/visual-settings";
+import { DEFAULT_SEED, integerSeedFrom, SplitMix32 } from "./recipe/prng";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -117,8 +142,10 @@ const reportStatus = requiredElement<HTMLElement>("report-status");
 const recordToggle = requiredElement<HTMLButtonElement>("record-toggle");
 const recordStatus = requiredElement<HTMLElement>("record-status");
 const recordElapsed = requiredElement<HTMLElement>("record-elapsed");
+const recordPreview = requiredElement<HTMLVideoElement>("record-preview");
 const recordDownload = requiredElement<HTMLAnchorElement>("record-download");
 const recordDiscard = requiredElement<HTMLButtonElement>("record-discard");
+const recordAgain = requiredElement<HTMLButtonElement>("record-again");
 const viewControl = requiredElement<HTMLElement>("view-control");
 const viewMode = requiredElement<HTMLSelectElement>("view-mode");
 const scenarioControl = requiredElement<HTMLElement>("scenario-control");
@@ -281,13 +308,63 @@ const veryLowDerivedTable = requiredElement<HTMLTableSectionElement>(
   "very-low-derived-table",
 );
 const veryLowStatus = requiredElement<HTMLElement>("very-low-status");
+const advancedControls = Array.from(
+  document.querySelectorAll<HTMLElement>(".advanced-controls"),
+);
+const visualControls = requiredElement<HTMLElement>("visual-controls");
+const sharingControls = requiredElement<HTMLElement>("sharing-controls");
+const paletteSelect = requiredElement<HTMLSelectElement>("palette-select");
+const carrierColor = requiredElement<HTMLInputElement>("carrier-color");
+const waxColor = requiredElement<HTMLInputElement>("wax-color");
+const interfaceColor = requiredElement<HTMLInputElement>("interface-color");
+const contourOpacity = requiredElement<HTMLInputElement>("contour-opacity");
+const contourWidth = requiredElement<HTMLInputElement>("contour-width");
+const visualEdge = requiredElement<HTMLInputElement>("visual-edge");
+const shareRecipeButton = requiredElement<HTMLButtonElement>("share-recipe");
+const copySetupParameters = requiredElement<HTMLButtonElement>(
+  "copy-setup-parameters",
+);
+const openXComposer = requiredElement<HTMLButtonElement>("open-x-composer");
+const saveScreenshot = requiredElement<HTMLButtonElement>("save-screenshot");
+const seedInput = requiredElement<HTMLInputElement>("seed-input");
+const rerollSeedButton = requiredElement<HTMLButtonElement>("reroll-seed");
+const shareStatus = requiredElement<HTMLElement>("share-status");
+const recordFps = requiredElement<HTMLSelectElement>("record-fps");
+const recordDuration = requiredElement<HTMLSelectElement>("record-duration");
 const benchmarkRecorder = new BenchmarkRecorder();
 const searchParameters = new URLSearchParams(location.search);
-const requestedSolver = searchParameters.get("solver");
+const explicitSolver = searchParameters.get("solver");
+const requestedSolver = explicitSolver ?? "phase3";
 const requestedLayout = searchParameters.get("layout");
 const phase1Enabled = requestedSolver === "phase1";
 const phase3Enabled = requestedSolver === "phase3";
 const phase2Enabled = requestedSolver === "phase2" || phase3Enabled;
+/**
+ * Debug mode exposes the Phase 3 validation surface: case selection, the
+ * regression baseline and human-verification form, and the advanced
+ * numerical/boundary controls. It is on for any explicit `?solver=` request
+ * (phase1/phase2/phase3) or `?debug=1`. Only the bare production entry (no
+ * `solver` param) shows the simplified Phase 4 sharing/capture/visual surface.
+ */
+const debugMode =
+  explicitSolver !== null || searchParameters.get("debug") === "1";
+
+/**
+ * A `?p=<payload>` recipe, decoded atomically before any GPU allocation. A
+ * malformed payload is retained as an Error and reported instead of being
+ * silently ignored.
+ */
+const sharedRecipeFromUrl: ShareRecipe | Error | null = (() => {
+  const payload = searchParameters.get("p");
+  if (!payload) return null;
+  try {
+    return decodeShareRecipe(payload);
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+})();
+const sharedRecipe =
+  sharedRecipeFromUrl instanceof Error ? null : sharedRecipeFromUrl;
 const sideLayoutEnabled =
   phase3Enabled &&
   (requestedLayout === "side" ||
@@ -306,7 +383,8 @@ const phaseFieldGrid = {
   height: PHASE3_QUALITY_TIER_GRIDS[DEFAULT_PHASE3_QUALITY_TIER].height,
 };
 const requestedDistributionPrecision: DistributionPrecision =
-  searchParameters.get("precision") === "f16" ? "f16" : "f32";
+  sharedRecipe?.setup.numerical.distributionPrecision ??
+  (searchParameters.get("precision") === "f16" ? "f16" : "f32");
 const requestedCase = searchParameters.get("case");
 const searchInitialization = phase3Enabled
   ? horizontalWaxLayerParametersFromSearch(searchParameters)
@@ -393,6 +471,140 @@ let humanReviewMarked = false;
 let humanReviewMarkedAt: string | null = null;
 let currentQualityTier: Phase3QualityTier = DEFAULT_PHASE3_QUALITY_TIER;
 let currentVeryLowPreset: VeryLowPreset | null = defaultVeryLowPreset;
+let currentVisualSettings: VisualSettings = { ...DEFAULT_VISUAL_SETTINGS };
+let currentSeed = DEFAULT_SEED;
+/** A GPU validation error or device loss has been detected at runtime. */
+let deviceFailureDetected = false;
+/** Last phase-field diagnostics step, retained for hard-failure display. */
+let lastValidationSimulationStep: number | null = null;
+
+const hexToRgb = (hex: string): RgbColor => {
+  const normalized = hex.replace("#", "");
+  const value = Number.parseInt(normalized, 16);
+  if (!Number.isFinite(value) || normalized.length !== 6) {
+    throw new Error("Invalid color value.");
+  }
+  return {
+    r: ((value >> 16) & 0xff) / 255,
+    g: ((value >> 8) & 0xff) / 255,
+    b: (value & 0xff) / 255,
+  };
+};
+
+const rgbToHex = (color: RgbColor): string => {
+  const channel = (value: number): string =>
+    Math.round(Math.min(1, Math.max(0, value)) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${channel(color.r)}${channel(color.g)}${channel(color.b)}`;
+};
+
+const readVisualSettings = (): VisualSettings =>
+  normalizeVisualSettings({
+    carrierColor: hexToRgb(carrierColor.value),
+    waxColor: hexToRgb(waxColor.value),
+    // The background follows the carrier color; there is no separate control.
+    backgroundColor: hexToRgb(carrierColor.value),
+    interfaceColor: hexToRgb(interfaceColor.value),
+    contourOpacity: Number(contourOpacity.value),
+    contourWidthPx: Number(contourWidth.value),
+    visualEdge: Number(visualEdge.value),
+    temperatureTint: currentVisualSettings.temperatureTint,
+  });
+
+const writeVisualSettingsToInputs = (settings: VisualSettings): void => {
+  carrierColor.value = rgbToHex(settings.carrierColor);
+  waxColor.value = rgbToHex(settings.waxColor);
+  interfaceColor.value = rgbToHex(settings.interfaceColor);
+  contourOpacity.value = String(settings.contourOpacity);
+  contourWidth.value = String(settings.contourWidthPx);
+  visualEdge.value = String(settings.visualEdge);
+  requiredElement<HTMLOutputElement>("contour-opacity-value").value =
+    settings.contourOpacity.toFixed(2);
+  requiredElement<HTMLOutputElement>("contour-width-value").value =
+    settings.contourWidthPx.toFixed(2);
+  requiredElement<HTMLOutputElement>("visual-edge-value").value =
+    settings.visualEdge.toFixed(2);
+};
+
+const applyVisualSettings = (settings: VisualSettings): void => {
+  currentVisualSettings = normalizeVisualSettings(settings);
+  writeVisualSettingsToInputs(currentVisualSettings);
+  phase2Solver?.setVisualSettings(currentVisualSettings);
+};
+
+/** Builds the shareable recipe from the current UI and solver state. */
+const readCurrentShareRecipe = (): ShareRecipe => ({
+  schemaVersion: 1,
+  featureFlags: 0,
+  mode: "sandbox",
+  setup: {
+    seed: currentSeed,
+    proceduralInitPreset: "flat-wax-layer",
+    qualityTier: currentQualityTier,
+    veryLowPreset: currentVeryLowPreset,
+    physical: {
+      heaterCenterX: Number(heaterPosition.value),
+      heaterWidth: Number(heaterWidth.value),
+      heaterTemperature: Number(heaterTemperature.value),
+      sideTemperature: Number(sideTemperature.value),
+      heaterResponseTime: Number(heaterResponseTime.value),
+      coolingResponseTime: Number(coolingResponseTime.value),
+      carrierThermalDiffusivity: Number(thermalDiffusivity.value),
+      waxThermalDiffusivity: Number(waxThermalDiffusivity.value),
+      buoyancyStrength: Number(buoyancyStrength.value),
+      surfaceTension: Number(surfaceTension.value),
+      bottomContactAngleDegrees: Number(bottomContactAngle.value),
+      waxLayerHeightFraction: liquidMotionInitialization.waxLayerHeightFraction,
+      initialTemperature: liquidMotionInitialization.initialTemperature,
+      carrierRelaxationTime: Number(carrierRelaxationTime.value),
+      waxRelaxationTime: Number(waxRelaxationTime.value),
+    },
+    numerical: {
+      timeScale: Number(
+        timeScale.value,
+      ) as ShareRecipe["setup"]["numerical"]["timeScale"],
+      retimingMultiplier: selectedRetimingMultiplier(),
+      temperatureTransportScheme:
+        temperatureTransportScheme.value as ShareRecipe["setup"]["numerical"]["temperatureTransportScheme"],
+      distributionPrecision:
+        distributionPrecision.value as ShareRecipe["setup"]["numerical"]["distributionPrecision"],
+      bottomWettingModel:
+        bottomWettingModel.value as ShareRecipe["setup"]["numerical"]["bottomWettingModel"],
+      waxMassProjectionInterval:
+        waxMassProjectionInterval.value as ShareRecipe["setup"]["numerical"]["waxMassProjectionInterval"],
+      thermalCflDiagnosticsEnabled: temperatureCflGuard.value === "on",
+      temperatureSubstepsMode:
+        temperatureSubsteps.value === "auto" ? "auto" : "manual",
+      manualTemperatureSubsteps: (temperatureSubsteps.value === "auto"
+        ? 1
+        : Number(
+            temperatureSubsteps.value,
+          )) as ShareRecipe["setup"]["numerical"]["manualTemperatureSubsteps"],
+      thermalCflTarget: Number(temperatureCflTarget.value),
+    },
+  },
+  visual: currentVisualSettings,
+});
+
+const shareUrlFor = (recipe: ShareRecipe, includeVisual: boolean): string => {
+  const payload = includeVisual
+    ? encodeShareRecipe(recipe)
+    : encodeSetupParameters(recipe);
+  const url = new URL(location.href);
+  url.search = "";
+  url.searchParams.set("p", payload);
+  return url.toString();
+};
+
+const copyTextToClipboard = async (text: string): Promise<boolean> => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const setParameterPanelCollapsed = (collapsed: boolean): void => {
   appShell.classList.toggle("panel-collapsed", collapsed);
@@ -599,7 +811,7 @@ if (phase2Enabled) {
     heaterWidth.value = "0.45";
   }
   renderInitializationSummary();
-  document.title = `${phase3Enabled ? "Phase 3" : "Phase 2"} | Liquid Motion Sandbox`;
+  document.title = "Liquid Motion Sandbox";
   requiredElement("stage").setAttribute(
     "aria-label",
     "Conservative Allen-Cahn phase field",
@@ -607,15 +819,16 @@ if (phase2Enabled) {
   requiredElement("stage-label").textContent = phase3Enabled
     ? "Emergent thermal liquid motion"
     : "GPU-resident conservative phase field";
-  requiredElement("phase-label").textContent = phase3Enabled
-    ? "Phase 3 diagnostics"
-    : "Phase 2 diagnostics";
+  const phaseLabel = requiredElement<HTMLElement>("phase-label");
+  phaseLabel.hidden = phase3Enabled;
+  phaseLabel.textContent = phase3Enabled ? "" : "Phase 2 diagnostics";
   requiredElement("panel-title").textContent = phase3Enabled
     ? "Liquid-motion cycle"
     : "Diffuse interface";
-  scenarioControl.hidden = false;
+  scenarioControl.hidden = !debugMode;
   phase3Controls.hidden = !phase3Enabled;
-  regressionControls.hidden = !phase3Enabled;
+  regressionControls.hidden = !(phase3Enabled && debugMode);
+  for (const control of advancedControls) control.hidden = !debugMode;
   distributionPrecision.value = requestedDistributionPrecision;
   distributionPrecisionStatus.textContent =
     requestedDistributionPrecision === "f16"
@@ -864,6 +1077,32 @@ const renderMetrics = (metrics: ProbeMetrics): void => {
   }
 };
 
+/**
+ * Applies a pure validation display (text, state, tooltip) to the DOM element.
+ */
+const applyValidationDisplay = (display: ValidationDisplay): void => {
+  validationResult.textContent = display.text;
+  validationResult.dataset.state = display.state;
+  validationResult.title = display.title;
+};
+
+/** Resets the validation line, clearing any red error state and stale title. */
+const resetValidationDisplay = (): void => {
+  lastValidationSimulationStep = null;
+  applyValidationDisplay(validationDisplayForReset());
+};
+
+/**
+ * Marks a hard failure (WebGPU validation error or device loss) on the
+ * validation line directly, because the solver stops and no further
+ * diagnostics will arrive to refresh it.
+ */
+const reportValidationHardFailure = (reason: string): void => {
+  applyValidationDisplay(
+    validationDisplayForResult("Fail", lastValidationSimulationStep, reason),
+  );
+};
+
 const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
   if (phase3Enabled) {
     phase3RegressionRecorder.recordDiagnostics(diagnostics);
@@ -1069,70 +1308,30 @@ const renderPhaseDiagnostics = (diagnostics: PhaseFieldDiagnostics): void => {
           : `${(film.bottomFilmCoverageRatio * 100).toFixed(2)}%`;
     }
   }
-  const phaseBoundTolerance =
-    phaseFieldScenario === "thermal-flow-advection" ||
-    phaseFieldScenario === "liquid-motion" ||
-    phaseFieldScenario === "controlled-rise" ||
-    phaseFieldScenario === "controlled-fall"
-      ? 5e-4
-      : 1e-4;
-  const phaseMassDriftTolerance =
-    phaseFieldScenario === "sessile-droplet"
-      ? 5e-4
-      : phaseFieldScenario === "thermal-flow-advection" ||
-          phaseFieldScenario === "liquid-motion"
-        ? 2e-4
-        : 5e-5;
-  const commonPass =
-    diagnostics.nonFiniteCellCount === 0 &&
-    diagnostics.minimumPhase !== null &&
-    diagnostics.minimumPhase >= -phaseBoundTolerance &&
-    diagnostics.maximumPhase !== null &&
-    diagnostics.maximumPhase <= 1 + phaseBoundTolerance &&
-    relativeMassDrift !== null &&
-    Math.abs(relativeMassDrift) <= phaseMassDriftTolerance;
-  const uniformPass =
-    phaseFieldScenario !== "uniform-rest" ||
-    (diagnostics.minimumPhase !== null &&
-      Math.abs(diagnostics.minimumPhase - 0.37) <= 1e-6 &&
-      diagnostics.maximumPhase !== null &&
-      Math.abs(diagnostics.maximumPhase - 0.37) <= 1e-6);
-  const advectionPass =
-    phaseFieldScenario !== "controlled-advection" ||
-    (centroidError !== null && Math.abs(centroidError) <= 5e-2);
-  const capillaryPass =
-    phaseFieldScenario !== "capillary-droplet" ||
-    (diagnostics.maximumSpeed !== null && diagnostics.maximumSpeed <= 5e-3);
-  const coalescencePass =
-    phaseFieldScenario !== "coalescence" ||
-    (diagnostics.midpointPhase !== null && diagnostics.midpointPhase > 0.5);
-  const laplacePass =
-    phaseFieldScenario !== "laplace-droplet" ||
-    (diagnostics.pressureJump !== null &&
-      Math.abs(diagnostics.pressureJump - 0.0005 / 60) / (0.0005 / 60) <= 0.3);
-  const riseFallPass =
-    (phaseFieldScenario !== "controlled-rise" ||
-      (verticalShift !== null && verticalShift < -1e-4)) &&
-    (phaseFieldScenario !== "controlled-fall" ||
-      (verticalShift !== null && verticalShift > 1e-4));
-  const sessilePass =
-    phaseFieldScenario !== "sessile-droplet" ||
-    (diagnostics.measuredBottomContactAngleDegrees !== null &&
-      Math.abs(
-        diagnostics.measuredBottomContactAngleDegrees -
-          Number(bottomContactAngle.value),
-      ) <= 25);
-  const passed =
-    commonPass &&
-    uniformPass &&
-    advectionPass &&
-    capillaryPass &&
-    coalescencePass &&
-    laplacePass &&
-    riseFallPass &&
-    sessilePass;
-  validationResult.textContent = `${passed ? "Pass" : "Fail"} · step ${diagnostics.simulationStep.toLocaleString()}`;
-  validationResult.dataset.state = passed ? "healthy" : "error";
+  const verdict = evaluateLiveValidation({
+    qualityTier: currentQualityTier,
+    scenario: phaseFieldScenario,
+    nonFiniteCellCount: diagnostics.nonFiniteCellCount,
+    minimumPhase: diagnostics.minimumPhase,
+    maximumPhase: diagnostics.maximumPhase,
+    relativeMassDrift,
+    maximumSpeed: diagnostics.maximumSpeed,
+    centroidError,
+    verticalShift,
+    midpointPhase: diagnostics.midpointPhase,
+    pressureJump: diagnostics.pressureJump,
+    measuredContactAngleDegrees: diagnostics.measuredBottomContactAngleDegrees,
+    targetContactAngleDegrees: Number(bottomContactAngle.value),
+    webGpuOrDeviceError: deviceFailureDetected,
+  });
+  lastValidationSimulationStep = diagnostics.simulationStep;
+  applyValidationDisplay(
+    validationDisplayForResult(
+      verdict.result,
+      diagnostics.simulationStep,
+      verdict.reason,
+    ),
+  );
 };
 
 const renderDiagnostics = (diagnostics: SinglePhaseDiagnostics): void => {
@@ -1338,8 +1537,7 @@ resetState.addEventListener("click", () => {
   phase1Solver?.resetState();
   phase2Solver?.resetState();
   phase3RegressionRecorder.reset();
-  if (phase1Enabled || phase2Enabled)
-    validationResult.textContent = "State reset · step 0";
+  if (phase1Enabled || phase2Enabled) resetValidationDisplay();
   status.textContent = "Simulation state reset. Current parameters preserved.";
   retimingFailure.hidden = true;
   retimingFailure.textContent = "";
@@ -1413,7 +1611,7 @@ temperatureTransportScheme.addEventListener("change", () => {
   updateTemperatureCflGuard();
   phase2Solver?.resetState();
   phase3RegressionRecorder.reset();
-  validationResult.textContent = "State reset · step 0";
+  resetValidationDisplay();
   status.textContent =
     "Temperature transport scheme changed; state reset to the current recipe.";
   retimingFailure.hidden = true;
@@ -1910,7 +2108,7 @@ applyParameterRetiming.addEventListener("click", () => {
   retimingAppliedStatus.textContent = `Applied: ${multiplier}×${multiplier === 1 ? " baseline" : " experimental"}`;
   retimingFailure.hidden = true;
   retimingFailure.textContent = "";
-  validationResult.textContent = "State reset · step 0";
+  resetValidationDisplay();
   status.textContent = `Applied ${multiplier}× experimental parameter retiming and reset state. Fixed timestep unchanged.`;
   renderRetimingPreview();
   updateRegressionCanonicalStatus();
@@ -2047,8 +2245,11 @@ pointerTool.addEventListener("change", () => {
   canvas.style.cursor = pointerTool.value === "none" ? "default" : "crosshair";
 });
 
-const videoRecorder = new VideoRecorder(canvas, 60);
+let videoRecorder = new VideoRecorder(canvas, 60);
 let recordElapsedTimer: number | null = null;
+let recordDurationTimer: number | null = null;
+let recordStopReason: "timer" | "cap" = "timer";
+let stopPending = false;
 
 const clearRecordElapsedTimer = (): void => {
   if (recordElapsedTimer !== null) {
@@ -2057,42 +2258,88 @@ const clearRecordElapsedTimer = (): void => {
   }
 };
 
+const clearRecordDurationTimer = (): void => {
+  if (recordDurationTimer !== null) {
+    window.clearTimeout(recordDurationTimer);
+    recordDurationTimer = null;
+  }
+};
+
 const resetRecordToggle = (): void => {
   recordToggle.textContent = "Record video";
   recordToggle.setAttribute("aria-pressed", "false");
 };
 
-const hideRecordOutputs = (): void => {
+/**
+ * Detaches and hides the preview/download/discard/again outputs. The preview is
+ * paused and unloaded before any caller revokes its Blob URL.
+ */
+const clearPreviewAndDownloadUi = (): void => {
+  if (!recordPreview.paused) recordPreview.pause();
+  recordPreview.removeAttribute("src");
+  recordPreview.load();
+  recordPreview.hidden = true;
   recordDownload.hidden = true;
   recordDownload.removeAttribute("href");
   recordDiscard.hidden = true;
+  recordAgain.hidden = true;
 };
 
-const stopRecording = async (): Promise<void> => {
+const setRecordUiState = (state: "idle" | "recording" | "stopping"): void => {
+  recordToggle.disabled = state === "stopping";
+  recordFps.disabled = state !== "idle";
+  recordDuration.disabled = state !== "idle";
+  recordAgain.disabled = state === "stopping";
+  recordDiscard.disabled = state === "stopping";
+};
+
+/**
+ * Releases every recording resource: timers, preview/download DOM, recorder
+ * chunks, stream tracks, and the preview Blob URL.
+ */
+const cleanupRecordingState = (): void => {
   clearRecordElapsedTimer();
+  clearRecordDurationTimer();
+  clearPreviewAndDownloadUi();
+  videoRecorder.dispose();
+};
+
+const stopRecording = async (
+  reason: "manual" | "timer" | "cap",
+): Promise<void> => {
+  if (stopPending) return;
+  stopPending = true;
+  setRecordUiState("stopping");
+  clearRecordElapsedTimer();
+  clearRecordDurationTimer();
   const recording = await videoRecorder.stop();
+  stopPending = false;
   resetRecordToggle();
   if (recording) {
-    recordDownload.href = videoRecorder.createObjectUrl(recording.blob);
+    const url = videoRecorder.createObjectUrl(recording.blob);
+    recordPreview.src = url;
+    recordPreview.hidden = false;
+    recordDownload.href = url;
     recordDownload.download = `liquid-motion-${new Date()
       .toISOString()
       .replaceAll(":", "-")}.${recording.extension}`;
     recordDownload.hidden = false;
     recordDiscard.hidden = false;
-    recordStatus.textContent = `Ready to download ${recording.durationSeconds.toFixed(1)} s · ${recording.extension.toUpperCase()}`;
+    recordAgain.hidden = false;
+    recordStatus.textContent =
+      reason === "cap"
+        ? `Reached the ${MANUAL_STOP_MAX_SECONDS} s safety limit. Ready to download ${recording.durationSeconds.toFixed(1)} s · ${recording.extension.toUpperCase()}`
+        : `Ready to download ${recording.durationSeconds.toFixed(1)} s · ${recording.extension.toUpperCase()}`;
     recordStatus.dataset.state = "ready";
   } else {
-    hideRecordOutputs();
+    clearPreviewAndDownloadUi();
     recordStatus.textContent = "Recording stopped without video data.";
     recordStatus.dataset.state = "error";
   }
+  setRecordUiState("idle");
 };
 
-const toggleRecording = (): void => {
-  if (videoRecorder.isRecording) {
-    void stopRecording();
-    return;
-  }
+const startRecording = (): void => {
   const format = videoRecorder.start();
   if (!format) {
     recordToggle.disabled = true;
@@ -2100,29 +2347,60 @@ const toggleRecording = (): void => {
     recordStatus.dataset.state = "error";
     return;
   }
+  clearPreviewAndDownloadUi();
   recordToggle.textContent = "Stop recording";
   recordToggle.setAttribute("aria-pressed", "true");
   recordStatus.textContent = `Recording ${format.extension.toUpperCase()}`;
   recordStatus.dataset.state = "recording";
   recordElapsed.textContent = "0.0 s";
-  hideRecordOutputs();
+  setRecordUiState("recording");
   recordElapsedTimer = window.setInterval(() => {
     recordElapsed.textContent = `${videoRecorder.elapsedSeconds.toFixed(1)} s`;
   }, 200);
+  const schedule = recordingStopSchedule(Number(recordDuration.value));
+  recordStopReason = schedule.reason;
+  clearRecordDurationTimer();
+  recordDurationTimer = window.setTimeout(() => {
+    void stopRecording(recordStopReason);
+  }, schedule.seconds * 1000);
+};
+
+const toggleRecording = (): void => {
+  if (videoRecorder.isRecording) {
+    void stopRecording("manual");
+    return;
+  }
+  cleanupRecordingState();
+  resetRecordToggle();
+  startRecording();
 };
 
 const discardRecording = (): void => {
-  videoRecorder.discard();
-  videoRecorder.revokeObjectUrl();
+  cleanupRecordingState();
   resetRecordToggle();
-  hideRecordOutputs();
+  setRecordUiState("idle");
   recordStatus.textContent = "Discarded.";
   recordStatus.dataset.state = "";
 };
 
+const recordAgainHandler = (): void => {
+  cleanupRecordingState();
+  resetRecordToggle();
+  startRecording();
+};
+
 recordToggle.addEventListener("click", toggleRecording);
 recordDiscard.addEventListener("click", discardRecording);
-window.addEventListener("beforeunload", () => videoRecorder.dispose());
+recordAgain.addEventListener("click", recordAgainHandler);
+window.addEventListener("beforeunload", cleanupRecordingState);
+
+recordFps.addEventListener("change", () => {
+  if (videoRecorder.isRecording) return;
+  cleanupRecordingState();
+  videoRecorder = new VideoRecorder(canvas, Number(recordFps.value));
+  recordStatus.textContent = "Ready";
+  recordStatus.dataset.state = "";
+});
 
 if (!isVideoCaptureSupported(canvas)) {
   recordToggle.disabled = true;
@@ -2136,10 +2414,15 @@ const callbacks = {
   onDiagnostics: renderDiagnostics,
   onPhaseDiagnostics: renderPhaseDiagnostics,
   onPhaseInstability: renderPhaseInstability,
-  onDeviceLost: (message: string) =>
+  onDeviceLost: (message: string) => {
+    deviceFailureDetected = true;
+    reportValidationHardFailure(
+      "A GPU validation error or device loss was detected.",
+    );
     showUnsupported(
       `The GPU device was lost. Reload to restart the simulation. ${message}`,
-    ),
+    );
+  },
 };
 
 /** Assisted bottom-film pinned core cells for a tier. */
@@ -2172,6 +2455,10 @@ const applyTierChange = async (): Promise<void> => {
       tierChangeQueued = false;
       await performTierChange();
     } while (tierChangeQueued);
+    // Start exactly once, after the final queued solver recreation. The shared
+    // URL path never calls this function; it reflects the tier before creating
+    // its solver and starts that solver itself.
+    phase2Solver?.start();
   } finally {
     tierChangeRunning = false;
   }
@@ -2225,8 +2512,14 @@ const performTierChange = async (): Promise<void> => {
       requestedDistributionPrecision,
       { bottomFilmPinnedCoreCells: pinnedCoreCells, mobilityBase },
     );
+    // A fresh device was acquired successfully: clear any prior hard failure.
+    deviceFailureDetected = false;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    deviceFailureDetected = true;
+    reportValidationHardFailure(
+      "A GPU validation error or device loss was detected.",
+    );
     showUnsupported(`The WebGPU workload could not restart: ${message}`);
     return;
   }
@@ -2251,9 +2544,7 @@ const performTierChange = async (): Promise<void> => {
     tier === "very-low"
       ? `Switched to Very Low 128×256 (${veryLowPresetLabel(preset ?? "playable-preview")}). GPU resources and simulation state were reinitialized from the flat Wax layer; no state was interpolated across resolutions. Very Low derived coefficients applied (r=${VERY_LOW_SPATIAL_RATIO}); retiming ${appliedRetimingMultiplier}× applies on top.`
       : `Switched back to Low 256×512 canonical. GPU resources and simulation state were reinitialized from the flat Wax layer; Low base parameters restored.`;
-  validationResult.textContent = "State reset · step 0";
-
-  phase2Solver.start();
+  resetValidationDisplay();
 };
 
 qualityTier.addEventListener("change", () => {
@@ -2262,6 +2553,244 @@ qualityTier.addEventListener("change", () => {
 veryLowPreset.addEventListener("change", () => {
   if (currentQualityTier === "very-low") void applyTierChange();
 });
+
+// ---------------------------------------------------------------------------
+// Phase 4: visual settings, sharing, seed, screenshot.
+// ---------------------------------------------------------------------------
+
+/**
+ * Reflects a decoded shared recipe's tier, preset, grid, precision, initial
+ * condition, and seed into CPU-side runtime state and the matching UI inputs,
+ * before any solver is created. This is the only path that may choose a
+ * non-default quality tier at startup; it never creates or destroys a solver.
+ */
+const reflectSharedRecipeInitialState = (recipe: ShareRecipe): void => {
+  const tier = recipe.setup.qualityTier;
+  const preset = recipe.setup.veryLowPreset;
+  validatePhase3QualityTier(tier);
+  if (tier === "very-low") validateVeryLowPreset(preset);
+  currentQualityTier = tier;
+  currentVeryLowPreset = preset;
+  qualityTier.value = tier;
+  if (preset) veryLowPreset.value = preset;
+
+  const grid = PHASE3_QUALITY_TIER_GRIDS[tier];
+  phaseFieldGrid.width = grid.width;
+  phaseFieldGrid.height = grid.height;
+  runtime.width = grid.width;
+  runtime.height = grid.height;
+  liquidMotionInitialization = {
+    ...liquidMotionInitialization,
+    diffuseInterfaceWidthFraction:
+      tier === "very-low" && preset
+        ? veryLowPresetGeometry(preset).interfaceWidthFraction
+        : lowBaseInterfaceWidthFraction,
+    waxLayerHeightFraction: recipe.setup.physical.waxLayerHeightFraction,
+    initialTemperature: recipe.setup.physical.initialTemperature,
+  };
+  currentSeed = recipe.setup.seed;
+  seedInput.value = String(recipe.setup.seed);
+  requiredElement("stage").style.setProperty(
+    "--simulation-aspect-ratio",
+    `${grid.width} / ${grid.height}`,
+  );
+};
+
+const applySetupToSolver = (recipe: ShareRecipe): void => {
+  const setup = recipe.setup;
+  currentSeed = setup.seed;
+  seedInput.value = String(setup.seed);
+
+  heaterPosition.value = String(setup.physical.heaterCenterX);
+  heaterWidth.value = String(setup.physical.heaterWidth);
+  heaterTemperature.value = String(setup.physical.heaterTemperature);
+  sideTemperature.value = String(setup.physical.sideTemperature);
+  heaterResponseTime.value = String(setup.physical.heaterResponseTime);
+  coolingResponseTime.value = String(setup.physical.coolingResponseTime);
+  thermalDiffusivity.value = String(setup.physical.carrierThermalDiffusivity);
+  waxThermalDiffusivity.value = String(setup.physical.waxThermalDiffusivity);
+  buoyancyStrength.value = String(setup.physical.buoyancyStrength);
+  surfaceTension.value = String(setup.physical.surfaceTension);
+  bottomContactAngle.value = String(setup.physical.bottomContactAngleDegrees);
+  carrierRelaxationTime.value = String(setup.physical.carrierRelaxationTime);
+  waxRelaxationTime.value = String(setup.physical.waxRelaxationTime);
+  liquidMotionInitialization = {
+    ...liquidMotionInitialization,
+    waxLayerHeightFraction: setup.physical.waxLayerHeightFraction,
+    initialTemperature: setup.physical.initialTemperature,
+  };
+
+  timeScale.value = String(setup.numerical.timeScale);
+  parameterRetiming.value = String(setup.numerical.retimingMultiplier);
+  temperatureTransportScheme.value = setup.numerical.temperatureTransportScheme;
+  distributionPrecision.value = setup.numerical.distributionPrecision;
+  bottomWettingModel.value = setup.numerical.bottomWettingModel;
+  waxMassProjectionInterval.value = setup.numerical.waxMassProjectionInterval;
+  temperatureCflGuard.value = setup.numerical.thermalCflDiagnosticsEnabled
+    ? "on"
+    : "off";
+  temperatureSubsteps.value =
+    setup.numerical.temperatureSubstepsMode === "auto"
+      ? "auto"
+      : String(setup.numerical.manualTemperatureSubsteps);
+  temperatureCflTarget.value = String(setup.numerical.thermalCflTarget);
+
+  updatePhase3ThermalBoundary();
+  updateBottomWettingModel(false);
+  updateTemperatureCflGuard();
+  applyTimeScale();
+  if (setup.numerical.retimingMultiplier !== appliedRetimingMultiplier) {
+    phase2Solver?.applyParameterRetimingAndReset(
+      setup.numerical.retimingMultiplier,
+    );
+    appliedRetimingMultiplier = setup.numerical.retimingMultiplier;
+    phase3RegressionRecorder.reset();
+  }
+  renderInitializationSummary();
+  renderRetimingPreview();
+  renderVeryLowDerived();
+  updateRegressionCanonicalStatus();
+  applyVisualSettings(recipe.visual);
+};
+
+const applySharedRecipe = (recipe: ShareRecipe): void => {
+  if (!phase3Enabled) return;
+  applySetupToSolver(recipe);
+  status.textContent =
+    "Replaying a shared setup — the recipe and initial state are reproduced; the exact future trajectory is not guaranteed.";
+};
+
+if (phase3Enabled) {
+  visualControls.hidden = false;
+  sharingControls.hidden = false;
+}
+
+const fallbackCopy = (text: string): void => {
+  const promptValue = window.prompt("Copy this link (Ctrl/Cmd+C):", text);
+  if (promptValue !== null) {
+    shareStatus.textContent = "Link shown in a prompt for manual copy.";
+  }
+};
+
+const reportShareStatus = (message: string, state = ""): void => {
+  shareStatus.textContent = message;
+  shareStatus.dataset.state = state;
+};
+
+shareRecipeButton.addEventListener("click", async () => {
+  try {
+    const url = shareUrlFor(readCurrentShareRecipe(), true);
+    if (await copyTextToClipboard(url)) {
+      reportShareStatus("Share URL copied to the clipboard.", "healthy");
+    } else {
+      fallbackCopy(url);
+    }
+  } catch (error) {
+    reportShareStatus(
+      `Share failed: ${error instanceof Error ? error.message : String(error)}`,
+      "error",
+    );
+  }
+});
+
+copySetupParameters.addEventListener("click", async () => {
+  try {
+    const payload = encodeSetupParameters(readCurrentShareRecipe());
+    if (await copyTextToClipboard(payload)) {
+      reportShareStatus(
+        "Setup parameters copied (appearance excluded).",
+        "healthy",
+      );
+    } else {
+      fallbackCopy(payload);
+    }
+  } catch (error) {
+    reportShareStatus(
+      `Copy failed: ${error instanceof Error ? error.message : String(error)}`,
+      "error",
+    );
+  }
+});
+
+openXComposer.addEventListener("click", () => {
+  try {
+    const recipe = readCurrentShareRecipe();
+    const url = shareUrlFor(recipe, true);
+    const text =
+      "Liquid Motion Sandbox — replay this thermal multiphase setup:";
+    const composer = new URL("https://x.com/intent/post");
+    composer.searchParams.set("text", text);
+    composer.searchParams.set("url", url);
+    window.open(composer.toString(), "_blank", "noopener");
+  } catch (error) {
+    reportShareStatus(
+      `Share failed: ${error instanceof Error ? error.message : String(error)}`,
+      "error",
+    );
+  }
+});
+
+saveScreenshot.addEventListener("click", () => {
+  canvas.toBlob((blob) => {
+    if (!blob) {
+      reportShareStatus(
+        "Screenshot failed: the canvas could not be read.",
+        "error",
+      );
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `liquid-motion-${new Date()
+      .toISOString()
+      .replaceAll(":", "-")}.png`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    reportShareStatus("Screenshot saved as PNG (canvas only).", "healthy");
+  }, "image/png");
+});
+
+rerollSeedButton.addEventListener("click", () => {
+  currentSeed =
+    (new SplitMix32(Date.now() & 0xffffffff).nextUint32() % 0x7fffffff) + 1;
+  seedInput.value = String(currentSeed);
+  phase2Solver?.resetState();
+  phase3RegressionRecorder.reset();
+  resetValidationDisplay();
+  reportShareStatus(
+    `New seed ${currentSeed}. The flat Wax layer is unchanged.`,
+    "healthy",
+  );
+});
+
+seedInput.addEventListener("change", () => {
+  currentSeed = integerSeedFrom(seedInput.value);
+  seedInput.value = String(currentSeed);
+});
+
+paletteSelect.addEventListener("change", () => {
+  const id = paletteSelect.value as "classic" | "neon" | "monochrome";
+  applyVisualSettings(palettePreset(id).settings);
+});
+for (const [input, output] of [
+  [contourOpacity, "contour-opacity-value"],
+  [contourWidth, "contour-width-value"],
+  [visualEdge, "visual-edge-value"],
+] as const) {
+  input.addEventListener("input", () => {
+    requiredElement<HTMLOutputElement>(output).value = Number(
+      input.value,
+    ).toFixed(2);
+    applyVisualSettings(readVisualSettings());
+  });
+}
+for (const input of [carrierColor, waxColor, interfaceColor]) {
+  input.addEventListener("input", () => {
+    paletteSelect.value = "classic";
+    applyVisualSettings(readVisualSettings());
+  });
+}
 
 const start = async (): Promise<void> => {
   if (!("gpu" in navigator)) {
@@ -2272,6 +2801,13 @@ const start = async (): Promise<void> => {
   }
   try {
     if (phase2Enabled) {
+      // A decoded shared recipe selects the quality tier, grid, precision, and
+      // initial condition before any solver exists, so the solver is created
+      // exactly once with the recipe's final state — never a default-tier
+      // solver that is later discarded and recreated.
+      if (phase3Enabled && sharedRecipe) {
+        reflectSharedRecipeInitialState(sharedRecipe);
+      }
       phase2Solver = await PhaseFieldSolver.create(
         canvas,
         callbacks,
@@ -2280,18 +2816,19 @@ const start = async (): Promise<void> => {
         liquidMotionInitialization,
         requestedDistributionPrecision,
         {
-          bottomFilmPinnedCoreCells: tierPinnedCoreCells(
-            DEFAULT_PHASE3_QUALITY_TIER,
-          ),
-          mobilityBase: tierMobilityBase(DEFAULT_PHASE3_QUALITY_TIER),
+          bottomFilmPinnedCoreCells: tierPinnedCoreCells(currentQualityTier),
+          mobilityBase: tierMobilityBase(currentQualityTier),
         },
       );
+      deviceFailureDetected = false;
       if (phase3Enabled) {
         updateBottomWettingModel(false);
         updatePhase3ThermalBoundary();
         updateTemperatureCflGuard();
         updateRegressionCanonicalStatus();
         renderVeryLowDerived();
+        applyTimeScale();
+        applyVisualSettings(currentVisualSettings);
       }
       if (phase3Enabled && searchParameters.get("paused") === "1") {
         phase3Paused = true;
@@ -2301,6 +2838,14 @@ const start = async (): Promise<void> => {
         stepSimulation.disabled = false;
         status.textContent =
           "Simulation paused at the initial state. Rendering and diagnostics remain active.";
+      }
+      if (phase3Enabled && sharedRecipe) {
+        applySharedRecipe(sharedRecipe);
+      } else if (phase3Enabled && sharedRecipeFromUrl instanceof Error) {
+        reportShareStatus(
+          `Shared recipe could not be loaded: ${sharedRecipeFromUrl.message}`,
+          "error",
+        );
       }
       phase2Solver.start();
     } else if (phase1Enabled) {
@@ -2316,6 +2861,10 @@ const start = async (): Promise<void> => {
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    deviceFailureDetected = true;
+    reportValidationHardFailure(
+      "A GPU validation error or device loss was detected.",
+    );
     showUnsupported(`The WebGPU workload could not start: ${message}`);
   }
 };

@@ -12,6 +12,7 @@ export class FixedStepClock {
   private accumulatorSeconds = 0;
   private timeScaleValue = 1;
   private paused = false;
+  private maxStepsPerFrame: number;
 
   constructor(private readonly options: FixedStepClockOptions) {
     if (
@@ -24,6 +25,18 @@ export class FixedStepClock {
     ) {
       throw new Error("Fixed-step clock options must be finite and positive.");
     }
+    this.maxStepsPerFrame = options.maxStepsPerFrame;
+  }
+
+  /**
+   * Adjusts the per-frame step cap. The startup governor grows this from a
+   * small value toward the configured maximum; it never changes the timestep.
+   */
+  setMaxStepsPerFrame(maxStepsPerFrame: number): void {
+    if (!Number.isInteger(maxStepsPerFrame) || maxStepsPerFrame < 1) {
+      throw new Error("maxStepsPerFrame must be a positive integer.");
+    }
+    this.maxStepsPerFrame = maxStepsPerFrame;
   }
 
   reset(nowMilliseconds: number): void {
@@ -79,10 +92,10 @@ export class FixedStepClock {
     const availableSteps = Math.floor(
       this.accumulatorSeconds / this.options.timestepSeconds,
     );
-    const stepCount = Math.min(availableSteps, this.options.maxStepsPerFrame);
+    const stepCount = Math.min(availableSteps, this.maxStepsPerFrame);
     this.accumulatorSeconds -= stepCount * this.options.timestepSeconds;
 
-    if (stepCount === this.options.maxStepsPerFrame) {
+    if (stepCount === this.maxStepsPerFrame) {
       this.accumulatorSeconds = Math.min(
         this.accumulatorSeconds,
         this.options.timestepSeconds,

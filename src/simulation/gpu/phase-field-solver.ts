@@ -1,5 +1,6 @@
 import type { ProbeCallbacks, ProbeMetrics } from "../../gpu/webgpu-probe";
 import { FixedStepClock } from "../fixed-step-clock";
+import { SubmissionGovernor } from "./submission-governor";
 import { RequestedRateMonitor } from "../requested-rate-monitor";
 import {
   DEFAULT_LIQUID_MOTION_CYCLE_PARAMETERS,
@@ -95,6 +96,12 @@ import {
   type DistributionPrecision,
 } from "./distribution-precision";
 import {
+  DEFAULT_VISUAL_SETTINGS,
+  normalizeVisualSettings,
+  srgbToLinear,
+  type VisualSettings,
+} from "../../recipe/visual-settings";
+import {
   PHASE_FIELD_CFL_STATISTICS_BYTES as CFL_STATISTICS_BYTES,
   PHASE_FIELD_DIAGNOSTIC_BYTES as DIAGNOSTIC_BYTES,
   PHASE_FIELD_FLOW_UNIFORM_BYTES as FLOW_UNIFORM_BYTES,
@@ -117,6 +124,16 @@ export const PHASE_FIELD_PASSES_PER_STEP = 4;
 export const PHASE_FIELD_WORKGROUP_SIZE = 8;
 export const PHASE_FIELD_FIXED_TIMESTEP_SECONDS = 1 / 60;
 export const PHASE3_MAX_STEPS_PER_FRAME = 256;
+/** Upper bound on unresolved frame submissions before compute is skipped. */
+const MAX_IN_FLIGHT_SUBMISSIONS = 2;
+/** Initial per-frame step budget; the governor ramps this upward. */
+const STARTUP_STEP_BUDGET = 8;
+/** Interactive GPU compute budget per presentation frame, in milliseconds. */
+const INTERACTIVE_GPU_BUDGET_MILLISECONDS = 5;
+/** Presentation frames rendered before the first automatic simulation batch. */
+const INITIAL_RENDER_ONLY_FRAMES = 2;
+/** Budget growth factor when the queue is drained and within budget. */
+const GOVERNOR_GROW_MULTIPLIER = 2;
 const PROJECTION_REDUCE_WORKGROUP_SIZE = 64;
 export const DEFAULT_PHASE_FIELD_MOBILITY = 0.1;
 
@@ -318,9 +335,11 @@ export class PhaseFieldSolver {
   private readonly timestampQuerySet: GPUQuerySet | null;
   private readonly timestampResolveBuffer: GPUBuffer | null;
   private readonly clock: FixedStepClock;
+  private readonly governor: SubmissionGovernor;
   private phaseSourceIndex: 0 | 1 = 0;
   private temperatureSourceIndex: 0 | 1 = 0;
   private animationFrame = 0;
+  private running = false;
   private metricsStartedAt = performance.now();
   private framesSinceMetrics = 0;
   private stepsSinceMetrics = 0;
@@ -350,6 +369,7 @@ export class PhaseFieldSolver {
   private instabilityReported = false;
   private lastDiagnosticSimulationStep = 0;
   private lastHealthyDiagnostics: PhaseFieldDiagnostics | null = null;
+  private visualSettings: VisualSettings = { ...DEFAULT_VISUAL_SETTINGS };
   private waxMassProjectionInterval: WaxMassProjectionInterval =
     DEFAULT_WAX_MASS_PROJECTION_INTERVAL;
   private targetWaxMass = 0;
@@ -393,13 +413,22 @@ export class PhaseFieldSolver {
       }
       this.mobilityBase = options.mobilityBase;
     }
+    const maxStepsPerFrame =
+      scenario === "liquid-motion" || scenario === "sessile-droplet"
+        ? PHASE3_MAX_STEPS_PER_FRAME
+        : 3;
     this.clock = new FixedStepClock({
       timestepSeconds: PHASE_FIELD_FIXED_TIMESTEP_SECONDS,
-      maxStepsPerFrame:
-        scenario === "liquid-motion" || scenario === "sessile-droplet"
-          ? PHASE3_MAX_STEPS_PER_FRAME
-          : 3,
+      maxStepsPerFrame,
       maxFrameDeltaSeconds: 0.1,
+    });
+    this.governor = new SubmissionGovernor({
+      maxInFlightSubmissions: MAX_IN_FLIGHT_SUBMISSIONS,
+      startupStepBudget: Math.min(STARTUP_STEP_BUDGET, maxStepsPerFrame),
+      maxStepsPerFrame,
+      interactiveGpuBudgetMilliseconds: INTERACTIVE_GPU_BUDGET_MILLISECONDS,
+      initialRenderOnlyFrames: INITIAL_RENDER_ONLY_FRAMES,
+      growMultiplier: GOVERNOR_GROW_MULTIPLIER,
     });
     this.projectionLevels = computeProjectionLevels(this.grid);
     const context = canvas.getContext("webgpu");
@@ -973,14 +1002,20 @@ export class PhaseFieldSolver {
   }
 
   start(): void {
+    if (this.running) return;
+    this.running = true;
     this.resizeCanvas();
     this.metricsStartedAt = performance.now();
     this.clock.reset(this.metricsStartedAt);
+    this.governor.reset();
+    this.clock.setMaxStepsPerFrame(this.governor.stepBudget);
     this.animationFrame = requestAnimationFrame(this.frame);
   }
 
   stop(): void {
+    this.running = false;
     cancelAnimationFrame(this.animationFrame);
+    this.animationFrame = 0;
   }
 
   resetState(): void {
@@ -1493,20 +1528,91 @@ export class PhaseFieldSolver {
     });
   }
 
+  /** Current visual settings (sRGB, as selected by the user). */
+  getVisualSettings(): VisualSettings {
+    return { ...this.visualSettings };
+  }
+
+  /**
+   * Applies visual settings. Colors are converted from sRGB to linear RGB here
+   * so the render shader works in linear space. Visual settings never mutate
+   * solver state or physical/numerical coefficients.
+   */
+  setVisualSettings(settings: VisualSettings): void {
+    this.visualSettings = normalizeVisualSettings(settings);
+    this.device.queue.writeBuffer(
+      this.renderUniformBuffer,
+      0,
+      this.renderUniformData(),
+    );
+  }
+
+  /**
+   * Packs grid/viewport, linear material colors, and visual knobs into the
+   * render uniform buffer. Field order matches RenderUniforms in the shader:
+   * grid, viewport, carrierColor, waxColor, backgroundColor, interfaceColor,
+   * contourOpacity, contourWidthPx, visualEdge, temperatureTint.
+   */
+  private renderUniformData(): ArrayBuffer {
+    const data = new ArrayBuffer(RENDER_UNIFORM_BYTES);
+    const u32 = new Uint32Array(data, 0, 4);
+    const f32 = new Float32Array(data);
+    u32[0] = this.grid.width;
+    u32[1] = this.grid.height;
+    u32[2] = this.canvas.width;
+    u32[3] = this.canvas.height;
+    const carrier = srgbToLinear(this.visualSettings.carrierColor);
+    const wax = srgbToLinear(this.visualSettings.waxColor);
+    const background = srgbToLinear(this.visualSettings.backgroundColor);
+    const interfaceColor = srgbToLinear(this.visualSettings.interfaceColor);
+    // vec3 fields start at 16-byte offsets; index 4 = byte 16.
+    f32[4] = carrier.r;
+    f32[5] = carrier.g;
+    f32[6] = carrier.b;
+    f32[8] = wax.r;
+    f32[9] = wax.g;
+    f32[10] = wax.b;
+    f32[12] = background.r;
+    f32[13] = background.g;
+    f32[14] = background.b;
+    f32[16] = interfaceColor.r;
+    f32[17] = interfaceColor.g;
+    f32[18] = interfaceColor.b;
+    f32[19] = this.visualSettings.contourOpacity;
+    f32[20] = this.visualSettings.contourWidthPx;
+    f32[21] = this.visualSettings.visualEdge;
+    f32[22] = this.visualSettings.temperatureTint;
+    return data;
+  }
+
   private readonly frame = (now: number): void => {
     this.resizeCanvas();
-    const stepCount = this.paused
-      ? this.pendingSingleStep
+    // Set the clock cap to the governor's current budget before advancing, so
+    // the clock never over-requests or over-discards catch-up debt.
+    this.clock.setMaxStepsPerFrame(this.governor.stepBudget);
+
+    const singleStep = this.paused && this.pendingSingleStep;
+    let requested = 0;
+    if (this.governor.consumeStartupFrame()) {
+      // Render-only startup frame: reset the clock so the startup wait is not
+      // converted into catch-up debt.
+      this.clock.reset(now);
+    } else {
+      requested = singleStep
         ? this.clock.singleStep()
-        : this.clock.advance(now)
-      : this.clock.advance(now);
-    if (this.paused) {
-      this.pendingSingleStep = false;
+        : this.clock.advance(now);
     }
-    this.simulationStep += stepCount;
-    this.encodeFrame(stepCount);
+
+    const decision = this.governor.decide(requested, this.gpuStepMilliseconds);
+    if (decision.submit) {
+      this.simulationStep += decision.steps;
+      this.encodeFrame(decision.steps);
+      if (singleStep && decision.steps > 0) {
+        this.pendingSingleStep = false;
+      }
+    }
     this.framesSinceMetrics += 1;
-    this.stepsSinceMetrics += stepCount;
+    this.stepsSinceMetrics += decision.steps;
     this.reportMetrics(now);
     this.animationFrame = requestAnimationFrame(this.frame);
   };
@@ -1515,8 +1621,8 @@ export class PhaseFieldSolver {
     const sampleTimestamp =
       this.timestampQuerySet !== null &&
       !this.timestampReadPending &&
-      this.framesSinceMetrics % 30 === 0 &&
-      stepCount > 0;
+      stepCount > 0 &&
+      (this.gpuStepMilliseconds === null || this.framesSinceMetrics % 30 === 0);
     const sampleDiagnostics = shouldSamplePhaseFieldDiagnostics({
       retimingMultiplier: this.retimingMultiplier,
       simulationStep: this.simulationStep,
@@ -1639,12 +1745,7 @@ export class PhaseFieldSolver {
       pass.end();
     }
 
-    const renderData = new Uint32Array([
-      this.grid.width,
-      this.grid.height,
-      this.canvas.width,
-      this.canvas.height,
-    ]);
+    const renderData = this.renderUniformData();
     this.device.queue.writeBuffer(this.renderUniformBuffer, 0, renderData);
     const renderPass = encoder.beginRenderPass({
       colorAttachments: [
@@ -1730,6 +1831,13 @@ export class PhaseFieldSolver {
       this.diagnosticReadPending = true;
     }
     this.device.queue.submit([encoder.finish()]);
+    this.governor.onSubmitted();
+    // Both settle paths must release the slot so a device loss or a rejected
+    // promise can never strand the in-flight counter.
+    void this.device.queue.onSubmittedWorkDone().then(
+      () => this.governor.onSubmissionFinished(),
+      () => this.governor.onSubmissionFinished(),
+    );
     if (timestampRead) void this.readTimestamp(timestampRead, stepCount);
     if (diagnosticRead)
       void this.readDiagnostics(
@@ -2273,6 +2381,29 @@ export class PhaseFieldSolver {
 
   getGrid(): PhaseFieldGridSize {
     return { width: this.grid.width, height: this.grid.height };
+  }
+
+  /** Diagnostic snapshot of the submission governor and step accounting. */
+  getSubmissionGovernorInfo(): {
+    inFlightSubmissions: number;
+    maxInFlightSubmissions: number;
+    stepBudget: number;
+    simulationStep: number;
+    paused: boolean;
+    pendingSingleStep: boolean;
+    running: boolean;
+    gpuStepMilliseconds: number | null;
+  } {
+    return {
+      inFlightSubmissions: this.governor.inFlightCount,
+      maxInFlightSubmissions: MAX_IN_FLIGHT_SUBMISSIONS,
+      stepBudget: this.governor.stepBudget,
+      simulationStep: this.simulationStep,
+      paused: this.paused,
+      pendingSingleStep: this.pendingSingleStep,
+      running: this.running,
+      gpuStepMilliseconds: this.gpuStepMilliseconds,
+    };
   }
 
   getBottomFilmTransitionCells(): number {

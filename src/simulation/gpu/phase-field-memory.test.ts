@@ -5,6 +5,7 @@ import {
   PHASE_FIELD_CFL_STATISTICS_BYTES,
   PHASE_FIELD_DIAGNOSTIC_BYTES,
   PHASE_FIELD_PROJECTION_DIAGNOSTIC_BYTES,
+  PHASE_FIELD_RENDER_UNIFORM_BYTES,
   PHASE_FIELD_ROW_DIAGNOSTIC_BYTES,
 } from "./phase-field-memory";
 
@@ -44,7 +45,7 @@ describe("Phase 3 field memory accounting", () => {
       48 + // phase uniforms
       80 + // flow uniforms
       48 + // material uniforms
-      16 + // render uniforms
+      PHASE_FIELD_RENDER_UNIFORM_BYTES + // render uniforms (colors + knobs)
       PHASE_FIELD_DIAGNOSTIC_BYTES +
       512 * PHASE_FIELD_ROW_DIAGNOSTIC_BYTES +
       32 + // temperature interaction uniforms
@@ -54,7 +55,7 @@ describe("Phase 3 field memory accounting", () => {
       computeFieldMemoryBytes({ ...low, distributionBytesPerValue: 4 })
         .fieldMemoryBytes,
     ).toBe(expected);
-    expect(expected).toBe(12_121_620);
+    expect(expected).toBe(12_121_700);
   });
 
   it("halves the distribution memory for f16 without touching other fields", () => {

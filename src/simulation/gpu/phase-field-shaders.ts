@@ -1605,6 +1605,14 @@ export const phaseFieldRenderShader = /* wgsl */ `
 struct RenderUniforms {
   grid: vec2<u32>,
   viewport: vec2<u32>,
+  carrierColor: vec3<f32>,
+  waxColor: vec3<f32>,
+  backgroundColor: vec3<f32>,
+  interfaceColor: vec3<f32>,
+  contourOpacity: f32,
+  contourWidthPx: f32,
+  visualEdge: f32,
+  temperatureTint: f32,
 }
 
 @group(0) @binding(0) var<storage, read> phase: array<f32>;
@@ -1636,14 +1644,43 @@ fn fragmentMain(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
   let a = mix(phaseAt(low), phaseAt(vec2<u32>(high.x, low.y)), blend.x);
   let b = mix(phaseAt(vec2<u32>(low.x, high.y)), phaseAt(high), blend.x);
   let value = clamp(mix(a, b, blend.y), 0.0, 1.0);
-  let outside = vec3<f32>(0.012, 0.018, 0.055);
-  let interfaceColor = vec3<f32>(0.84, 0.12, 0.78);
-  let inside = vec3<f32>(1.0, 0.37, 0.06);
-  let color = select(
-    mix(outside, interfaceColor, value * 2.0),
-    mix(interfaceColor, inside, (value - 0.5) * 2.0),
+
+  // Material + interface band. visualEdge is the half-width of the band
+  // centered on phi = 0.5: carrier fades to the interface color over
+  // [0.5 - edge, 0.5] and the interface color fades to wax over
+  // [0.5, 0.5 + edge], symmetric about phi = 0.5. With visualEdge = 0.5 this
+  // is the exact Phase 3 piecewise-linear treatment; a smaller edge narrows
+  // the band symmetrically without painting either side flat.
+  let halfWidth = clamp(params.visualEdge, 0.02, 0.5);
+  let lowerEdge = 0.5 - halfWidth;
+  let upperEdge = 0.5 + halfWidth;
+
+  let carrierToInterface = clamp(
+    (value - lowerEdge) / halfWidth,
+    0.0,
+    1.0,
+  );
+  let interfaceToWax = clamp(
+    (value - 0.5) / halfWidth,
+    0.0,
+    1.0,
+  );
+
+  let base = select(
+    mix(params.carrierColor, params.interfaceColor, carrierToInterface),
+    mix(params.interfaceColor, params.waxColor, interfaceToWax),
     value >= 0.5,
   );
+
+  // Optional anti-aliased phi = 0.5 contour line (default opacity 0 = off).
+  let aa = max(fwidth(value), 1e-6);
+  let distanceToInterface = abs(value - 0.5);
+  let contour = 1.0 - smoothstep(
+    aa * params.contourWidthPx,
+    aa * (params.contourWidthPx + 1.0),
+    distanceToInterface,
+  );
+  let color = mix(base, params.interfaceColor, contour * params.contourOpacity);
   return vec4<f32>(color, 1.0);
 }
 `;

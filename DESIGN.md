@@ -482,18 +482,36 @@ HTML color-picker values are sRGB. Convert them to linear RGB before interpolati
 
 Palette values belong to a visual recipe section so users can share the appearance along with the physics while tools can still compare canonical physical recipes separately.
 
-### 8.2 Smooth interface display
+### 8.2 Symmetric interface band
 
-The visible boundary is derived directly from the continuous phase field. Sample `phi` with linear filtering and render the material transition with a configurable visual `smoothstep`. Do not reduce the numerical interface width merely to obtain a sharper image.
+The visible boundary is derived directly from the continuous phase field. Sample `phi` with linear filtering and render the material transition with a symmetric, three-color piecewise-linear band: carrier color fades to the interface color over the lower half of the band, and the interface color fades to wax over the upper half. `visualEdge` is the **half-width of the transition band centered on `phi = 0.5`**. Do not reduce the numerical interface width merely to obtain a sharper image.
 
-For an optional contour line, render the `phi = 0.5` isoline in the fragment shader. Use screen-space derivatives such as `fwidth(phi)` to anti-alias the line and keep its apparent thickness stable in display pixels.
+The band is symmetric by construction:
+
+- `phi = 0.5` is exactly `interfaceColor`;
+- `phi <= 0.5 - visualEdge` is pure `carrierColor`;
+- `phi >= 0.5 + visualEdge` is pure `waxColor`;
+- the blend at `phi = 0.5 - d` and `phi = 0.5 + d` is symmetric.
+
+With `visualEdge = 0.5` this reproduces the Phase 3 default piecewise-linear treatment exactly (carrier over `[0, 0.5]` and wax over `[0.5, 1]`). A smaller `visualEdge` narrows the band symmetrically about `phi = 0.5`; it never paints either side flat.
+
+For an optional contour line, render the `phi = 0.5` isoline in the fragment shader. Use screen-space derivatives such as `fwidth(phi)` to anti-alias the line and keep its apparent thickness stable in display pixels. The contour is an independent overlay on top of the material band.
 
 Conceptual fragment logic:
 
 ```wgsl
-let phi = textureSample(phaseTexture, linearSampler, uv).r;
-let phaseMix = smoothstep(visualEdgeLow, visualEdgeHigh, phi);
-let base = mix(carrierColorLinear, waxColorLinear, phaseMix);
+let halfWidth = clamp(visualEdge, 0.02, 0.5);
+let lowerEdge = 0.5 - halfWidth;
+let upperEdge = 0.5 + halfWidth;
+
+let carrierToInterface = clamp((phi - lowerEdge) / halfWidth, 0.0, 1.0);
+let interfaceToWax = clamp((phi - 0.5) / halfWidth, 0.0, 1.0);
+
+let base = select(
+    mix(carrierColorLinear, interfaceColorLinear, carrierToInterface),
+    mix(interfaceColorLinear, waxColorLinear, interfaceToWax),
+    phi >= 0.5
+);
 
 let aa = max(fwidth(phi), 1e-6);
 let distanceToInterface = abs(phi - 0.5);
@@ -510,6 +528,13 @@ The exact contour formula must be visually tested under zoom and at multiple gri
 ### 8.3 Shading
 
 Derive a 2D interface normal from the gradient of `phi` for optional pseudo-depth, rim light, interior absorption, and highlights. Bloom/glow is optional. These effects are visual only, and the unshaded phase view remains available for diagnostics.
+
+The Phase 4 product default preserves the Phase 3 presentation: its existing
+flat material colors, background, and interface treatment remain unchanged.
+Pseudo-depth, rim light, absorption, highlights, and additional glow are
+lower-priority optional polish, not prerequisites for the first Phase 4
+sharing/capture milestone. Any such effect is opt-in until human visual review
+promotes it, and the unshaded diagnostic view remains authoritative.
 
 Do not extract or tessellate a CPU polygon every frame merely to draw the interface. Marching squares is only needed later if vector export or explicit boundary geometry becomes a requirement.
 
@@ -577,6 +602,54 @@ warning requires repeated shortfalls rather than one sample. If the requested
 rate cannot be maintained, the application reports the limitation and does not
 silently increase timestep, modify coefficients, change quality, or alter the
 recipe. The same rule applies during recording.
+
+Phase 4 adds a **responsive startup and submission governor**. Its purpose is
+to keep controls usable on an adapter that cannot sustain the selected Time
+scale; it is execution pacing, not a physics transform. Startup proceeds in
+this order:
+
+1. construct and present the UI and initialized static simulation frame;
+2. allow one or two presentation frames before automatic simulation work;
+3. begin with a small fixed-step batch and ramp the submitted batch size;
+4. stop increasing the batch when the measured per-frame GPU work budget or
+   bounded in-flight submission limit would be exceeded; and
+5. retain the requested Time scale while visibly reporting the lower achieved
+   physical steps/s.
+
+The normal interactive path uses recent measured GPU step time and completion
+state to bound compute work per presentation frame and permits at most a small,
+explicit number of unresolved frame submissions (initial target: one or two).
+It never builds an unbounded GPU queue. When the adapter falls behind, the
+scheduler submits fewer physical steps and discards stale catch-up debt rather
+than delaying input behind accumulated work. Pause, reset, and parameter
+controls remain serviceable while the requested rate is unmet. The UI shows
+requested Time scale/target steps separately from achieved physical steps/s and
+marks sustained shortfall without silently changing the selected Time scale,
+quality tier, fixed timestep, retiming multiplier, or recipe parameters.
+
+An explicit **Maximum throughput** diagnostic/benchmark mode may relax the
+interactive per-frame budget, but it remains opt-in and visibly warns that UI
+and presentation responsiveness can fall. Moving command encoding to a Worker
+is not the first-line remedy for GPU saturation: worker orchestration is
+considered only when profiling shows material main-thread CPU blocking after
+the submission governor is active. A Worker must not be presented as a way to
+increase GPU capacity or bypass the in-flight submission bound.
+
+The implemented governor keeps at most **two** unresolved frame submissions.
+On start, the first **two** presentation frames are render-only (the clock is
+reset each frame so the startup wait is not converted into catch-up debt), then
+automatic simulation begins with an **8-step** per-frame budget. The budget
+grows only when the queue is fully drained (`inFlight === 0`) **and** the most
+recently measured GPU time per fixed step shows headroom inside a
+**5 ms** interactive GPU budget, doubling stepwise (never exceeding the Phase 3
+`maxStepsPerFrame` cap of 256). When the measured per-step time no longer fits
+the current batch inside that budget, the budget shrinks to the measured fit
+(never below 8). While the in-flight bound is reached, the frame creates no
+command encoder and no submission at all — neither compute nor a
+presentation-only submission — and the fixed-step clock discards the stale
+accumulator debt; a requested single step is held and submitted exactly once
+after a slot frees. Requested Time scale is never changed, and achieved
+physical steps/s is derived only from steps that were actually submitted.
 
 Phase 3 also exposes **Experimental parameter retiming**, an approximate
 Numerical/Sandbox transform that is separate from Time scale. Time scale runs
@@ -925,6 +998,21 @@ A recipe contains:
 
 It does not contain the full current grid state.
 
+The ordinary **Share** action serializes the complete replayable setup,
+including the selected quality tier and preset, Time scale, parameter-retiming
+multiplier, explicitly enabled Experimental/Assisted settings, and visual
+palette/settings. It stores immutable base parameter values rather than
+retiming-derived values. Ephemeral UI state such as diagnostics-panel
+visibility, accordion expansion, scroll position, pause state, and recording
+state is not part of the recipe.
+
+The UI also provides a separate **Copy setup parameters** action. This copies
+the replayable simulation setup — seed, initialization, physical, numerical,
+boundary, Assisted, and Experimental settings — while excluding the visual
+palette/settings and ephemeral UI state. Thus the normal Share action preserves
+both behavior and appearance, while Copy setup parameters supports comparing
+the same setup under a different appearance.
+
 Recommended URL:
 
 ```text
@@ -945,6 +1033,49 @@ X shortens posted links, so the payload does not need to fit literally inside 28
 
 UI wording should say “replay this setup,” not “restore this exact moment.”
 
+### 10.3 Codec wire format
+
+The public Share codec is schema version 1 and is independent of the internal
+Phase 3 recipe and the regression report. It is a fixed-field-order bit-packed
+blob followed by a 32-bit **CRC32 (IEEE 802.3)** of every preceding byte, then
+Base64URL-encoded. A leading `hasVisual` flag selects the full Share payload
+(behavior + appearance) versus the setup-only `Copy setup parameters` payload
+(no visual section).
+
+Field order and quantization:
+
+- 4-bit schema version, 8-bit feature flags, 2-bit mode, 1-bit `hasVisual`;
+- 32-bit unsigned integer seed (`0..4294967295`); 2-bit procedural-init preset;
+- 1-bit quality tier, 2-bit Very Low preset;
+- 4-bit time-scale index, 2-bit retiming index, 1-bit transport scheme,
+  1-bit distribution precision, 2-bit bottom-wetting model, 2-bit projection
+  interval, 1-bit thermal-CFL guard, 1-bit substep mode, 3-bit manual substeps,
+  8-bit thermal-CFL target;
+- physical parameters: heater center/width/temperature, side temperature,
+  heater/cooling response times, carrier/Wax thermal diffusivity, carrier/Wax
+  relaxation time, wax-layer height fraction, and initial temperature are
+  quantized linearly to 10 bits; buoyancy strength is quantized logarithmically
+  to 12 bits (`5e-5..5e-3`); surface tension is linear 12 bits (`0..0.02`);
+  bottom contact angle is a 6-bit index (`5..165` in 5° steps); only indexes
+  `0..32` are valid, and raw indexes `33..63` are rejected on decode rather
+  than being returned as a larger angle;
+- visual section (Share only): four RGB colors at 8 bits/channel, contour
+  opacity/width/visual-edge/temperature-tint at 8 bits each.
+
+Decoding validates every field and the checksum before returning a value.
+Unknown schema versions, unknown feature flags, out-of-range enums, truncated
+payloads, trailing data, non-zero padding bits, and checksum mismatches are
+rejected — never silently remapped to a different setting. Encoding applies the
+same invariant validator before any bit packing: it rejects non-finite or
+out-of-range numbers (rather than clamping them), non-integer or out-of-range
+seeds, unknown enum values, invalid boolean flags, contact angles outside
+`5..165` or off the 5° grid, and tier/preset combinations that are inconsistent
+(Low must carry no preset; Very Low must carry one). Version 1 has no prior
+version, so no migration fixture exists yet; future versions keep an explicit
+migration registry. Derived values (retiming, Very Low similarity) are never
+stored: the codec stores base values plus the multiplier/preset and re-derives
+on load.
+
 ## 11. Capture and sharing
 
 ### 11.1 Screenshot
@@ -958,7 +1089,9 @@ Video recording is an initial sharing feature:
 - `HTMLCanvasElement.captureStream()` obtains a stream from the presentation canvas.
 - `MediaRecorder` performs local real-time encoding.
 - Offer 30 and 60 FPS.
-- Offer 10, 20, and 30 seconds plus manual stop with a documented safety limit.
+- Offer 10, 20, and 30 seconds plus manual stop. Manual stop always enforces a
+  60-second absolute safety limit, so recording can never run unbounded; the UI
+  labels it "Manual stop (max 60 s)".
 - Show a recording indicator and elapsed time.
 - After stop, show preview, download, discard, and record-again actions.
 - Prefer MP4/H.264 when `MediaRecorder.isTypeSupported()` reports support.
@@ -1016,6 +1149,10 @@ Automatic media attachment requires platform authentication/integration and is o
 - Repeated recording lifecycle without leaked tracks or object URLs.
 - MIME selection and filename extension tested in each supported browser.
 - Color conversion, palette serialization, and contour appearance tested across zoom and resolution.
+- Slow-adapter startup with the Phase 4 default: the initialized frame and UI
+  become visible before automatic ramp-up, controls remain responsive under a
+  sustained Time-scale shortfall, achieved rate is reported separately, and
+  GPU submissions do not accumulate without bound.
 
 ### 13.3 Browser/GPU matrix
 
@@ -1247,10 +1384,28 @@ run was not performed.
 
 ### Phase 4 — Sharing and visual polish
 
+The Phase 4 no-URL entry experience is fixed as follows:
+
+- quality tier: Very Low with the Low-like (`similarity-probe`) preset;
+- Time scale: `x64`;
+- experimental parameter retiming: `1x`;
+- temperature transport: Upwind;
+- D2Q9 storage precision: f32;
+- bottom boundary: Assisted bottom Wax with the established Phase 3 defaults;
+- presentation: the established Phase 3 colors and interface rendering; and
+- advanced numerical controls: collapsed initially but still available.
+
+This product-entry default does not replace Low as the canonical regression and
+formal acceptance tier. Time scale changes only how many unchanged fixed steps
+are requested per wall-clock second; it does not alter the fixed timestep or
+recipe physics. A device that cannot sustain `x64` reports the shortfall and
+does not silently retime, lower quality, or change the recipe.
+
 - Versioned recipe codec and seeded initialization.
 - URL loading, copy, and X composer action.
 - Material color controls and smooth anti-aliased interface rendering.
-- Palettes, pseudo-depth, screenshot capture.
+- Palettes and screenshot capture. Pseudo-depth is optional, lower-priority
+  polish and is not required for the first Phase 4 exit milestone.
 - Short real-time video recording and download.
 - Presets and reset/reroll UX.
 

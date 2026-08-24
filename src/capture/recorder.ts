@@ -10,6 +10,31 @@ export interface VideoRecording {
   readonly durationSeconds: number;
 }
 
+/** Absolute safety cap for manual stop, in seconds. */
+export const MANUAL_STOP_MAX_SECONDS = 60;
+
+export interface RecordingStopSchedule {
+  readonly seconds: number;
+  readonly reason: "timer" | "cap";
+}
+
+/**
+ * Computes the single effective auto-stop time for a recording. A selected
+ * duration (10/20/30 s) stops at that time; manual stop always schedules the
+ * absolute safety cap so it can never run unbounded.
+ */
+export const recordingStopSchedule = (
+  selectedSeconds: number,
+): RecordingStopSchedule => {
+  if (selectedSeconds > 0) {
+    return {
+      seconds: Math.min(selectedSeconds, MANUAL_STOP_MAX_SECONDS),
+      reason: "timer",
+    };
+  }
+  return { seconds: MANUAL_STOP_MAX_SECONDS, reason: "cap" };
+};
+
 // Preference order follows the capture contract: MP4/H.264 first, then
 // WebM/VP9, then WebM/VP8. Detection is never inferred from the browser name.
 export const CANDIDATE_FORMATS: readonly CaptureFormat[] = [
@@ -53,6 +78,7 @@ export class VideoRecorder {
   private format: CaptureFormat | null = null;
   private startedAt = 0;
   private objectUrl: string | null = null;
+  private stopping = false;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -74,39 +100,60 @@ export class VideoRecorder {
     if (typeof this.canvas.captureStream !== "function") return null;
     const format = selectPreferredFormat();
     if (!format) return null;
-    this.format = format;
-    this.chunks = [];
-    this.stream = this.canvas.captureStream(this.fps);
-    this.mediaRecorder = new MediaRecorder(this.stream, {
-      mimeType: format.mimeType,
-    });
-    this.mediaRecorder.ondataavailable = (event) => {
-      if (event.data.size > 0) this.chunks.push(event.data);
-    };
-    this.startedAt = performance.now();
-    this.mediaRecorder.start();
-    return format;
+    try {
+      this.format = format;
+      this.chunks = [];
+      this.stopping = false;
+      this.stream = this.canvas.captureStream(this.fps);
+      this.mediaRecorder = new MediaRecorder(this.stream, {
+        mimeType: format.mimeType,
+      });
+      this.mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) this.chunks.push(event.data);
+      };
+      this.startedAt = performance.now();
+      this.mediaRecorder.start();
+      return format;
+    } catch {
+      // A constructor or start() failure must stop any acquired stream tracks
+      // and reset all transient state rather than leaking it.
+      this.chunks = [];
+      this.format = null;
+      this.stopping = false;
+      this.releaseStream();
+      return null;
+    }
   }
 
   stop(): Promise<VideoRecording | null> {
     return new Promise((resolve) => {
+      if (this.stopping) {
+        // A stop is already in flight; never call recorder.stop() twice.
+        resolve(null);
+        return;
+      }
       const recorder = this.mediaRecorder;
       if (!recorder || recorder.state === "inactive") {
         this.releaseStream();
         resolve(null);
         return;
       }
+      this.stopping = true;
       const format = this.format;
       const startedAt = this.startedAt;
-      recorder.onerror = () => {
+
+      const finalize = (recording: VideoRecording | null): void => {
+        this.stopping = false;
+        this.chunks = [];
         this.releaseStream();
-        resolve(null);
+        resolve(recording);
       };
+
+      recorder.onerror = () => finalize(null);
       recorder.onstop = () => {
         const mimeType = format?.mimeType ?? "video/webm";
         const blob = new Blob(this.chunks, { type: mimeType });
-        this.releaseStream();
-        resolve(
+        finalize(
           format
             ? {
                 blob,
@@ -130,6 +177,7 @@ export class VideoRecorder {
       recorder.stop();
     }
     this.chunks = [];
+    this.stopping = false;
     this.releaseStream();
   }
 

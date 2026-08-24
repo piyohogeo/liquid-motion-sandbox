@@ -165,13 +165,13 @@
               <select id="time-scale">
                 <option value="0.25">0.25×</option>
                 <option value="0.5">0.5×</option>
-                <option value="1" selected>1×</option>
+                <option value="1">1×</option>
                 <option value="2">2×</option>
                 <option value="4">4×</option>
                 <option value="8">8×</option>
                 <option value="16">16×</option>
                 <option value="32">32×</option>
-                <option value="64">64×</option>
+                <option value="64" selected>64×</option>
                 <option value="128">128×</option>
                 <option value="256">256×</option>
               </select>
@@ -214,138 +214,143 @@
               <tbody id="very-low-derived-table"></tbody>
             </table>
             <p id="very-low-status" class="control-status"></p>
-            <h3>Experimental numerical sandbox</h3>
-            <label>
-              D2Q9 storage precision (experimental)
-              <select id="distribution-precision">
-                <option value="f32" selected>f32 — canonical</option>
-                <option value="f16">f16 — D2Q9 storage only</option>
-              </select>
-            </label>
-            <p id="distribution-precision-status" class="control-status">
-              f32 — canonical
-            </p>
-            <label>
-              Temperature transport scheme
-              <select id="temperature-transport-scheme">
-                <option value="upwind" selected>Upwind — Canonical</option>
-                <option value="semi-lagrangian">
-                  Semi-Lagrangian — Experimental
-                </option>
-              </select>
-            </label>
-            <p id="temperature-transport-scheme-status" class="control-status">
-              Upwind canonical transport.
-            </p>
-            <label>
-              Thermal CFL diagnostics (observation only)
-              <select id="temperature-cfl-guard">
-                <option value="off" selected>Off</option>
-                <option value="on">On</option>
-              </select>
-            </label>
-            <label>
-              Temperature substeps
-              <select id="temperature-substeps">
-                <option value="auto" selected>
-                  Auto (retiming multiplier)
-                </option>
-                <option value="1">1</option>
-                <option value="2">2</option>
-                <option value="4">4</option>
-                <option value="8">8</option>
-                <option value="16">16</option>
-                <option value="32">32</option>
-                <option value="64">64</option>
-              </select>
-            </label>
-            <label>
-              CFL safety target
-              <input
-                id="temperature-cfl-target"
-                type="range"
-                min="0.5"
-                max="1"
-                step="0.01"
-                value="0.9"
-              />
-              <output id="temperature-cfl-target-value">0.90</output>
-            </label>
-            <p class="control-status">
-              Diagnostics only observe CFL and never alter simulation state.
-              Temperature substeps divide each fixed physical step for heat
-              transport only; LBM velocity, momentum, phase updates, and the
-              fixed physical timestep are unchanged.
-            </p>
-            <dl id="temperature-cfl-diagnostics">
-              <div>
-                <dt>Thermal CFL diagnostics</dt>
-                <dd id="temperature-cfl-state">Off</dd>
-              </div>
-              <div>
-                <dt>Effective temperature substeps</dt>
-                <dd id="temperature-substeps-effective">1 (dt 1.000)</dd>
-              </div>
-              <div>
-                <dt>Evaluated cell-updates</dt>
-                <dd id="temperature-cfl-evaluated">0</dd>
-              </div>
-              <div>
-                <dt>Raw maximum diffusion CFL</dt>
-                <dd id="temperature-cfl-raw-diffusion">Unavailable</dd>
-              </div>
-              <div>
-                <dt>Raw maximum advection CFL</dt>
-                <dd id="temperature-cfl-raw-advection">Unavailable</dd>
-              </div>
-              <div>
-                <dt>Worst raw total CFL</dt>
-                <dd id="temperature-cfl-worst">0.000</dd>
-              </div>
-              <div>
-                <dt>Effective substep CFL</dt>
-                <dd id="temperature-cfl-effective">Unavailable</dd>
-              </div>
-              <div>
-                <dt>Cells above target before / after</dt>
-                <dd id="temperature-cfl-exceeded">0 / 0</dd>
-              </div>
-              <div>
-                <dt>Observed required substeps</dt>
-                <dd id="temperature-cfl-required">Unavailable</dd>
-              </div>
-              <div>
-                <dt>Temperature range</dt>
-                <dd id="temperature-cfl-temperature-range">Unavailable</dd>
-              </div>
-              <div>
-                <dt>Non-finite temperature cells</dt>
-                <dd id="temperature-cfl-non-finite-temperature">0</dd>
-              </div>
-              <div>
-                <dt>Diffusion-required substeps</dt>
-                <dd id="temperature-cfl-diffusion-required">Unavailable</dd>
-              </div>
-              <div>
-                <dt>Maximum backtrace distance</dt>
-                <dd id="temperature-cfl-backtrace">Unavailable</dd>
-              </div>
-              <div>
-                <dt>Lifetime maximum backtrace distance</dt>
-                <dd id="temperature-cfl-backtrace-lifetime">Unavailable</dd>
-              </div>
-              <div>
-                <dt>Wall-clipped / periodic-wrapped departures</dt>
-                <dd id="temperature-cfl-departure-counts">0 / 0</dd>
-              </div>
-              <div>
-                <dt>Non-finite velocity cells</dt>
-                <dd id="temperature-cfl-non-finite-velocity">0</dd>
-              </div>
-            </dl>
-            <p id="temperature-cfl-warning" class="control-status">
-              Diagnostics disabled; temperature substeps remain active.
-            </p>
+            <div class="advanced-controls">
+              <h3>Experimental numerical sandbox</h3>
+              <label>
+                D2Q9 storage precision (experimental)
+                <select id="distribution-precision">
+                  <option value="f32" selected>f32 — canonical</option>
+                  <option value="f16">f16 — D2Q9 storage only</option>
+                </select>
+              </label>
+              <p id="distribution-precision-status" class="control-status">
+                f32 — canonical
+              </p>
+              <label>
+                Temperature transport scheme
+                <select id="temperature-transport-scheme">
+                  <option value="upwind" selected>Upwind — Canonical</option>
+                  <option value="semi-lagrangian">
+                    Semi-Lagrangian — Experimental
+                  </option>
+                </select>
+              </label>
+              <p
+                id="temperature-transport-scheme-status"
+                class="control-status"
+              >
+                Upwind canonical transport.
+              </p>
+              <label>
+                Thermal CFL diagnostics (observation only)
+                <select id="temperature-cfl-guard">
+                  <option value="off" selected>Off</option>
+                  <option value="on">On</option>
+                </select>
+              </label>
+              <label>
+                Temperature substeps
+                <select id="temperature-substeps">
+                  <option value="auto" selected>
+                    Auto (retiming multiplier)
+                  </option>
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="4">4</option>
+                  <option value="8">8</option>
+                  <option value="16">16</option>
+                  <option value="32">32</option>
+                  <option value="64">64</option>
+                </select>
+              </label>
+              <label>
+                CFL safety target
+                <input
+                  id="temperature-cfl-target"
+                  type="range"
+                  min="0.5"
+                  max="1"
+                  step="0.01"
+                  value="0.9"
+                />
+                <output id="temperature-cfl-target-value">0.90</output>
+              </label>
+              <p class="control-status">
+                Diagnostics only observe CFL and never alter simulation state.
+                Temperature substeps divide each fixed physical step for heat
+                transport only; LBM velocity, momentum, phase updates, and the
+                fixed physical timestep are unchanged.
+              </p>
+              <dl id="temperature-cfl-diagnostics">
+                <div>
+                  <dt>Thermal CFL diagnostics</dt>
+                  <dd id="temperature-cfl-state">Off</dd>
+                </div>
+                <div>
+                  <dt>Effective temperature substeps</dt>
+                  <dd id="temperature-substeps-effective">1 (dt 1.000)</dd>
+                </div>
+                <div>
+                  <dt>Evaluated cell-updates</dt>
+                  <dd id="temperature-cfl-evaluated">0</dd>
+                </div>
+                <div>
+                  <dt>Raw maximum diffusion CFL</dt>
+                  <dd id="temperature-cfl-raw-diffusion">Unavailable</dd>
+                </div>
+                <div>
+                  <dt>Raw maximum advection CFL</dt>
+                  <dd id="temperature-cfl-raw-advection">Unavailable</dd>
+                </div>
+                <div>
+                  <dt>Worst raw total CFL</dt>
+                  <dd id="temperature-cfl-worst">0.000</dd>
+                </div>
+                <div>
+                  <dt>Effective substep CFL</dt>
+                  <dd id="temperature-cfl-effective">Unavailable</dd>
+                </div>
+                <div>
+                  <dt>Cells above target before / after</dt>
+                  <dd id="temperature-cfl-exceeded">0 / 0</dd>
+                </div>
+                <div>
+                  <dt>Observed required substeps</dt>
+                  <dd id="temperature-cfl-required">Unavailable</dd>
+                </div>
+                <div>
+                  <dt>Temperature range</dt>
+                  <dd id="temperature-cfl-temperature-range">Unavailable</dd>
+                </div>
+                <div>
+                  <dt>Non-finite temperature cells</dt>
+                  <dd id="temperature-cfl-non-finite-temperature">0</dd>
+                </div>
+                <div>
+                  <dt>Diffusion-required substeps</dt>
+                  <dd id="temperature-cfl-diffusion-required">Unavailable</dd>
+                </div>
+                <div>
+                  <dt>Maximum backtrace distance</dt>
+                  <dd id="temperature-cfl-backtrace">Unavailable</dd>
+                </div>
+                <div>
+                  <dt>Lifetime maximum backtrace distance</dt>
+                  <dd id="temperature-cfl-backtrace-lifetime">Unavailable</dd>
+                </div>
+                <div>
+                  <dt>Wall-clipped / periodic-wrapped departures</dt>
+                  <dd id="temperature-cfl-departure-counts">0 / 0</dd>
+                </div>
+                <div>
+                  <dt>Non-finite velocity cells</dt>
+                  <dd id="temperature-cfl-non-finite-velocity">0</dd>
+                </div>
+              </dl>
+              <p id="temperature-cfl-warning" class="control-status">
+                Diagnostics disabled; temperature substeps remain active.
+              </p>
+            </div>
             <label>
               Experimental parameter retiming
               <select id="parameter-retiming">
@@ -384,29 +389,31 @@
               become non-finite.
             </p>
             <pre id="retiming-failure" class="retiming-failure" hidden></pre>
-            <h3>Initial condition</h3>
-            <dl>
-              <div>
-                <dt>Wax layer height</dt>
-                <dd id="wax-layer-height">—</dd>
-              </div>
-              <div>
-                <dt>Initial temperature</dt>
-                <dd id="initial-layer-temperature">—</dd>
-              </div>
-              <div>
-                <dt>Interface center y</dt>
-                <dd id="initial-interface-center">—</dd>
-              </div>
-              <div>
-                <dt>Diffuse width</dt>
-                <dd id="initial-interface-width">—</dd>
-              </div>
-              <div>
-                <dt>Initial phase mass</dt>
-                <dd id="initial-phase-mass">Pending diagnostics</dd>
-              </div>
-            </dl>
+            <div class="advanced-controls">
+              <h3>Initial condition</h3>
+              <dl>
+                <div>
+                  <dt>Wax layer height</dt>
+                  <dd id="wax-layer-height">—</dd>
+                </div>
+                <div>
+                  <dt>Initial temperature</dt>
+                  <dd id="initial-layer-temperature">—</dd>
+                </div>
+                <div>
+                  <dt>Interface center y</dt>
+                  <dd id="initial-interface-center">—</dd>
+                </div>
+                <div>
+                  <dt>Diffuse width</dt>
+                  <dd id="initial-interface-width">—</dd>
+                </div>
+                <div>
+                  <dt>Initial phase mass</dt>
+                  <dd id="initial-phase-mass">Pending diagnostics</dd>
+                </div>
+              </dl>
+            </div>
             <h3>Thermal boundary</h3>
             <label>
               Heater position
@@ -528,171 +535,176 @@
               />
               <output id="surface-tension-value">2.00e-2</output>
             </label>
-            <label>
-              Bottom wetting model
-              <select id="bottom-wetting-model">
-                <option value="legacy">
-                  Legacy wetting — Playable compatibility
-                </option>
-                <option value="legacy-projection">
-                  Legacy + mass projection — Experimental
-                </option>
-                <option value="legacy-projection-bottom-film" selected>
-                  Mass projection + bottom Wax — Assisted
-                </option>
-                <option value="wall-free-energy">
-                  Wall free energy — Experimental
-                </option>
-              </select>
-            </label>
-            <p id="bottom-wetting-model-status" class="control-status">
-              Assisted / Sandbox bottom Wax film with periodic mass projection.
-            </p>
-            <label>
-              Wax mass projection interval
-              <select id="wax-mass-projection-interval">
-                <option value="off">Off</option>
-                <option value="8">8 steps</option>
-                <option value="16" selected>16 steps</option>
-              </select>
-            </label>
-            <p class="control-status">
-              Experimental / Sandbox numerical stabilization. Periodically
-              re-projects the total Wax mass error onto the full-domain
-              interface. It is not local conservation, momentum-consistent mass
-              flux, or bottom adhesion. Applies to the Wall free-energy boundary
-              and the Legacy + mass projection path; plain Legacy wetting never
-              runs it.
-            </p>
-            <dl class="projection-diagnostics">
-              <div>
-                <dt>Projection</dt>
-                <dd id="wax-mass-projection-state">—</dd>
-              </div>
-              <div>
-                <dt>Target Wax mass</dt>
-                <dd id="wax-mass-projection-target">—</dd>
-              </div>
-              <div>
-                <dt>Latest pre-projection mass</dt>
-                <dd id="wax-mass-projection-latest-mass">—</dd>
-              </div>
-              <div>
-                <dt>Latest pre-projection error</dt>
-                <dd id="wax-mass-projection-latest-error">—</dd>
-              </div>
-              <div>
-                <dt>Max absolute error</dt>
-                <dd id="wax-mass-projection-max-error">—</dd>
-              </div>
-              <div>
-                <dt>Projection count</dt>
-                <dd id="wax-mass-projection-count">0</dd>
-              </div>
-              <div>
-                <dt>Last projection step</dt>
-                <dd id="wax-mass-projection-last-step">—</dd>
-              </div>
-              <div>
-                <dt>Reduction dispatches / projection</dt>
-                <dd id="wax-mass-projection-reductions">—</dd>
-              </div>
-              <div>
-                <dt>Avg additional dispatches / step</dt>
-                <dd id="wax-mass-projection-average">—</dd>
-              </div>
-            </dl>
-            <dl
-              id="bottom-film-diagnostics"
-              class="projection-diagnostics"
-              hidden
-            >
-              <div>
-                <dt>Bottom film</dt>
-                <dd id="bottom-film-state">—</dd>
-              </div>
-              <div>
-                <dt>Pinned core</dt>
-                <dd id="bottom-film-core">—</dd>
-              </div>
-              <div>
-                <dt>Minimum transition</dt>
-                <dd id="bottom-film-transition">—</dd>
-              </div>
-              <div>
-                <dt>Minimum film target mass</dt>
-                <dd id="bottom-film-target">—</dd>
-              </div>
-              <div>
-                <dt>Bottom deficit</dt>
-                <dd id="bottom-film-deficit">—</dd>
-              </div>
-              <div>
-                <dt>Requested refill</dt>
-                <dd id="bottom-film-requested">—</dd>
-              </div>
-              <div>
-                <dt>Applied refill</dt>
-                <dd id="bottom-film-applied">—</dd>
-              </div>
-              <div>
-                <dt>Interface transfer</dt>
-                <dd id="bottom-film-transfer">—</dd>
-              </div>
-              <div>
-                <dt>Unapplied residual</dt>
-                <dd id="bottom-film-residual">—</dd>
-              </div>
-              <div>
-                <dt>Bottom minimum phi</dt>
-                <dd id="bottom-film-min-phi">—</dd>
-              </div>
-              <div>
-                <dt>Bottom coverage</dt>
-                <dd id="bottom-film-coverage">—</dd>
-              </div>
-            </dl>
-            <label>
-              Bottom contact angle
-              <input
-                id="bottom-contact-angle"
-                type="range"
-                min="5"
-                max="165"
-                step="5"
-                value="15"
-              />
-              <output id="bottom-contact-angle-value">15° — Wax-wetting</output>
-            </label>
-            <p class="control-status">
-              Contact angle measured through the Wax-like phase. Lower angles
-              make Wax preferentially wet and spread along the bottom wall. The
-              selected boundary model does not add an adhesion force.
-            </p>
-            <label>
-              Carrier relaxation time (τ)
-              <input
-                id="carrier-relaxation-time"
-                type="range"
-                min="0.51"
-                max="2"
-                step="0.01"
-                value="1"
-              />
-              <output id="carrier-relaxation-time-value">1.00</output>
-            </label>
-            <label>
-              Wax relaxation time (τ)
-              <input
-                id="wax-relaxation-time"
-                type="range"
-                min="0.51"
-                max="2"
-                step="0.01"
-                value="1.5"
-              />
-              <output id="wax-relaxation-time-value">1.50</output>
-            </label>
+            <div class="advanced-controls">
+              <label>
+                Bottom wetting model
+                <select id="bottom-wetting-model">
+                  <option value="legacy">
+                    Legacy wetting — Playable compatibility
+                  </option>
+                  <option value="legacy-projection">
+                    Legacy + mass projection — Experimental
+                  </option>
+                  <option value="legacy-projection-bottom-film" selected>
+                    Mass projection + bottom Wax — Assisted
+                  </option>
+                  <option value="wall-free-energy">
+                    Wall free energy — Experimental
+                  </option>
+                </select>
+              </label>
+              <p id="bottom-wetting-model-status" class="control-status">
+                Assisted / Sandbox bottom Wax film with periodic mass
+                projection.
+              </p>
+              <label>
+                Wax mass projection interval
+                <select id="wax-mass-projection-interval">
+                  <option value="off">Off</option>
+                  <option value="8">8 steps</option>
+                  <option value="16" selected>16 steps</option>
+                </select>
+              </label>
+              <p class="control-status">
+                Experimental / Sandbox numerical stabilization. Periodically
+                re-projects the total Wax mass error onto the full-domain
+                interface. It is not local conservation, momentum-consistent
+                mass flux, or bottom adhesion. Applies to the Wall free-energy
+                boundary and the Legacy + mass projection path; plain Legacy
+                wetting never runs it.
+              </p>
+              <dl class="projection-diagnostics">
+                <div>
+                  <dt>Projection</dt>
+                  <dd id="wax-mass-projection-state">—</dd>
+                </div>
+                <div>
+                  <dt>Target Wax mass</dt>
+                  <dd id="wax-mass-projection-target">—</dd>
+                </div>
+                <div>
+                  <dt>Latest pre-projection mass</dt>
+                  <dd id="wax-mass-projection-latest-mass">—</dd>
+                </div>
+                <div>
+                  <dt>Latest pre-projection error</dt>
+                  <dd id="wax-mass-projection-latest-error">—</dd>
+                </div>
+                <div>
+                  <dt>Max absolute error</dt>
+                  <dd id="wax-mass-projection-max-error">—</dd>
+                </div>
+                <div>
+                  <dt>Projection count</dt>
+                  <dd id="wax-mass-projection-count">0</dd>
+                </div>
+                <div>
+                  <dt>Last projection step</dt>
+                  <dd id="wax-mass-projection-last-step">—</dd>
+                </div>
+                <div>
+                  <dt>Reduction dispatches / projection</dt>
+                  <dd id="wax-mass-projection-reductions">—</dd>
+                </div>
+                <div>
+                  <dt>Avg additional dispatches / step</dt>
+                  <dd id="wax-mass-projection-average">—</dd>
+                </div>
+              </dl>
+              <dl
+                id="bottom-film-diagnostics"
+                class="projection-diagnostics"
+                hidden
+              >
+                <div>
+                  <dt>Bottom film</dt>
+                  <dd id="bottom-film-state">—</dd>
+                </div>
+                <div>
+                  <dt>Pinned core</dt>
+                  <dd id="bottom-film-core">—</dd>
+                </div>
+                <div>
+                  <dt>Minimum transition</dt>
+                  <dd id="bottom-film-transition">—</dd>
+                </div>
+                <div>
+                  <dt>Minimum film target mass</dt>
+                  <dd id="bottom-film-target">—</dd>
+                </div>
+                <div>
+                  <dt>Bottom deficit</dt>
+                  <dd id="bottom-film-deficit">—</dd>
+                </div>
+                <div>
+                  <dt>Requested refill</dt>
+                  <dd id="bottom-film-requested">—</dd>
+                </div>
+                <div>
+                  <dt>Applied refill</dt>
+                  <dd id="bottom-film-applied">—</dd>
+                </div>
+                <div>
+                  <dt>Interface transfer</dt>
+                  <dd id="bottom-film-transfer">—</dd>
+                </div>
+                <div>
+                  <dt>Unapplied residual</dt>
+                  <dd id="bottom-film-residual">—</dd>
+                </div>
+                <div>
+                  <dt>Bottom minimum phi</dt>
+                  <dd id="bottom-film-min-phi">—</dd>
+                </div>
+                <div>
+                  <dt>Bottom coverage</dt>
+                  <dd id="bottom-film-coverage">—</dd>
+                </div>
+              </dl>
+              <label>
+                Bottom contact angle
+                <input
+                  id="bottom-contact-angle"
+                  type="range"
+                  min="5"
+                  max="165"
+                  step="5"
+                  value="15"
+                />
+                <output id="bottom-contact-angle-value"
+                  >15° — Wax-wetting</output
+                >
+              </label>
+              <p class="control-status">
+                Contact angle measured through the Wax-like phase. Lower angles
+                make Wax preferentially wet and spread along the bottom wall.
+                The selected boundary model does not add an adhesion force.
+              </p>
+              <label>
+                Carrier relaxation time (τ)
+                <input
+                  id="carrier-relaxation-time"
+                  type="range"
+                  min="0.51"
+                  max="2"
+                  step="0.01"
+                  value="1"
+                />
+                <output id="carrier-relaxation-time-value">1.00</output>
+              </label>
+              <label>
+                Wax relaxation time (τ)
+                <input
+                  id="wax-relaxation-time"
+                  type="range"
+                  min="0.51"
+                  max="2"
+                  step="0.01"
+                  value="1.5"
+                />
+                <output id="wax-relaxation-time-value">1.50</output>
+              </label>
+            </div>
             <label>
               Pointer tool
               <select id="pointer-tool">
@@ -711,16 +723,131 @@
               </button>
             </div>
             <div class="capture-controls" aria-label="Video recording">
+              <label>
+                Record FPS
+                <select id="record-fps">
+                  <option value="30">30</option>
+                  <option value="60" selected>60</option>
+                </select>
+              </label>
+              <label>
+                Max duration
+                <select id="record-duration">
+                  <option value="0" selected>Manual stop (max 60 s)</option>
+                  <option value="10">10 s</option>
+                  <option value="20">20 s</option>
+                  <option value="30">30 s</option>
+                </select>
+              </label>
               <button id="record-toggle" type="button">Record video</button>
               <span id="record-status" class="record-status" role="status">
                 Ready
               </span>
               <span id="record-elapsed" class="record-elapsed">0.0 s</span>
+              <video
+                id="record-preview"
+                class="record-preview"
+                controls
+                playsinline
+                hidden
+              ></video>
               <a id="record-download" class="record-download" hidden download>
                 Download video
               </a>
               <button id="record-discard" type="button" hidden>Discard</button>
+              <button id="record-again" type="button" hidden>
+                Record again
+              </button>
             </div>
+          </section>
+
+          <section id="visual-controls" class="details control-group" hidden>
+            <h3>Visual</h3>
+            <label>
+              Palette
+              <select id="palette-select">
+                <option value="classic" selected>Classic</option>
+                <option value="neon">Neon</option>
+                <option value="monochrome">Monochrome</option>
+              </select>
+            </label>
+            <label>
+              Carrier color
+              <input id="carrier-color" type="color" value="#1d2442" />
+            </label>
+            <label>
+              Wax color
+              <input id="wax-color" type="color" value="#ffa445" />
+            </label>
+            <label>
+              Interface color
+              <input id="interface-color" type="color" value="#ec61e5" />
+            </label>
+            <label>
+              Contour opacity
+              <input
+                id="contour-opacity"
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value="0"
+              />
+              <output id="contour-opacity-value">0.00</output>
+            </label>
+            <label>
+              Contour width (px)
+              <input
+                id="contour-width"
+                type="range"
+                min="0"
+                max="4"
+                step="0.05"
+                value="1"
+              />
+              <output id="contour-width-value">1.0</output>
+            </label>
+            <label>
+              Visual transition
+              <input
+                id="visual-edge"
+                type="range"
+                min="0.02"
+                max="0.5"
+                step="0.01"
+                value="0.5"
+              />
+              <output id="visual-edge-value">0.50</output>
+            </label>
+            <p class="control-status">
+              Colors are sRGB and converted to linear RGB in the shader.
+              Changing them never changes solver state or physics.
+            </p>
+          </section>
+
+          <section id="sharing-controls" class="details control-group" hidden>
+            <h3>Share</h3>
+            <div class="capture-controls">
+              <button id="share-recipe" type="button">Share</button>
+              <button id="copy-setup-parameters" type="button">
+                Copy setup parameters
+              </button>
+              <button id="open-x-composer" type="button">Open in X</button>
+              <button id="save-screenshot" type="button">Save PNG</button>
+            </div>
+            <label>
+              Seed
+              <input
+                id="seed-input"
+                type="text"
+                inputmode="numeric"
+                value="1"
+              />
+            </label>
+            <button id="reroll-seed" type="button">Reroll seed</button>
+            <p id="share-status" class="control-status">
+              Replay this setup (not an exact trajectory).
+            </p>
           </section>
 
           <section
