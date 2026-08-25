@@ -1208,7 +1208,8 @@ https://example.github.io/liquid-motion-sandbox/?p=<base64url-payload>
 
 Use a versioned packed binary schema followed by Base64URL. Quantize ordinary values to roughly 10–16 bits and wide-range values logarithmically. Use a fixed canonical field order, validate and clamp decoded data, reject malformed recipes atomically, and retain old decoders/migrations.
 
-X shortens posted links, so the payload does not need to fit literally inside 280 characters. It should still remain reasonably compact for other channels.
+The payload remains compact enough for messaging channels and QR codes; it does
+not depend on any platform shortening links.
 
 ### 10.2 Reproducibility
 
@@ -1304,14 +1305,24 @@ The first release records the current canvas dimensions and buffers short clips 
 
 Recording competes with simulation and rendering. Display measured FPS while recording and suggest 30 FPS or a lower quality tier when the selected rate cannot be sustained. Never change the physical timestep or parameters silently to feed the encoder.
 
-Expected X workflow:
+Expected sharing workflow:
 
-1. Record and preview.
-2. Download the clip.
-3. Open the composer with suggested text and recipe URL.
-4. User attaches the downloaded clip.
+1. Open the **Share** menu, then copy the canonical URL, show its QR code, or
+   invoke the device's Web Share sheet.
+2. Paste, scan, or attach the link as appropriate.
+3. Recorded clips are downloaded locally and attached separately by the user.
 
-Automatic media attachment requires platform authentication/integration and is outside the initial static-site scope.
+Automatic media attachment requires platform authentication/integration and is
+outside the initial static-site scope.
+
+The unified **Share** menu (`Copy link`, `Show QR code`, `Share…`) always uses
+one canonical full-Share URL for the current recipe and visual settings, built
+in a single place. The QR code is generated entirely in the browser (no backend
+or external QR service) and warns when the URL points at a loopback address
+that other devices cannot reach. `Share…` invokes `navigator.share` with a
+title, short description, and the canonical URL, and is hidden where the Web
+Share API is unavailable. `Copy setup parameters` remains a separate, visual-
+free operation and is not part of the Share menu.
 
 ## 12. Persistence and security
 
@@ -1634,7 +1645,7 @@ recipe physics. A device that cannot sustain `x64` reports the shortfall and
 does not silently retime, lower quality, or change the recipe.
 
 - Versioned recipe codec and seeded initialization.
-- URL loading, copy, and X composer action.
+- URL loading and the unified Share menu (Copy link, QR code, Web Share).
 - Material color controls and smooth anti-aliased interface rendering.
 - Palettes and screenshot capture. Pseudo-depth is optional, lower-priority
   polish and is not required for the first Phase 4 exit milestone.

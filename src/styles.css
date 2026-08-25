@@ -154,6 +154,105 @@ body {
   text-align: right;
 }
 
+/* Share dropdown menu and QR dialog. */
+.share-menu {
+  position: relative;
+}
+
+.share-menu-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  min-width: 12rem;
+  max-width: min(16rem, calc(100vw - 2.5rem));
+  margin: 0;
+  padding: 0.35rem;
+  list-style: none;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 0.5rem;
+  background: rgb(19 15 30 / 97%);
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 35%);
+}
+
+.share-menu-list li + li {
+  margin-top: 0.15rem;
+}
+
+.share-menu-list button {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: 0;
+  border-radius: 0.35rem;
+  color: rgb(246 244 255 / 88%);
+  background: transparent;
+  font: inherit;
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.share-menu-list button:hover,
+.share-menu-list button:focus-visible {
+  background: rgb(255 255 255 / 10%);
+}
+
+.share-qr-dialog {
+  width: min(22rem, calc(100% - 2.5rem));
+  padding: 1.25rem;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 0.8rem;
+  background: rgb(19 15 30 / 97%);
+  color: #f6f4ff;
+  box-shadow: 0 2rem 6rem rgb(0 0 0 / 45%);
+}
+
+.share-qr-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.share-qr-dialog h3 {
+  margin: 0 0 0.75rem;
+}
+
+.share-qr-container {
+  display: flex;
+  justify-content: center;
+  padding: 0.5rem;
+  border-radius: 0.5rem;
+  background: #fff;
+}
+
+.share-qr-container svg {
+  display: block;
+  width: 100%;
+  max-width: 18rem;
+  height: auto;
+}
+
+.share-qr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.share-qr-actions button {
+  flex: 1 1 auto;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 0.45rem;
+  color: rgb(246 244 255 / 88%);
+  background: rgb(255 255 255 / 7%);
+  font: inherit;
+  cursor: pointer;
+}
+
+.share-qr-actions button:hover {
+  background: rgb(255 255 255 / 13%);
+}
+
 .eyebrow {
   margin: 0 0 0.65rem;
   color: #d0b6ff;

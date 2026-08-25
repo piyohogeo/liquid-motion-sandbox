@@ -841,11 +841,42 @@
           <section id="sharing-controls" class="details control-group" hidden>
             <h3>Share</h3>
             <div class="capture-controls">
-              <button id="share-recipe" type="button">Share</button>
+              <div class="share-menu" id="share-menu-root">
+                <button
+                  id="share-menu-button"
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  aria-controls="share-menu-list"
+                >
+                  Share <span aria-hidden="true">▾</span>
+                </button>
+                <ul
+                  id="share-menu-list"
+                  class="share-menu-list"
+                  role="menu"
+                  hidden
+                >
+                  <li role="none">
+                    <button id="share-copy-link" type="button" role="menuitem">
+                      Copy link
+                    </button>
+                  </li>
+                  <li role="none">
+                    <button id="share-show-qr" type="button" role="menuitem">
+                      Show QR code
+                    </button>
+                  </li>
+                  <li role="none">
+                    <button id="share-web-share" type="button" role="menuitem">
+                      Share…
+                    </button>
+                  </li>
+                </ul>
+              </div>
               <button id="copy-setup-parameters" type="button">
                 Copy setup parameters
               </button>
-              <button id="open-x-composer" type="button">Open in X</button>
               <button id="save-screenshot" type="button">Save PNG</button>
             </div>
             <h3>Initial asymmetry</h3>
@@ -853,9 +884,7 @@
               Initial asymmetry
               <select id="initial-perturbation-mode">
                 <option value="off">Off</option>
-                <option value="seeded-thermal" selected>
-                  Seeded thermal
-                </option>
+                <option value="seeded-thermal" selected>Seeded thermal</option>
               </select>
             </label>
             <label>
@@ -895,6 +924,27 @@
               Replay this setup (not an exact trajectory).
             </p>
           </section>
+
+          <dialog
+            id="share-qr-dialog"
+            class="share-qr-dialog"
+            aria-labelledby="share-qr-title"
+          >
+            <h3 id="share-qr-title">Share QR code</h3>
+            <div id="share-qr-container" class="share-qr-container"></div>
+            <p id="share-qr-note" class="control-status">
+              Scan with another device to open the same recipe and appearance.
+            </p>
+            <p id="share-qr-loopback-note" class="control-status" hidden>
+              This URL points to this device, so other devices normally cannot
+              reach it. Use a reachable LAN IP or hostname to share across
+              devices.
+            </p>
+            <div class="share-qr-actions">
+              <button id="share-qr-copy" type="button">Copy link</button>
+              <button id="share-qr-close" type="button">Close</button>
+            </div>
+          </dialog>
 
           <section
             id="regression-controls"

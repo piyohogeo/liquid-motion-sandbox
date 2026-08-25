@@ -127,6 +127,7 @@ import {
   type InitialPerturbationMode,
   type PerturbationAmplitude,
 } from "./simulation/phase-field/seeded-thermal";
+import { QrCapacityError, createQrSvg, isLoopbackHostname } from "./share/qr";
 
 const requiredElement = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -352,12 +353,26 @@ const interfaceColor = requiredElement<HTMLInputElement>("interface-color");
 const contourOpacity = requiredElement<HTMLInputElement>("contour-opacity");
 const contourWidth = requiredElement<HTMLInputElement>("contour-width");
 const visualEdge = requiredElement<HTMLInputElement>("visual-edge");
-const shareRecipeButton = requiredElement<HTMLButtonElement>("share-recipe");
+const shareMenuRoot = requiredElement<HTMLElement>("share-menu-root");
+const shareMenuButton = requiredElement<HTMLButtonElement>("share-menu-button");
+const shareMenuList = requiredElement<HTMLElement>("share-menu-list");
+const shareCopyLinkButton =
+  requiredElement<HTMLButtonElement>("share-copy-link");
+const shareShowQrButton = requiredElement<HTMLButtonElement>("share-show-qr");
+const shareWebShareButton =
+  requiredElement<HTMLButtonElement>("share-web-share");
 const copySetupParameters = requiredElement<HTMLButtonElement>(
   "copy-setup-parameters",
 );
-const openXComposer = requiredElement<HTMLButtonElement>("open-x-composer");
 const saveScreenshot = requiredElement<HTMLButtonElement>("save-screenshot");
+const shareQrDialog = requiredElement<HTMLDialogElement>("share-qr-dialog");
+const shareQrContainer = requiredElement<HTMLElement>("share-qr-container");
+const shareQrNote = requiredElement<HTMLElement>("share-qr-note");
+const shareQrLoopbackNote = requiredElement<HTMLElement>(
+  "share-qr-loopback-note",
+);
+const shareQrCopyButton = requiredElement<HTMLButtonElement>("share-qr-copy");
+const shareQrCloseButton = requiredElement<HTMLButtonElement>("share-qr-close");
 const seedInput = requiredElement<HTMLInputElement>("seed-input");
 const seedInputStatus = requiredElement<HTMLElement>("seed-input-status");
 const rerollSeedButton = requiredElement<HTMLButtonElement>("reroll-seed");
@@ -671,22 +686,46 @@ const readCurrentShareRecipe = (): ShareRecipe => ({
   visual: currentVisualSettings,
 });
 
-const shareUrlFor = (recipe: ShareRecipe, includeVisual: boolean): string => {
-  const payload = includeVisual
-    ? encodeShareRecipe(recipe)
-    : encodeSetupParameters(recipe);
+/**
+ * The single canonical full-Share URL for the current recipe and visual
+ * settings. Copy link, Show QR code, and Share… all use this exact value so
+ * the three actions can never diverge. Encoding and URL assembly live here,
+ * not in the individual handlers.
+ */
+const currentCanonicalShareUrl = (): string => {
+  const payload = encodeShareRecipe(readCurrentShareRecipe());
   const url = new URL(location.href);
   url.search = "";
   url.searchParams.set("p", payload);
   return url.toString();
 };
 
-const copyTextToClipboard = async (text: string): Promise<boolean> => {
+type ShareUrlResult =
+  { ok: true; url: string } | { ok: false; message: string };
+
+/**
+ * Builds the canonical Share URL inside a single try/catch so that a codec
+ * validation or URL-assembly failure is surfaced as a result instead of an
+ * unhandled rejection or event-handler exception. All three share actions use
+ * this so a malformed recipe reports a user-facing message.
+ */
+const buildCanonicalShareUrl = (): ShareUrlResult => {
+  try {
+    return { ok: true, url: currentCanonicalShareUrl() };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
+const copyTextToClipboard = async (text: string): Promise<Error | null> => {
   try {
     await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
   }
 };
 
@@ -3161,7 +3200,9 @@ if (phase3Enabled) {
 const fallbackCopy = (text: string): void => {
   const promptValue = window.prompt("Copy this link (Ctrl/Cmd+C):", text);
   if (promptValue !== null) {
-    shareStatus.textContent = "Link shown in a prompt for manual copy.";
+    // Reset any prior error state so the neutral manual-copy notice is not
+    // shown in the error color.
+    reportShareStatus("Link shown in a prompt for manual copy.");
   }
 };
 
@@ -3170,54 +3211,263 @@ const reportShareStatus = (message: string, state = ""): void => {
   shareStatus.dataset.state = state;
 };
 
-shareRecipeButton.addEventListener("click", async () => {
-  try {
-    const url = shareUrlFor(readCurrentShareRecipe(), true);
-    if (await copyTextToClipboard(url)) {
-      reportShareStatus("Share URL copied to the clipboard.", "healthy");
-    } else {
-      fallbackCopy(url);
-    }
-  } catch (error) {
-    reportShareStatus(
-      `Share failed: ${error instanceof Error ? error.message : String(error)}`,
-      "error",
-    );
+/** The URL most recently encoded into the QR dialog (null when none/failed). */
+let lastShareQrUrl: string | null = null;
+
+/**
+ * Dev-only override: when true, the next QR dialog open takes the
+ * capacity-error branch so the dialog's failure display can be verified.
+ * Always false in production; consumed once by `showQrDialog`.
+ */
+let forceQrCapacityError = false;
+
+// --- Share menu state -------------------------------------------------------
+
+let shareMenuOpen = false;
+
+const visibleShareMenuItems = (): HTMLButtonElement[] =>
+  Array.from(
+    shareMenuList.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+  ).filter((item) => !item.hidden);
+
+const setShareMenuOpen = (open: boolean): void => {
+  shareMenuOpen = open;
+  shareMenuButton.setAttribute("aria-expanded", String(open));
+  shareMenuList.hidden = !open;
+};
+
+const openShareMenu = (): void => {
+  if (shareMenuOpen) return;
+  setShareMenuOpen(true);
+};
+
+const closeShareMenu = (focusButton = true): void => {
+  if (!shareMenuOpen) return;
+  setShareMenuOpen(false);
+  if (focusButton) shareMenuButton.focus();
+};
+
+const focusShareMenuItem = (index: number): void => {
+  const items = visibleShareMenuItems();
+  if (items.length === 0) return;
+  const clamped = ((index % items.length) + items.length) % items.length;
+  items[clamped]?.focus();
+};
+
+shareMenuButton.addEventListener("click", () => {
+  if (shareMenuOpen) closeShareMenu();
+  else openShareMenu();
+});
+
+shareMenuButton.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    openShareMenu();
+    focusShareMenuItem(event.key === "ArrowDown" ? 0 : -1);
   }
 });
+
+shareMenuList.addEventListener("keydown", (event) => {
+  const items = visibleShareMenuItems();
+  const currentIndex = items.findIndex(
+    (item) => item === document.activeElement,
+  );
+  switch (event.key) {
+    case "ArrowDown":
+      event.preventDefault();
+      focusShareMenuItem(currentIndex + 1);
+      break;
+    case "ArrowUp":
+      event.preventDefault();
+      focusShareMenuItem(currentIndex - 1);
+      break;
+    case "Home":
+      event.preventDefault();
+      focusShareMenuItem(0);
+      break;
+    case "End":
+      event.preventDefault();
+      focusShareMenuItem(items.length - 1);
+      break;
+    case "Escape":
+      event.preventDefault();
+      closeShareMenu();
+      break;
+    case "Tab":
+      // Let focus move naturally; the menu simply closes.
+      closeShareMenu(false);
+      break;
+    default:
+      break;
+  }
+});
+
+document.addEventListener("pointerdown", (event) => {
+  if (!shareMenuOpen) return;
+  const target = event.target;
+  if (target instanceof Node && !shareMenuRoot.contains(target)) {
+    closeShareMenu(false);
+  }
+});
+
+// --- Share actions ----------------------------------------------------------
+
+const copyCanonicalLink = async (): Promise<void> => {
+  const result = buildCanonicalShareUrl();
+  if (!result.ok) {
+    reportShareStatus(`Share failed: ${result.message}`, "error");
+    shareMenuButton.focus();
+    return;
+  }
+  const failure = await copyTextToClipboard(result.url);
+  if (failure === null) {
+    reportShareStatus("Link copied to the clipboard.", "healthy");
+  } else {
+    reportShareStatus(`Copy failed: ${failure.message}`, "error");
+    fallbackCopy(result.url);
+  }
+  shareMenuButton.focus();
+};
+
+shareCopyLinkButton.addEventListener("click", () => {
+  closeShareMenu(false);
+  void copyCanonicalLink();
+});
+
+const showQrDialog = (): void => {
+  const result = buildCanonicalShareUrl();
+  if (result.ok) {
+    try {
+      if (forceQrCapacityError) {
+        throw new QrCapacityError();
+      }
+      shareQrContainer.innerHTML = createQrSvg(result.url);
+      shareQrNote.textContent =
+        "Scan with another device to open the same recipe and appearance.";
+      shareQrNote.dataset.state = "";
+      lastShareQrUrl = result.url;
+    } catch (error) {
+      shareQrContainer.textContent = "";
+      if (error instanceof QrCapacityError) {
+        shareQrNote.textContent =
+          "This link is too long to encode as a QR code. You can still copy the link.";
+      } else {
+        shareQrNote.textContent =
+          "The QR code could not be generated. You can still copy the link.";
+      }
+      shareQrNote.dataset.state = "error";
+      lastShareQrUrl = null;
+    } finally {
+      forceQrCapacityError = false;
+    }
+  } else {
+    shareQrContainer.textContent = "";
+    shareQrNote.textContent = `The share link could not be generated: ${result.message}`;
+    shareQrNote.dataset.state = "error";
+    lastShareQrUrl = null;
+    reportShareStatus(`Share failed: ${result.message}`, "error");
+  }
+  shareQrLoopbackNote.hidden = !isLoopbackHostname(location.hostname);
+  // Focus the Share button before showModal() so the dialog's native focus
+  // restoration returns here when it closes.
+  shareMenuButton.focus();
+  shareQrDialog.showModal();
+};
+
+shareShowQrButton.addEventListener("click", () => {
+  closeShareMenu(false);
+  showQrDialog();
+});
+
+shareQrDialog.addEventListener("close", () => {
+  shareMenuButton.focus();
+});
+
+shareQrCloseButton.addEventListener("click", () => {
+  shareQrDialog.close();
+});
+
+shareQrCopyButton.addEventListener("click", () => {
+  // Copy link always uses the canonical URL, even after a QR overflow.
+  shareQrDialog.close();
+  void copyCanonicalLink();
+});
+
+const shareViaWebShare = (): void => {
+  if (typeof navigator.share !== "function") return;
+  const result = buildCanonicalShareUrl();
+  if (!result.ok) {
+    reportShareStatus(`Share failed: ${result.message}`, "error");
+    shareMenuButton.focus();
+    return;
+  }
+  let sharePromise: Promise<void>;
+  try {
+    // Build the payload synchronously and call navigator.share() within the
+    // originating user gesture, so the share-sheet activation is not lost.
+    // navigator.share() can also throw synchronously (e.g. invalid URL).
+    sharePromise = navigator.share({
+      title: "Liquid Motion Sandbox",
+      text: "Replay this thermal multiphase setup:",
+      url: result.url,
+    });
+  } catch (error) {
+    reportShareStatus(
+      `Sharing failed: ${
+        error instanceof Error ? error.message : String(error)
+      }. Use Copy link instead.`,
+      "error",
+    );
+    shareMenuButton.focus();
+    return;
+  }
+  void sharePromise
+    .then(() => {
+      reportShareStatus("Shared.", "healthy");
+    })
+    .catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        // The user dismissed the share sheet; this is not an error.
+        return;
+      }
+      reportShareStatus(
+        `Sharing failed: ${
+          error instanceof Error ? error.message : String(error)
+        }. Use Copy link instead.`,
+        "error",
+      );
+    })
+    .finally(() => {
+      shareMenuButton.focus();
+    });
+};
+
+shareWebShareButton.addEventListener("click", () => {
+  closeShareMenu(false);
+  shareViaWebShare();
+});
+
+// Hide the Share… item entirely where the Web Share API is unavailable.
+if (typeof navigator.share !== "function") {
+  shareWebShareButton.hidden = true;
+}
 
 copySetupParameters.addEventListener("click", async () => {
   try {
     const payload = encodeSetupParameters(readCurrentShareRecipe());
-    if (await copyTextToClipboard(payload)) {
+    const failure = await copyTextToClipboard(payload);
+    if (failure === null) {
       reportShareStatus(
         "Setup parameters copied (appearance excluded).",
         "healthy",
       );
     } else {
+      reportShareStatus(`Copy failed: ${failure.message}`, "error");
       fallbackCopy(payload);
     }
   } catch (error) {
     reportShareStatus(
       `Copy failed: ${error instanceof Error ? error.message : String(error)}`,
-      "error",
-    );
-  }
-});
-
-openXComposer.addEventListener("click", () => {
-  try {
-    const recipe = readCurrentShareRecipe();
-    const url = shareUrlFor(recipe, true);
-    const text =
-      "Liquid Motion Sandbox — replay this thermal multiphase setup:";
-    const composer = new URL("https://x.com/intent/post");
-    composer.searchParams.set("text", text);
-    composer.searchParams.set("url", url);
-    window.open(composer.toString(), "_blank", "noopener");
-  } catch (error) {
-    reportShareStatus(
-      `Share failed: ${error instanceof Error ? error.message : String(error)}`,
       "error",
     );
   }
@@ -3517,6 +3767,18 @@ if (import.meta.env.DEV) {
     /** Re-encodes the current state as a full Share payload (test only). */
     getSharePayload(): string {
       return encodeShareRecipe(readCurrentShareRecipe());
+    },
+    /** The single canonical full-Share URL for the current state (test only). */
+    getCanonicalShareUrl(): string {
+      return currentCanonicalShareUrl();
+    },
+    /** The URL most recently encoded into the QR dialog (test only). */
+    getShareQrUrl(): string | null {
+      return lastShareQrUrl;
+    },
+    /** Forces the next QR dialog open to take the capacity-error branch. */
+    injectQrCapacityError(): void {
+      forceQrCapacityError = true;
     },
     /** The CFL setting as it would be re-encoded into a Share payload. */
     getEncodedCflDiagnosticsEnabled(): boolean {

@@ -12,6 +12,7 @@
     "test:device-loss": "node tools/playwright-device-loss.mjs",
     "test:governor": "node tools/playwright-governor.mjs",
     "test:seeded-thermal": "node tools/playwright-seeded-thermal.mjs",
+    "test:share": "node tools/playwright-share.mjs",
     "test:viewport": "node tools/playwright-viewport.mjs",
     "analyze:phase2": "node tools/analyze-phase2-stability.mjs",
     "analyze:phase3": "node tools/analyze-phase3-cycle.mjs",
@@ -29,5 +30,8 @@
     "typescript": "^5.9.2",
     "vite": "^7.1.3",
     "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4"
   }
 }
