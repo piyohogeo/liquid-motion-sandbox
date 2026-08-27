@@ -3824,6 +3824,23 @@ if (import.meta.env.DEV) {
         seed: currentSeed,
       };
     },
+    /** Solver's committed bottom contact angle in degrees (test only). */
+    getBottomContactAngle(): number | null {
+      return phase2Solver?.getBottomContactAngle() ?? null;
+    },
+    /** Solver's committed carrier/Wax relaxation times (test only). */
+    getCommittedCycleParameters(): {
+      carrierRelaxationTime: number;
+      waxRelaxationTime: number;
+    } | null {
+      const parameters = phase2Solver?.getCycleParameters();
+      return parameters
+        ? {
+            carrierRelaxationTime: parameters.carrierRelaxationTime,
+            waxRelaxationTime: parameters.waxRelaxationTime,
+          }
+        : null;
+    },
     /**
      * Synthesizes a sustained performance shortfall so the requested-vs-
      * achieved message can be verified without a genuinely slow adapter.

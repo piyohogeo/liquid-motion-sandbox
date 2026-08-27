@@ -13,6 +13,7 @@
     "test:governor": "node tools/playwright-governor.mjs",
     "test:seeded-thermal": "node tools/playwright-seeded-thermal.mjs",
     "test:share": "node tools/playwright-share.mjs",
+    "test:phase3-controls": "node tools/playwright-phase3-product-controls.mjs",
     "test:viewport": "node tools/playwright-viewport.mjs",
     "analyze:phase2": "node tools/analyze-phase2-stability.mjs",
     "analyze:phase3": "node tools/analyze-phase3-cycle.mjs",

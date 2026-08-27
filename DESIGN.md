@@ -1638,6 +1638,16 @@ The Phase 4 no-URL entry experience is fixed as follows:
 - initial asymmetry: Seeded thermal at amplitude `0.00025` (provisional),
   switchable to `Off`; the Phase 3 regression canonical stays `Off`.
 
+The advanced numerical controls are collapsed initially, but three ordinary
+behavior-adjustment parameters are an exception and are always visible in the
+Product panel (outside the collapsed advanced section): the bottom contact
+angle and the carrier/Wax relaxation times (τ). The contact angle tunes the
+bottom wetting; the two τ values are the D2Q9 LBM collision relaxation times,
+which set each phase's lattice kinematic viscosity (`ν = (τ - 0.5) / 3`) and
+thereby tune momentum diffusion/viscosity — independent of the Allen-Cahn
+mobility. The Bottom wetting model and Wax mass projection interval stay in the
+advanced (Validation-only) section.
+
 This product-entry default does not replace Low as the canonical regression and
 formal acceptance tier. Time scale changes only how many unchanged fixed steps
 are requested per wall-clock second; it does not alter the fixed timestep or

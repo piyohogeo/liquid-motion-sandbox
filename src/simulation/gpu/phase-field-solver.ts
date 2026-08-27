@@ -1275,6 +1275,16 @@ export class PhaseFieldSolver {
     return this.bottomWettingBoundary.model;
   }
 
+  /** Currently committed bottom contact angle in degrees. */
+  getBottomContactAngle(): number {
+    return this.bottomWettingBoundary.contactAngleDegrees;
+  }
+
+  /** Currently committed cycle parameters (base or Very Low derived). */
+  getCycleParameters(): LiquidMotionCycleParameters {
+    return { ...this.cycleParameters };
+  }
+
   setWaxMassProjectionInterval(interval: WaxMassProjectionInterval): void {
     validateWaxMassProjectionInterval(interval);
     this.waxMassProjectionInterval = interval;
